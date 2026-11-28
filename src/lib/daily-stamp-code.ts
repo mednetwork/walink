@@ -225,3 +225,88 @@ export function resetSelfStampRateLimit(keys: string[]): void {
     selfStampRateMap.delete(key);
   }
 }
+
+/**
+ * Computes a daily HMAC proof token scoped to a merchant's /join/[slug] SSR page
+ * so unified single-QR submissions verify origin without exposing selfStampDailySalt or selfStampToken.
+ */
+export function createJoinStampProof(
+  merchantId: string,
+  salt: string,
+  dateKey: string = getMoroccoDateKey()
+): string {
+  const hmac = createHmac("sha256", getDailyCodeMasterSecret());
+  hmac.update(`join-proof:${merchantId}:${salt}:${dateKey}`);
+  return hmac.digest("hex").slice(0, 24);
+}
+
+/**
+ * Verifies a /join/[slug] proof token against today's or yesterday's Morocco date
+ * so customers who load the page around midnight aren't rejected on submission.
+ */
+export function verifyJoinStampProof(
+  proof: string,
+  merchantId: string,
+  salt: string,
+  now: Date = new Date()
+): boolean {
+  const cleanProof = String(proof || "").trim();
+  if (!/^[a-f0-9]{24}$/i.test(cleanProof)) {
+    return false;
+  }
+  const todayKey = getMoroccoDateKey(now);
+  if (timingSafeCompare(cleanProof, createJoinStampProof(merchantId, salt, todayKey))) {
+    return true;
+  }
+  const yesterdayKey = getMoroccoDateKey(new Date(now.getTime() - 24 * 60 * 60 * 1000));
+  return timingSafeCompare(cleanProof, createJoinStampProof(merchantId, salt, yesterdayKey));
+}
+
+// ---------------------------------------------------------------------------
+// Sliding-Window Phone Lookup Rate Limiter (Prevents Phone Enumeration)
+// ---------------------------------------------------------------------------
+const LOOKUP_WINDOW_MS = 15 * 60 * 1000;
+const LOOKUP_MAX_REQUESTS = 20;
+
+interface LookupRateEntry {
+  count: number;
+  windowStart: number;
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __walinkJoinLookupRateMap: Map<string, LookupRateEntry> | undefined;
+}
+
+const joinLookupRateMap =
+  globalThis.__walinkJoinLookupRateMap ?? new Map<string, LookupRateEntry>();
+
+if (!globalThis.__walinkJoinLookupRateMap) {
+  globalThis.__walinkJoinLookupRateMap = joinLookupRateMap;
+}
+
+export function checkJoinLookupRateLimit(
+  ip: string,
+  slug: string
+): { allowed: boolean; retryAfterMinutes: number } {
+  const key = `lookup:${ip}:${slug.trim().toLowerCase()}`;
+  const now = Date.now();
+  const entry = joinLookupRateMap.get(key);
+
+  if (!entry || now - entry.windowStart > LOOKUP_WINDOW_MS) {
+    joinLookupRateMap.set(key, { count: 1, windowStart: now });
+    return { allowed: true, retryAfterMinutes: 0 };
+  }
+
+  if (entry.count >= LOOKUP_MAX_REQUESTS) {
+    const remainingMs = LOOKUP_WINDOW_MS - (now - entry.windowStart);
+    return {
+      allowed: false,
+      retryAfterMinutes: Math.max(1, Math.ceil(remainingMs / 60000)),
+    };
+  }
+
+  entry.count += 1;
+  joinLookupRateMap.set(key, entry);
+  return { allowed: true, retryAfterMinutes: 0 };
+}

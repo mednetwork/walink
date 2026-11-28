@@ -2,6 +2,7 @@ import React from "react";
 import { Metadata } from "next";
 import { AlertCircle } from "lucide-react";
 import prisma from "@/lib/prisma";
+import { normalizeStampMethod } from "@/lib/daily-stamp-code";
 import CustomerPassHubClient from "@/components/CustomerPassHubClient";
 
 interface PassPageProps {
@@ -146,6 +147,8 @@ export default async function CustomerPassPage({ params }: PassPageProps) {
     autoReview: customer.merchant.autoReview,
     autoRadar: customer.merchant.autoRadar,
     autoWinback: customer.merchant.autoWinback,
+    stampMethod: normalizeStampMethod(customer.merchant.stampMethod),
+    selfStampCooldownHours: customer.merchant.selfStampCooldownHours,
   };
 
   const serializedTransactions = customer.transactions.map((tx) => ({

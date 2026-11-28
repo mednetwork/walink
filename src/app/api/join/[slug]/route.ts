@@ -2,6 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { normalizeMoroccanPhone, isValidMoroccanPhone } from "@/lib/utils";
 import { getCachedMerchantPublicBySlug } from "@/lib/cache";
+import { checkJoinLookupRateLimit } from "@/lib/daily-stamp-code";
+
+export const dynamic = "force-dynamic";
+
+function getJoinClientIp(req: NextRequest): string {
+  const fwd = req.headers.get("x-forwarded-for");
+  if (fwd) {
+    return fwd.split(",")[0]?.trim() || "unknown";
+  }
+  return req.headers.get("x-real-ip")?.trim() || "unknown";
+}
 
 function maskPhone(phone: string): string {
   const clean = phone.replace(/\D/g, "");
@@ -26,8 +37,32 @@ export async function POST(
     const urlRef = req.nextUrl?.searchParams?.get("ref") || null;
     const rawRef = body.ref || body.refCode || urlRef;
     const ref = typeof rawRef === "string" ? rawRef.trim() : null;
-    const { name, phone, loyaltyType: requestedLoyaltyType, securityPin, lang: rawLang } = body;
+    const {
+      mode,
+      name,
+      phone,
+      loyaltyType: requestedLoyaltyType,
+      securityPin,
+      lang: rawLang,
+    } = body;
     const lang = rawLang === "fr" || rawLang === "es" ? rawLang : "ar";
+
+    if (mode === "lookup") {
+      const rateLimit = checkJoinLookupRateLimit(getJoinClientIp(req), slug);
+      if (!rateLimit.allowed) {
+        return NextResponse.json(
+          {
+            error:
+              lang === "fr"
+                ? `Trop de vérifications. Réessayez dans ${rateLimit.retryAfterMinutes} min.`
+                : lang === "es"
+                  ? `Demasiadas consultas. Inténtalo en ${rateLimit.retryAfterMinutes} min.`
+                  : `تم إجراء محاولات كثيرة. يرجى الانتظار ${rateLimit.retryAfterMinutes} دقيقة.`,
+          },
+          { status: 429 }
+        );
+      }
+    }
 
     if (!phone || typeof phone !== "string") {
       const missingPhoneMsg =
@@ -84,6 +119,7 @@ export async function POST(
         id: true,
         name: true,
         phone: true,
+        loyaltyType: true,
         memberCode: true,
         securityPin: true,
         failedPinAttempts: true,
@@ -91,6 +127,26 @@ export async function POST(
         passSerial: true,
       },
     });
+
+    if (mode === "lookup") {
+      if (!existingCustomer) {
+        return NextResponse.json({
+          exists: false,
+          canSelfStamp: false,
+        });
+      }
+
+      return NextResponse.json({
+        exists: true,
+        loyaltyType:
+          existingCustomer.loyaltyType === "CASHBACK" ? "CASHBACK" : "STAMPS",
+        maskedName: maskName(existingCustomer.name),
+        maskedPhone: maskPhone(existingCustomer.phone),
+        canSelfStamp:
+          merchant.stampMethod === "CUSTOMER_QR" &&
+          existingCustomer.loyaltyType !== "CASHBACK",
+      });
+    }
 
     if (existingCustomer) {
       const providedPin =

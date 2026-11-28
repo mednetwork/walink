@@ -1,8 +1,12 @@
 import React from "react";
 import { Metadata } from "next";
 import { AlertTriangle } from "lucide-react";
+import prisma from "@/lib/prisma";
 import { getCachedMerchantPublicBySlug } from "@/lib/cache";
+import { createJoinStampProof, normalizeStampMethod } from "@/lib/daily-stamp-code";
 import JoinFormClient from "@/components/JoinFormClient";
+
+export const dynamic = "force-dynamic";
 
 interface JoinPageProps {
   params: {
@@ -18,12 +22,12 @@ export async function generateMetadata({
 
   if (!merchant) {
     return {
-      title: "المحل غير موجود | Walink",
+      title: "المحل غير موجود",
     };
   }
 
   return {
-    title: `بطاقة الولاء - ${merchant.name} (${merchant.city}) | Walink`,
+    title: `بطاقة الولاء - ${merchant.name} (${merchant.city})`,
     description: `سجّل الآن في بطاقة الولاء الخاصة بـ ${merchant.name} واحصل على مكافأة ${merchant.rewardName}. بدون تطبيق!`,
   };
 }
@@ -49,5 +53,19 @@ export default async function CustomerJoinPage({ params }: JoinPageProps) {
     );
   }
 
-  return <JoinFormClient merchant={merchant} />;
+  let joinStampProof = "";
+  if (normalizeStampMethod(merchant.stampMethod) === "CUSTOMER_QR") {
+    const secretRow = await prisma.merchant.findUnique({
+      where: { id: merchant.id },
+      select: { selfStampDailySalt: true },
+    });
+    if (secretRow?.selfStampDailySalt) {
+      joinStampProof = createJoinStampProof(
+        merchant.id,
+        secretRow.selfStampDailySalt
+      );
+    }
+  }
+
+  return <JoinFormClient merchant={merchant} joinStampProof={joinStampProof} />;
 }

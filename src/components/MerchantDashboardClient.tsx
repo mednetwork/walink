@@ -1371,9 +1371,9 @@ export default function MerchantDashboardClient({
   };
 
   const handleDownloadStoreSelfStampQr = async () => {
-    if (!isOwner || !merchant.selfStampUrl) return;
+    if (!isOwner || !merchant.slug) return;
     try {
-      const qrDataUrl = await QRCode.toDataURL(merchant.selfStampUrl, {
+      const qrDataUrl = await QRCode.toDataURL(getJoinUrl(merchant.slug), {
         width: 1024,
         margin: 2,
         errorCorrectionLevel: "H",
@@ -1384,12 +1384,12 @@ export default function MerchantDashboardClient({
       });
       const link = document.createElement("a");
       link.href = qrDataUrl;
-      link.download = `walink-cashier-qr-${merchant.slug}.png`;
+      link.download = `walink-unified-qr-${merchant.slug}.png`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
     } catch (err) {
-      console.warn("Self-stamp QR download failed:", err);
+      console.warn("Unified counter QR download failed:", err);
     }
   };
 
@@ -2927,22 +2927,20 @@ export default function MerchantDashboardClient({
                       </button>
                     )}
 
-                    {merchant.selfStampUrl && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDownloadStoreSelfStampQr()}
-                        className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-[#EFEAE4] text-[#161514] text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5 text-[#DA5004]" />
-                        <span>
-                          {locale === "fr"
-                            ? "Télécharger QR Caisse"
-                            : locale === "es"
-                              ? "Descargar QR Caja"
-                              : "تنزيل QR الكاشير"}
-                        </span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadStoreSelfStampQr()}
+                      className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-[#EFEAE4] text-[#161514] text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#DA5004]" />
+                      <span>
+                        {locale === "fr"
+                          ? "Télécharger QR Unifié"
+                          : locale === "es"
+                            ? "Descargar QR Unificado"
+                            : "تنزيل QR الكاونتر الموحّد"}
+                      </span>
+                    </button>
                   </div>
                 )}
               </div>

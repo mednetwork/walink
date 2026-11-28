@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import QRCode from "qrcode";
+import { getJoinUrl } from "@/lib/urls";
 import {
   Store,
   MapPin,
@@ -239,9 +240,11 @@ export default function MerchantForm({
 
   const [selfStampQrPreview, setSelfStampQrPreview] = useState<string>("");
   const [copiedSelfStampUrl, setCopiedSelfStampUrl] = useState<boolean>(false);
+  const unifiedCounterQrUrl =
+    isEdit && formData.slug ? getJoinUrl(formData.slug) : selfStampInfo?.selfStampUrl || "";
 
   useEffect(() => {
-    const url = selfStampInfo?.selfStampUrl;
+    const url = unifiedCounterQrUrl;
     if (!url) {
       setSelfStampQrPreview("");
       return;
@@ -259,16 +262,16 @@ export default function MerchantForm({
       .then((dataUrl) => {
         if (!cancelled) setSelfStampQrPreview(dataUrl);
       })
-      .catch((err) => console.warn("Self-stamp QR preview warning:", err));
+      .catch((err) => console.warn("Unified QR preview warning:", err));
     return () => {
       cancelled = true;
     };
-  }, [selfStampInfo?.selfStampUrl]);
+  }, [unifiedCounterQrUrl]);
 
   const handleDownloadSelfStampQr = async () => {
-    if (!selfStampInfo?.selfStampUrl) return;
+    if (!unifiedCounterQrUrl) return;
     try {
-      const highRes = await QRCode.toDataURL(selfStampInfo.selfStampUrl, {
+      const highRes = await QRCode.toDataURL(unifiedCounterQrUrl, {
         width: 1024,
         margin: 2,
         errorCorrectionLevel: "H",
@@ -279,19 +282,19 @@ export default function MerchantForm({
       });
       const link = document.createElement("a");
       link.href = highRes;
-      link.download = `walink-cashier-stamp-qr-${formData.slug || "store"}.png`;
+      link.download = `walink-unified-qr-${formData.slug || "store"}.png`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
     } catch (err) {
-      console.warn("Download self-stamp QR failed:", err);
+      console.warn("Download unified QR failed:", err);
     }
   };
 
   const handleCopySelfStampUrl = async () => {
-    if (!selfStampInfo?.selfStampUrl) return;
+    if (!unifiedCounterQrUrl) return;
     try {
-      await navigator.clipboard.writeText(selfStampInfo.selfStampUrl);
+      await navigator.clipboard.writeText(unifiedCounterQrUrl);
       setCopiedSelfStampUrl(true);
       setTimeout(() => setCopiedSelfStampUrl(false), 2000);
     } catch {
@@ -1718,7 +1721,7 @@ export default function MerchantForm({
                         الزبون يمسح QR الكاشير + كود اليوم
                       </span>
                       <span className="text-[10px] text-[#161514]/65 block mt-0.5">
-                        QR ثابت لا يتغير + كود يومي (4 أرقام) لمن لا يريد مسك الهاتف.
+                        QR موحّد واحد (للتسجيل + أخذ الطوابع) محمي بكود يومي (4 أرقام) + زر كاميرا في بطاقة الزبون.
                       </span>
                     </div>
                   </button>
@@ -1771,14 +1774,14 @@ export default function MerchantForm({
                         <div className="flex-1 min-w-0 space-y-2 text-start w-full">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-bold text-[#161514]">
-                              QR الختم الثابت عند الكاشير
+                              QR الكاونتر الموحّد (للتسجيل + أخذ الطوابع)
                             </span>
                             <span className="px-2.5 py-1 rounded-lg bg-[#161514] text-white text-xs font-mono font-extrabold tabular-nums">
                               كود اليوم: {selfStampInfo.todayDailyCode}
                             </span>
                           </div>
                           <span className="text-[11px] text-[#161514]/65 block">
-                            {selfStampInfo.moroccoDateLabel} • لا يتغير رابط QR أبداً بعد الطباعة.
+                            {selfStampInfo.moroccoDateLabel} • QR واحد يخدم للزوار الجدد والزبائن العائدين عبر كود اليوم أو كاميرا التطبيق.
                           </span>
                           <div className="flex flex-wrap gap-2 pt-1">
                             <button
@@ -1787,7 +1790,7 @@ export default function MerchantForm({
                               className="min-h-[44px] px-3 py-1.5 rounded-xl bg-[#F85B04] hover:bg-[#DA5004] text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5" />
-                              <span>تحميل QR الختم (PNG)</span>
+                              <span>تحميل QR الموحّد (PNG)</span>
                             </button>
                             <button
                               type="button"

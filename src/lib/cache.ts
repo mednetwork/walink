@@ -19,6 +19,8 @@ export interface CachedMerchantPublic {
   currency: string;
   referralBonus: number;
   allowMultiStamps: boolean;
+  stampMethod: string;
+  selfStampCooldownHours: number;
   isActive: boolean;
 }
 
@@ -155,6 +157,8 @@ export async function getCachedMerchantPublicBySlug(
       currency: true,
       referralBonus: true,
       allowMultiStamps: true,
+      stampMethod: true,
+      selfStampCooldownHours: true,
       isActive: true,
     },
   });

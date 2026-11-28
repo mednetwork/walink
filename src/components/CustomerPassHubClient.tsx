@@ -25,8 +25,14 @@ import {
   ShieldCheck,
   KeyRound,
   Lock,
+  Camera,
+  CreditCard,
+  History,
 } from "lucide-react";
 import WalletPassPreview, { getMerchantLucideIcon } from "@/components/WalletPassPreview";
+import CustomerQrScannerModal, {
+  SelfStampSuccessPayload,
+} from "@/components/CustomerQrScannerModal";
 import { formatTimeAgoArabic, formatStamps } from "@/lib/utils";
 import { soundEngine } from "@/lib/sound";
 import { Locale, translations, TranslationDictionary } from "@/lib/i18n/translations";
@@ -95,6 +101,8 @@ interface MerchantData {
   autoReview: boolean;
   autoRadar: boolean;
   autoWinback: boolean;
+  stampMethod?: string;
+  selfStampCooldownHours?: number;
 }
 
 interface TransactionData {
@@ -661,6 +669,56 @@ export default function CustomerPassHubClient({
   const [isInstalled, setIsInstalled] = useState(false);
   const [isAndroidInstallModalOpen, setIsAndroidInstallModalOpen] = useState(false);
   const [showStandalonePushPrompt, setShowStandalonePushPrompt] = useState(false);
+
+  // Unified App Shell Bottom Bar & Camera Scanner (CUSTOMER_QR stores)
+  const isSelfStampQrMerchant = merchant.stampMethod === "CUSTOMER_QR";
+  const [appNavTab, setAppNavTab] = useState<"card" | "activity">("card");
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
+
+  const handleSelfStampSuccess = useCallback(
+    (payload: SelfStampSuccessPayload) => {
+      const nextCustomer: CustomerData = {
+        ...customerRef.current,
+        stamps: payload.customer.stamps,
+        totalVisits: payload.customer.totalVisits,
+        isVip: payload.customer.isVip,
+        isActivated: payload.customer.isActivated,
+        lastVisitAt: payload.customer.lastVisitAt,
+      };
+      customerRef.current = nextCustomer;
+      setCustomer(nextCustomer);
+
+      setTransactions((prev) => {
+        const deduped = prev.filter((item) => item.id !== payload.transaction.id);
+        return [payload.transaction, ...deduped].slice(0, 12);
+      });
+
+      const stampsLeft = Math.max(
+        0,
+        merchant.stampsRequired - payload.customer.stamps
+      );
+
+      setActiveBanner({
+        id: `selfstamp-${payload.transaction.id}`,
+        icon: payload.isRewardUnlocked ? "reward" : "stamp",
+        title: merchant.name,
+        message: payload.message,
+        time: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        meta: {
+          kind: payload.isRewardUnlocked ? "reward_unlocked" : "stamp_added",
+          params: {
+            stampsLeft,
+            rewardName: merchant.rewardName,
+            merchantName: merchant.name,
+          },
+        },
+      });
+    },
+    [merchant.name, merchant.rewardName, merchant.stampsRequired]
+  );
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -1494,7 +1552,8 @@ export default function CustomerPassHubClient({
   return (
     <div
       dir={isRTL ? "rtl" : "ltr"}
-      className="w-full max-w-[430px] mx-auto min-h-screen bg-[#EFEAE4] flex flex-col justify-between p-4 sm:p-5 text-[#161514] selection:bg-[#F85B04] selection:text-white relative border-x border-[#161514]/10"
+      className={`w-full max-w-[430px] mx-auto min-h-screen bg-[#EFEAE4] flex flex-col justify-between p-4 sm:p-5 ${isSelfStampQrMerchant ? "pb-28 sm:pb-28" : ""
+        } text-[#161514] selection:bg-[#F85B04] selection:text-white relative border-x border-[#161514]/10`}
       style={{
         backgroundImage:
           "radial-gradient(circle at 50% 0%, rgba(0, 128, 105, 0.04) 0%, transparent 60%), radial-gradient(rgba(17, 27, 33, 0.04) 1px, transparent 1px)",
@@ -1710,8 +1769,8 @@ export default function CustomerPassHubClient({
                     {locale === "fr"
                       ? `Vous avez aimé ${merchant.name} ?`
                       : locale === "es"
-                      ? `¿Te gustó la experiencia en ${merchant.name}?`
-                      : `هل أعجبتك الخدمة في ${merchant.name}؟`}
+                        ? `¿Te gustó la experiencia en ${merchant.name}?`
+                        : `هل أعجبتك الخدمة في ${merchant.name}؟`}
                   </span>
                 </div>
                 <span className="text-[10px] text-amber-800 bg-amber-100 font-semibold px-2 py-0.5 rounded-md shrink-0">
@@ -1719,13 +1778,13 @@ export default function CustomerPassHubClient({
                     ? locale === "fr"
                       ? "+Bonus Cashback"
                       : locale === "es"
-                      ? "+Bonus Cashback"
-                      : "مكافأة كاش باك 🎁"
+                        ? "+Bonus Cashback"
+                        : "مكافأة كاش باك 🎁"
                     : locale === "fr"
-                    ? "+0,5 Tampon"
-                    : locale === "es"
-                    ? "+0,5 Sello"
-                    : "+0.5 ختم ⭐"}
+                      ? "+0,5 Tampon"
+                      : locale === "es"
+                        ? "+0,5 Sello"
+                        : "+0.5 ختم ⭐"}
                 </span>
               </div>
               <p className="text-xs text-[#161514]/65 leading-relaxed">
@@ -1734,12 +1793,12 @@ export default function CustomerPassHubClient({
                     ? "Laissez un avis 5 étoiles sur Google Maps et recevez un bonus cashback directement dans votre portefeuille !"
                     : "Laissez un avis 5 étoiles sur Google Maps et recevez immédiatement +0,5 tampon bonus sur votre carte !"
                   : locale === "es"
-                  ? isCashback
-                    ? "¡Deja una reseña de 5 estrellas en Google Maps y recibe un bono cashback en tu cartera!"
-                    : "¡Deja una reseña de 5 estrellas en Google Maps y recibe +0,5 sello extra en tu tarjeta!"
-                  : isCashback
-                  ? "قيّم متجرنا بـ 5 نجوم على خرائط Google واحصل فوراً على مكافأة كاش باك تضاف إلى محفظتك!"
-                  : "قيّم متجرنا بـ 5 نجوم على خرائط Google واحصل فوراً على نصف ختم (+0.5 ختم) إضافي في بطاقتك!"}
+                    ? isCashback
+                      ? "¡Deja una reseña de 5 estrellas en Google Maps y recibe un bono cashback en tu cartera!"
+                      : "¡Deja una reseña de 5 estrellas en Google Maps y recibe +0,5 sello extra en tu tarjeta!"
+                    : isCashback
+                      ? "قيّم متجرنا بـ 5 نجوم على خرائط Google واحصل فوراً على مكافأة كاش باك تضاف إلى محفظتك!"
+                      : "قيّم متجرنا بـ 5 نجوم على خرائط Google واحصل فوراً على نصف ختم (+0.5 ختم) إضافي في بطاقتك!"}
               </p>
 
               {customer.hasClaimedReviewReward || reviewStatus === "claimed" ? (
@@ -1750,8 +1809,8 @@ export default function CustomerPassHubClient({
                       {locale === "fr"
                         ? "✓ Récompense d'avis reçue"
                         : locale === "es"
-                        ? "✓ Recompensa por reseña recibida"
-                        : "✓ تم استلام مكافأة التقييم"}
+                          ? "✓ Recompensa por reseña recibida"
+                          : "✓ تم استلام مكافأة التقييم"}
                     </span>
                   </div>
                   {reviewNotice && (
@@ -1764,8 +1823,8 @@ export default function CustomerPassHubClient({
                     {locale === "fr"
                       ? "⏳ Vérification de votre avis en cours..."
                       : locale === "es"
-                      ? "⏳ Verificando tu reseña..."
-                      : "⏳ جاري التحقق من تقييمك..."}
+                        ? "⏳ Verificando tu reseña..."
+                        : "⏳ جاري التحقق من تقييمك..."}
                   </span>
                 </div>
               ) : (
@@ -1780,8 +1839,8 @@ export default function CustomerPassHubClient({
                       {locale === "fr"
                         ? "Noter 5★ sur Google Maps & Recevoir le bonus"
                         : locale === "es"
-                        ? "Valorar 5★ en Google Maps y recibir bono"
-                        : "تقييم 5 نجوم في خرائط Google واستلام المكافأة"}
+                          ? "Valorar 5★ en Google Maps y recibir bono"
+                          : "تقييم 5 نجوم في خرائط Google واستلام المكافأة"}
                     </span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </button>
@@ -2158,7 +2217,10 @@ export default function CustomerPassHubClient({
         </div>
 
         {/* Pass Details & Recent Activity Drawer */}
-        <div className={`p-5 rounded-2xl bg-white border border-[#161514]/10 space-y-4 shadow-sm ${isRTL ? "text-right" : "text-left"}`}>
+        <div
+          id="pass-activity-section"
+          className={`p-5 rounded-2xl bg-white border border-[#161514]/10 space-y-4 shadow-sm ${isRTL ? "text-right" : "text-left"}`}
+        >
           <h2 className="text-xs font-bold text-[#161514] flex items-center justify-between pb-2 border-b border-[#161514]/10">
             <span>{t.pass.activityDrawerTitle}</span>
             <span className="text-[10px] font-mono text-[#161514]/65">
@@ -2816,6 +2878,122 @@ export default function CustomerPassHubClient({
             </button>
           </div>
         </div>
+      )}
+
+      {/* App Shell Sticky Bottom Navigation + Center Camera Scan FAB (CUSTOMER_QR stores) */}
+      {isSelfStampQrMerchant && (
+        <nav
+          aria-label={
+            locale === "fr"
+              ? "Navigation de la carte"
+              : locale === "es"
+                ? "Navegación de la tarjeta"
+                : "شريط التنقل السريع للبطاقة"
+          }
+          className="fixed bottom-0 left-0 right-0 z-40 max-w-[430px] mx-auto bg-white/95 backdrop-blur-md border-t border-[#161514]/10 shadow-[0_-6px_24px_rgba(22,21,20,0.08)] px-4"
+          style={{
+            paddingTop: "8px",
+            paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 8px)",
+          }}
+        >
+          <div className="grid grid-cols-3 items-end gap-2">
+            {/* Tab 1: My Card */}
+            <button
+              type="button"
+              onClick={() => {
+                setAppNavTab("card");
+                if (typeof window !== "undefined") {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 transition cursor-pointer ${appNavTab === "card"
+                ? "text-[#DA5004] font-bold"
+                : "text-[#161514]/65 hover:text-[#161514] font-semibold"
+                }`}
+            >
+              <CreditCard className="w-5 h-5" aria-hidden="true" />
+              <span className="text-[11px]">
+                {locale === "fr"
+                  ? "Ma carte"
+                  : locale === "es"
+                    ? "Mi tarjeta"
+                    : "بطاقتي"}
+              </span>
+            </button>
+
+            {/* Center Elevated FAB: Camera QR Scan */}
+            <div className="flex flex-col items-center -mt-6">
+              <button
+                type="button"
+                onClick={() => setIsQrScannerOpen(true)}
+                aria-label={
+                  locale === "fr"
+                    ? "Scanner le QR pour recevoir un tampon"
+                    : locale === "es"
+                      ? "Escanear QR para sellar"
+                      : "مسح QR لأخذ طابع"
+                }
+                className="w-14 h-14 min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-br from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] hover:to-[#E25102] text-white shadow-lg shadow-[#F85B04]/35 border-4 border-white flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+              >
+                <Camera className="w-6 h-6" aria-hidden="true" />
+              </button>
+              <span className="text-[10px] font-extrabold text-[#DA5004] mt-0.5">
+                {locale === "fr"
+                  ? "Scanner QR"
+                  : locale === "es"
+                    ? "Escanear"
+                    : "مسح وختم"}
+              </span>
+            </div>
+
+            {/* Tab 3: Activity / Store Info */}
+            <button
+              type="button"
+              onClick={() => {
+                setAppNavTab("activity");
+                if (typeof document !== "undefined") {
+                  const target = document.getElementById("pass-activity-section");
+                  target?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }
+              }}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 transition cursor-pointer ${appNavTab === "activity"
+                ? "text-[#DA5004] font-bold"
+                : "text-[#161514]/65 hover:text-[#161514] font-semibold"
+                }`}
+            >
+              <History className="w-5 h-5" aria-hidden="true" />
+              <span className="text-[11px]">
+                {locale === "fr"
+                  ? "Activité"
+                  : locale === "es"
+                    ? "Actividad"
+                    : "السجل"}
+              </span>
+            </button>
+          </div>
+        </nav>
+      )}
+
+      {/* Customer Camera QR Scanner Modal */}
+      {isSelfStampQrMerchant && (
+        <CustomerQrScannerModal
+          isOpen={isQrScannerOpen}
+          onClose={() => setIsQrScannerOpen(false)}
+          locale={locale}
+          merchant={{
+            name: merchant.name,
+            slug: merchant.slug,
+            stampsRequired: merchant.stampsRequired,
+            rewardName: merchant.rewardName,
+          }}
+          customer={{
+            name: customer.name,
+            passSerial: customer.passSerial,
+            loyaltyType: customer.loyaltyType,
+            stamps: customer.stamps,
+          }}
+          onStampSuccess={handleSelfStampSuccess}
+        />
       )}
     </div>
   );
