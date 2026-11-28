@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ADMIN_COOKIE_NAME, verifyAdminToken } from "@/lib/auth";
-import { invalidateStandCache } from "@/lib/cache";
+import { invalidateMerchantCache, invalidateStandCache } from "@/lib/cache";
+import {
+  generateSelfStampSecret,
+  normalizeSelfStampCooldownHours,
+  normalizeStampMethod,
+} from "@/lib/daily-stamp-code";
 import { hasRadarAndReviewsFeature, normalizeMerchantPlan } from "@/lib/pricing";
 import { isValidCoordinatePair } from "@/lib/radar";
 
@@ -91,6 +96,8 @@ export async function POST(req: NextRequest) {
       autoRadar = true,
       autoNearReward = false,
       allowMultiStamps = false,
+      stampMethod = "MERCHANT_SCAN",
+      selfStampCooldownHours = 12,
       isActive = true,
       standId = null,
       standBranchName = null,
@@ -127,6 +134,14 @@ export async function POST(req: NextRequest) {
     const resolvedBranches = Math.max(1, Number(maxBranches) || 1);
     const resolvedPlan = normalizeMerchantPlan(plan, resolvedBranches);
     const canUseRadarReviews = hasRadarAndReviewsFeature(resolvedPlan);
+    const resolvedStampMethod = normalizeStampMethod(stampMethod);
+    const resolvedSelfStampCooldown = normalizeSelfStampCooldownHours(
+      selfStampCooldownHours
+    );
+    const generatedSelfStampToken =
+      resolvedStampMethod === "CUSTOMER_QR" ? generateSelfStampSecret(8) : null;
+    const generatedSelfStampSalt =
+      resolvedStampMethod === "CUSTOMER_QR" ? generateSelfStampSecret(8) : null;
 
     const { merchant, assignedStand } = await prisma.$transaction(async (tx) => {
       // Check slug collision inside transaction
@@ -172,6 +187,10 @@ export async function POST(req: NextRequest) {
           autoRadar: canUseRadarReviews ? Boolean(autoRadar) : false,
           autoNearReward: Boolean(autoNearReward),
           allowMultiStamps: Boolean(allowMultiStamps),
+          stampMethod: resolvedStampMethod,
+          selfStampToken: generatedSelfStampToken,
+          selfStampDailySalt: generatedSelfStampSalt,
+          selfStampCooldownHours: resolvedSelfStampCooldown,
           isActive: Boolean(isActive),
         },
       });
@@ -226,6 +245,7 @@ export async function POST(req: NextRequest) {
     if (assignedStand?.code) {
       invalidateStandCache(assignedStand.code);
     }
+    invalidateMerchantCache(merchant.slug);
 
     return NextResponse.json(
       { ...merchant, assignedStand },

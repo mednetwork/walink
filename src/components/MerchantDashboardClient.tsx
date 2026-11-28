@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import QRCode from "qrcode";
 import { getJoinUrl, getPassUrl } from "@/lib/urls";
 import { isCasablancaPlaceholderCoords, isValidCoordinatePair } from "@/lib/radar";
 import {
@@ -220,6 +221,17 @@ interface MerchantDashboardClientProps {
     autoRadar: boolean;
     autoNearReward: boolean;
     allowMultiStamps?: boolean;
+    stampMethod?: string;
+    selfStampCooldownHours?: number;
+    todayDailyCode?: string | null;
+    todayDateLabel?: string | null;
+    selfStampUrl?: string | null;
+    weekDailyCodes?: Array<{
+      dateKey: string;
+      label: string;
+      code: string;
+      isToday: boolean;
+    }>;
   };
   initialAuthSession?: InitialAuthSession;
   initialCustomers: CustomerData[];
@@ -466,6 +478,24 @@ export default function MerchantDashboardClient({
             longitude: nextLng,
             googleMapsUrl: nextMapsUrl,
             radarMessage: nextRadarMsg,
+            ...(typeof data.merchant.stampMethod === "string"
+              ? { stampMethod: data.merchant.stampMethod }
+              : {}),
+            ...(typeof data.merchant.selfStampCooldownHours === "number"
+              ? { selfStampCooldownHours: data.merchant.selfStampCooldownHours }
+              : {}),
+            ...("todayDailyCode" in data.merchant
+              ? { todayDailyCode: data.merchant.todayDailyCode }
+              : {}),
+            ...("todayDateLabel" in data.merchant
+              ? { todayDateLabel: data.merchant.todayDateLabel }
+              : {}),
+            ...("selfStampUrl" in data.merchant
+              ? { selfStampUrl: data.merchant.selfStampUrl }
+              : {}),
+            ...(Array.isArray(data.merchant.weekDailyCodes)
+              ? { weekDailyCodes: data.merchant.weekDailyCodes }
+              : {}),
           }));
 
           if (!hasLocationUnsavedRef.current) {
@@ -1325,6 +1355,58 @@ export default function MerchantDashboardClient({
   const [storeMapsQuickUrl, setStoreMapsQuickUrl] = useState("");
   const [resolvingStoreMaps, setResolvingStoreMaps] = useState(false);
   const [resolvingBranchMaps, setResolvingBranchMaps] = useState(false);
+  const [copiedDailyCode, setCopiedDailyCode] = useState(false);
+  const [showWeekCodesModal, setShowWeekCodesModal] = useState(false);
+  const [copiedWeekSchedule, setCopiedWeekSchedule] = useState(false);
+
+  const handleCopyTodayDailyCode = async () => {
+    if (!merchant.todayDailyCode) return;
+    try {
+      await navigator.clipboard.writeText(merchant.todayDailyCode);
+      setCopiedDailyCode(true);
+      setTimeout(() => setCopiedDailyCode(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleDownloadStoreSelfStampQr = async () => {
+    if (!isOwner || !merchant.selfStampUrl) return;
+    try {
+      const qrDataUrl = await QRCode.toDataURL(merchant.selfStampUrl, {
+        width: 1024,
+        margin: 2,
+        errorCorrectionLevel: "H",
+        color: {
+          dark: "#000000",
+          light: "#FFFFFF",
+        },
+      });
+      const link = document.createElement("a");
+      link.href = qrDataUrl;
+      link.download = `walink-cashier-qr-${merchant.slug}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      console.warn("Self-stamp QR download failed:", err);
+    }
+  };
+
+  const handleCopyWeekSchedule = async () => {
+    if (!isOwner || !merchant.weekDailyCodes?.length) return;
+    const lines = merchant.weekDailyCodes.map(
+      (item) => `${item.label} (${item.dateKey}): ${item.code}`
+    );
+    const text = `أكواد إضافة الأختام الأسبوعية — ${merchant.name}\n\n${lines.join("\n")}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedWeekSchedule(true);
+      setTimeout(() => setCopiedWeekSchedule(false), 2500);
+    } catch {
+      // ignore
+    }
+  };
 
   const [automations, setAutomations] = useState({
     autoWinback: merchant.autoWinback,
@@ -2765,6 +2847,106 @@ export default function MerchantDashboardClient({
                 </div>
               </div>
             </div>
+
+            {/* Daily 4-Digit Self-Stamp Code Card (CUSTOMER_QR mode, unlocked session only) */}
+            {merchant.stampMethod === "CUSTOMER_QR" && merchant.todayDailyCode && (
+              <div className="p-4 rounded-2xl bg-[#161514] text-white border border-[#161514] shadow-md space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <KeyRound className="w-4 h-4 text-[#FA7F3B]" />
+                      <span className="text-xs font-extrabold text-white">
+                        {locale === "fr"
+                          ? "Code du jour pour ajouter un tampon"
+                          : locale === "es"
+                            ? "Código del día para añadir sello"
+                            : "كود اليوم لإضافة الطوابع"}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-white/65 block mt-0.5 tabular-nums">
+                      {merchant.todayDateLabel || ""} •{" "}
+                      {locale === "fr"
+                        ? `Verrouillage ${merchant.selfStampCooldownHours || 12}h`
+                        : locale === "es"
+                          ? `Bloqueo ${merchant.selfStampCooldownHours || 12}h`
+                          : `قفل التكرار كل ${merchant.selfStampCooldownHours || 12} ساعة`}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyTodayDailyCode()}
+                    className="min-h-[44px] px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    {copiedDailyCode ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <BookmarkPlus className="w-3.5 h-3.5 text-[#FA7F3B]" />
+                    )}
+                    <span>
+                      {copiedDailyCode
+                        ? locale === "fr"
+                          ? "Copié !"
+                          : locale === "es"
+                            ? "¡Copiado!"
+                            : "تم النسخ"
+                        : locale === "fr"
+                          ? "Copier"
+                          : locale === "es"
+                            ? "Copiar"
+                            : "نسخ الكود"}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#2A2826] border border-white/10 flex items-center justify-center">
+                  <span
+                    dir="ltr"
+                    className="text-3xl sm:text-4xl font-mono font-black tracking-[0.3em] text-[#FA7F3B] tabular-nums select-all"
+                  >
+                    {merchant.todayDailyCode}
+                  </span>
+                </div>
+
+                {isOwner && (
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    {merchant.weekDailyCodes && merchant.weekDailyCodes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowWeekCodesModal(true)}
+                        className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-[#F85B04] hover:bg-[#DA5004] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>
+                          {locale === "fr"
+                            ? "Codes de la semaine (7j)"
+                            : locale === "es"
+                              ? "Códigos de la semana (7d)"
+                              : "أكواد الأسبوع (7 أيام)"}
+                        </span>
+                      </button>
+                    )}
+
+                    {merchant.selfStampUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadStoreSelfStampQr()}
+                        className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-[#EFEAE4] text-[#161514] text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#DA5004]" />
+                        <span>
+                          {locale === "fr"
+                            ? "Télécharger QR Caisse"
+                            : locale === "es"
+                              ? "Descargar QR Caja"
+                              : "تنزيل QR الكاشير"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Inactive Customers Alert (Owner Promo Trigger Only) */}
             {isOwner && metrics.audienceCounts.quiet > 0 && (
@@ -5656,6 +5838,107 @@ export default function MerchantDashboardClient({
                 )}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Owner-Only 7-Day Daily Codes Schedule Modal (CUSTOMER_QR mode) */}
+      {showWeekCodesModal && isOwner && merchant.weekDailyCodes && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="أكواد الأسبوع لإضافة الطوابع"
+        >
+          <div className="w-full max-w-md bg-white rounded-3xl border border-[#161514]/10 shadow-2xl overflow-hidden text-[#161514]">
+            <div className="p-4 bg-[#161514] text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#FA7F3B]" />
+                <div>
+                  <h3 className="text-sm font-extrabold">
+                    {locale === "fr"
+                      ? "Codes quotidiens (7 jours)"
+                      : locale === "es"
+                        ? "Códigos diarios (7 días)"
+                        : "جدول أكواد الأسبوع (7 أيام)"}
+                  </h3>
+                  <p className="text-[11px] text-white/65">
+                    {locale === "fr"
+                      ? "Partagez cette liste avec votre caissier sans lui donner accès au tableau de bord."
+                      : locale === "es"
+                        ? "Comparte esta lista con tu cajero sin darle acceso al panel."
+                        : "أعطه للكاشير ليستخدمه طوال الأسبوع بدون الحاجة لفتح الهاتف."}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowWeekCodesModal(false)}
+                aria-label="إغلاق"
+                className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-2.5 max-h-[60vh] overflow-y-auto bg-[#EFEAE4]">
+              {merchant.weekDailyCodes.map((entry) => (
+                <div
+                  key={entry.dateKey}
+                  className={`p-3 rounded-2xl border flex items-center justify-between gap-3 ${
+                    entry.isToday
+                      ? "bg-white border-[#F85B04] ring-1 ring-[#F85B04] shadow-sm"
+                      : "bg-white/90 border-[#161514]/10"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-[#161514]">
+                        {entry.label}
+                      </span>
+                      {entry.isToday && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#F85B04] text-white text-[10px] font-bold">
+                          اليوم
+                        </span>
+                      )}
+                    </div>
+                    <span dir="ltr" className="text-[10px] font-mono text-[#161514]/55 tabular-nums">
+                      {entry.dateKey}
+                    </span>
+                  </div>
+
+                  <span
+                    dir="ltr"
+                    className={`px-3 py-1.5 rounded-xl font-mono font-black text-base tracking-widest tabular-nums ${
+                      entry.isToday
+                        ? "bg-[#161514] text-[#FA7F3B]"
+                        : "bg-[#EFEAE4] text-[#161514]"
+                    }`}
+                  >
+                    {entry.code}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="p-4 bg-white border-t border-[#161514]/10 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyWeekSchedule()}
+                className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-[#F85B04] hover:bg-[#DA5004] text-white text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                {copiedWeekSchedule ? (
+                  <Check className="w-4 h-4" />
+                ) : (
+                  <BookmarkPlus className="w-4 h-4" />
+                )}
+                <span>
+                  {copiedWeekSchedule
+                    ? "تم نسخ جدول الأسبوع للواتساب!"
+                    : "نسخ الجدول كاملاً (للواتساب / الطباعة)"}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { hasRadarAndReviewsFeature, normalizeMerchantPlan } from "@/lib/pricing";
 import { invalidateMerchantCache, standByCodeCache } from "@/lib/cache";
+import {
+  generateSelfStampSecret,
+  normalizeSelfStampCooldownHours,
+  normalizeStampMethod,
+} from "@/lib/daily-stamp-code";
 import { syncMerchantAppleWalletLocations } from "@/lib/apple-wallet";
 
 export async function GET(
@@ -95,6 +100,8 @@ export async function PATCH(
       "autoRadar",
       "autoNearReward",
       "allowMultiStamps",
+      "stampMethod",
+      "selfStampCooldownHours",
       "isActive",
       "staffMembers",
       "cooldownMinutes",
@@ -131,6 +138,12 @@ export async function PATCH(
               updateData[key] = parsedCoord;
             }
           }
+        } else if (key === "stampMethod") {
+          updateData.stampMethod = normalizeStampMethod(String(body[key] || ""));
+        } else if (key === "selfStampCooldownHours") {
+          updateData.selfStampCooldownHours = normalizeSelfStampCooldownHours(
+            body[key]
+          );
         } else if (
           key.startsWith("auto") ||
           key === "isActive" ||
@@ -156,11 +169,29 @@ export async function PATCH(
         radarMessage: true,
         radarZones: true,
         branches: true,
+        stampMethod: true,
+        selfStampToken: true,
+        selfStampDailySalt: true,
+        selfStampCooldownHours: true,
       },
     });
 
     if (!existingMerchant) {
       return NextResponse.json({ error: "المحل غير موجود" }, { status: 404 });
+    }
+
+    const effectiveNextStampMethod =
+      typeof updateData.stampMethod === "string"
+        ? normalizeStampMethod(updateData.stampMethod)
+        : normalizeStampMethod(existingMerchant.stampMethod);
+
+    if (effectiveNextStampMethod === "CUSTOMER_QR") {
+      if (!existingMerchant.selfStampToken) {
+        updateData.selfStampToken = generateSelfStampSecret(8);
+      }
+      if (!existingMerchant.selfStampDailySalt) {
+        updateData.selfStampDailySalt = generateSelfStampSecret(8);
+      }
     }
 
     if ("plan" in updateData || "maxBranches" in updateData) {

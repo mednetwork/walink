@@ -65,6 +65,24 @@ export function getStandUrl(code: string): string {
 }
 
 /**
+ * Returns the static cashier counter self-stamp QR URL (wjoin.walink.ma/stamp/SLUG?k=TOKEN)
+ */
+export function getSelfStampUrl(slug: string, token: string): string {
+  const cleanSlug = encodeURIComponent(slug.trim());
+  const cleanToken = encodeURIComponent(token.trim());
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname.toLowerCase();
+    if (host.includes("walink.ma")) {
+      return `https://wjoin.walink.ma/stamp/${cleanSlug}?k=${cleanToken}`;
+    }
+    return `${window.location.origin}/stamp/${cleanSlug}?k=${cleanToken}`;
+  }
+  return isProduction()
+    ? `https://wjoin.walink.ma/stamp/${cleanSlug}?k=${cleanToken}`
+    : `/stamp/${cleanSlug}?k=${cleanToken}`;
+}
+
+/**
  * Returns the customer digital pass URL
  */
 export function getPassUrl(serial: string, lang?: string | null): string {

@@ -2,6 +2,16 @@ import React from "react";
 import { notFound } from "next/navigation";
 import prisma from "@/lib/prisma";
 import MerchantForm from "@/components/MerchantForm";
+import {
+  computeDailyStampCode,
+  formatMoroccoDateLabel,
+  getMoroccoDateKey,
+  normalizeSelfStampCooldownHours,
+  normalizeStampMethod,
+} from "@/lib/daily-stamp-code";
+import { getSelfStampUrl } from "@/lib/urls";
+
+export const dynamic = "force-dynamic";
 
 interface EditMerchantPageProps {
   params: {
@@ -68,8 +78,26 @@ export default async function EditMerchantPage({ params }: EditMerchantPageProps
     autoRadar: merchant.autoRadar,
     autoNearReward: merchant.autoNearReward,
     allowMultiStamps: Boolean(merchant.allowMultiStamps),
+    stampMethod: normalizeStampMethod(merchant.stampMethod),
+    selfStampCooldownHours: normalizeSelfStampCooldownHours(
+      merchant.selfStampCooldownHours
+    ),
     isActive: merchant.isActive,
   };
+
+  const selfStampInfo =
+    normalizeStampMethod(merchant.stampMethod) === "CUSTOMER_QR" &&
+    merchant.selfStampToken &&
+    merchant.selfStampDailySalt
+      ? {
+          selfStampUrl: getSelfStampUrl(merchant.slug, merchant.selfStampToken),
+          todayDailyCode: computeDailyStampCode(
+            merchant.id,
+            merchant.selfStampDailySalt
+          ),
+          moroccoDateLabel: formatMoroccoDateLabel(getMoroccoDateKey()),
+        }
+      : null;
 
   return (
     <div className="space-y-6">
@@ -86,6 +114,7 @@ export default async function EditMerchantPage({ params }: EditMerchantPageProps
         initialData={initialData}
         isEdit={true}
         linkedStands={linkedStands}
+        selfStampInfo={selfStampInfo}
       />
     </div>
   );

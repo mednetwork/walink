@@ -22,6 +22,8 @@ import {
   QrCode,
   Search,
   Link2,
+  Download,
+  Copy,
   LocateFixed,
   Loader2,
   Sparkles as WandIcon,
@@ -151,7 +153,15 @@ interface MerchantFormData {
   autoRadar: boolean;
   autoNearReward: boolean;
   allowMultiStamps: boolean;
+  stampMethod: "MERCHANT_SCAN" | "CUSTOMER_QR";
+  selfStampCooldownHours: number;
   isActive: boolean;
+}
+
+export interface SelfStampAdminInfo {
+  selfStampUrl: string;
+  todayDailyCode: string;
+  moroccoDateLabel: string;
 }
 
 export interface AvailableQrStandOption {
@@ -175,6 +185,7 @@ interface MerchantFormProps {
   isEdit?: boolean;
   availableStands?: AvailableQrStandOption[];
   linkedStands?: LinkedQrStandInfo[];
+  selfStampInfo?: SelfStampAdminInfo | null;
 }
 
 export default function MerchantForm({
@@ -182,6 +193,7 @@ export default function MerchantForm({
   isEdit = false,
   availableStands = [],
   linkedStands = [],
+  selfStampInfo = null,
 }: MerchantFormProps) {
   const router = useRouter();
 
@@ -219,8 +231,73 @@ export default function MerchantForm({
     autoRadar: initialData?.autoRadar ?? true,
     autoNearReward: initialData?.autoNearReward ?? false,
     allowMultiStamps: initialData?.allowMultiStamps ?? false,
+    stampMethod:
+      initialData?.stampMethod === "CUSTOMER_QR" ? "CUSTOMER_QR" : "MERCHANT_SCAN",
+    selfStampCooldownHours: initialData?.selfStampCooldownHours ?? 12,
     isActive: initialData?.isActive ?? true,
   });
+
+  const [selfStampQrPreview, setSelfStampQrPreview] = useState<string>("");
+  const [copiedSelfStampUrl, setCopiedSelfStampUrl] = useState<boolean>(false);
+
+  useEffect(() => {
+    const url = selfStampInfo?.selfStampUrl;
+    if (!url) {
+      setSelfStampQrPreview("");
+      return;
+    }
+    let cancelled = false;
+    QRCode.toDataURL(url, {
+      width: 320,
+      margin: 2,
+      errorCorrectionLevel: "H",
+      color: {
+        dark: "#161514",
+        light: "#FFFFFF",
+      },
+    })
+      .then((dataUrl) => {
+        if (!cancelled) setSelfStampQrPreview(dataUrl);
+      })
+      .catch((err) => console.warn("Self-stamp QR preview warning:", err));
+    return () => {
+      cancelled = true;
+    };
+  }, [selfStampInfo?.selfStampUrl]);
+
+  const handleDownloadSelfStampQr = async () => {
+    if (!selfStampInfo?.selfStampUrl) return;
+    try {
+      const highRes = await QRCode.toDataURL(selfStampInfo.selfStampUrl, {
+        width: 1024,
+        margin: 2,
+        errorCorrectionLevel: "H",
+        color: {
+          dark: "#000000",
+          light: "#FFFFFF",
+        },
+      });
+      const link = document.createElement("a");
+      link.href = highRes;
+      link.download = `walink-cashier-stamp-qr-${formData.slug || "store"}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err) {
+      console.warn("Download self-stamp QR failed:", err);
+    }
+  };
+
+  const handleCopySelfStampUrl = async () => {
+    if (!selfStampInfo?.selfStampUrl) return;
+    try {
+      await navigator.clipboard.writeText(selfStampInfo.selfStampUrl);
+      setCopiedSelfStampUrl(true);
+      setTimeout(() => setCopiedSelfStampUrl(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -1587,6 +1664,154 @@ export default function MerchantForm({
                   {formData.allowMultiStamps ? "مفعّل" : "معطّل"}
                 </span>
               </label>
+
+              {/* Self-Stamp Cashier QR Mode Selector */}
+              <div className="sm:col-span-2 p-4 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 space-y-3 mt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold text-[#161514] block">
+                      طريقة إضافة الطوابع للزبائن
+                    </span>
+                    <span className="text-[11px] text-[#161514]/65">
+                      اختر بين مسح الكاشير لبطاقة الزبون، أو وضع QR ختم ثابت عند الكاشير يمسحه الزبون + كود اليوم.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormData({ ...formData, stampMethod: "MERCHANT_SCAN" })
+                    }
+                    className={`min-h-[52px] p-3.5 rounded-2xl border text-start transition flex items-start gap-2.5 cursor-pointer ${
+                      formData.stampMethod === "MERCHANT_SCAN"
+                        ? "bg-white border-[#F85B04] ring-1 ring-[#F85B04] shadow-sm"
+                        : "bg-white/70 border-[#161514]/10 hover:bg-white"
+                    }`}
+                  >
+                    <QrCode className="w-4 h-4 text-[#DA5004] shrink-0 mt-0.5" />
+                    <div>
+                      <span className="text-xs font-bold text-[#161514] block">
+                        الكاشير يمسح بطاقة الزبون (الافتراضي)
+                      </span>
+                      <span className="text-[10px] text-[#161514]/65 block mt-0.5">
+                        الطريقة القياسية عبر لوحة التاجر (أختام + كاش باك).
+                      </span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormData({ ...formData, stampMethod: "CUSTOMER_QR" })
+                    }
+                    className={`min-h-[52px] p-3.5 rounded-2xl border text-start transition flex items-start gap-2.5 cursor-pointer ${
+                      formData.stampMethod === "CUSTOMER_QR"
+                        ? "bg-white border-[#F85B04] ring-1 ring-[#F85B04] shadow-sm"
+                        : "bg-white/70 border-[#161514]/10 hover:bg-white"
+                    }`}
+                  >
+                    <KeyRound className="w-4 h-4 text-[#DA5004] shrink-0 mt-0.5" />
+                    <div>
+                      <span className="text-xs font-bold text-[#161514] block">
+                        الزبون يمسح QR الكاشير + كود اليوم
+                      </span>
+                      <span className="text-[10px] text-[#161514]/65 block mt-0.5">
+                        QR ثابت لا يتغير + كود يومي (4 أرقام) لمن لا يريد مسك الهاتف.
+                      </span>
+                    </div>
+                  </button>
+                </div>
+
+                {formData.stampMethod === "CUSTOMER_QR" && (
+                  <div className="space-y-3 pt-1">
+                    <div>
+                      <label
+                        htmlFor="self-stamp-cooldown"
+                        className="text-xs font-semibold text-[#161514] mb-1 block"
+                      >
+                        مدة قفل التكرار لنفس الزبون (منع أخذ أكثر من ختم في نفس اليوم):
+                      </label>
+                      <select
+                        id="self-stamp-cooldown"
+                        value={formData.selfStampCooldownHours}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            selfStampCooldownHours: Number(e.target.value) || 12,
+                          })
+                        }
+                        className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3.5 py-2 text-base sm:text-sm font-semibold text-[#161514] focus:outline-none focus:border-[#F85B04]"
+                      >
+                        <option value={4}>كل 4 ساعات</option>
+                        <option value={6}>كل 6 ساعات</option>
+                        <option value={12}>كل 12 ساعة (موصى به)</option>
+                        <option value={24}>مرة واحدة كل 24 ساعة</option>
+                      </select>
+                    </div>
+
+                    {isEdit && selfStampInfo ? (
+                      <div className="p-4 rounded-2xl bg-white border border-[#F85B04]/30 flex flex-col sm:flex-row items-center gap-4">
+                        <div className="w-24 h-24 rounded-xl bg-white border border-[#161514]/10 flex items-center justify-center p-1 shrink-0">
+                          {selfStampQrPreview ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={selfStampQrPreview}
+                              alt="Cashier Self-Stamp QR"
+                              width={96}
+                              height={96}
+                              className="w-full h-full object-contain"
+                            />
+                          ) : (
+                            <QrCode className="w-8 h-8 text-[#F85B04]/40 animate-pulse" />
+                          )}
+                        </div>
+
+                        <div className="flex-1 min-w-0 space-y-2 text-start w-full">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[#161514]">
+                              QR الختم الثابت عند الكاشير
+                            </span>
+                            <span className="px-2.5 py-1 rounded-lg bg-[#161514] text-white text-xs font-mono font-extrabold tabular-nums">
+                              كود اليوم: {selfStampInfo.todayDailyCode}
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-[#161514]/65 block">
+                            {selfStampInfo.moroccoDateLabel} • لا يتغير رابط QR أبداً بعد الطباعة.
+                          </span>
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadSelfStampQr()}
+                              className="min-h-[44px] px-3 py-1.5 rounded-xl bg-[#F85B04] hover:bg-[#DA5004] text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>تحميل QR الختم (PNG)</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopySelfStampUrl()}
+                              className="min-h-[44px] px-3 py-1.5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] text-[#161514] text-xs font-semibold border border-[#161514]/10 inline-flex items-center gap-1.5 transition cursor-pointer"
+                            >
+                              {copiedSelfStampUrl ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5 text-[#DA5004]" />
+                              )}
+                              <span>{copiedSelfStampUrl ? "تم النسخ!" : "نسخ الرابط"}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[#DA5004] font-semibold bg-white px-3 py-2 rounded-xl border border-[#F85B04]/25">
+                        بعد حفظ بيانات المتجر، سيتم توليد رابط ورمز QR الختم الثابت + كود اليوم تلقائياً في هذه الصفحة وفي لوحة التاجر.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 

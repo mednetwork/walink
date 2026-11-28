@@ -10,6 +10,15 @@ import {
   scopeMetricsToBranch,
 } from "@/lib/metrics";
 import { formatBillingMonth } from "@/lib/pricing";
+import {
+  computeDailyStampCode,
+  formatMoroccoDateLabel,
+  getMoroccoDateKey,
+  getUpcomingDailyCodes,
+  normalizeSelfStampCooldownHours,
+  normalizeStampMethod,
+} from "@/lib/daily-stamp-code";
+import { getSelfStampUrl } from "@/lib/urls";
 
 export async function GET(
   req: NextRequest,
@@ -115,6 +124,35 @@ export async function GET(
 
     const monthlyPointsUsed = pointAgg?._sum.points ?? 0;
 
+    const resolvedStampMethod = normalizeStampMethod(merchant.stampMethod);
+    const canSeeDailyCode =
+      resolvedStampMethod === "CUSTOMER_QR" &&
+      Boolean(merchant.selfStampToken) &&
+      Boolean(merchant.selfStampDailySalt);
+
+    const todayDailyCode =
+      canSeeDailyCode && merchant.selfStampDailySalt
+        ? computeDailyStampCode(
+            merchant.id,
+            merchant.selfStampDailySalt,
+            getMoroccoDateKey(now)
+          )
+        : null;
+
+    const todayDateLabel = canSeeDailyCode
+      ? formatMoroccoDateLabel(getMoroccoDateKey(now))
+      : null;
+
+    const selfStampUrl =
+      canSeeDailyCode && session.role === "OWNER" && merchant.selfStampToken
+        ? getSelfStampUrl(merchant.slug, merchant.selfStampToken)
+        : null;
+
+    const weekDailyCodes =
+      canSeeDailyCode && session.role === "OWNER" && merchant.selfStampDailySalt
+        ? getUpcomingDailyCodes(merchant.id, merchant.selfStampDailySalt, 7, now)
+        : [];
+
     return NextResponse.json({
       merchant: {
         id: merchant.id,
@@ -150,6 +188,14 @@ export async function GET(
         autoRadar: merchant.autoRadar,
         autoNearReward: merchant.autoNearReward,
         allowMultiStamps: Boolean(merchant.allowMultiStamps),
+        stampMethod: resolvedStampMethod,
+        selfStampCooldownHours: normalizeSelfStampCooldownHours(
+          merchant.selfStampCooldownHours
+        ),
+        todayDailyCode,
+        todayDateLabel,
+        selfStampUrl,
+        weekDailyCodes,
         isActive: merchant.isActive,
       },
       customers: merchant.customers,

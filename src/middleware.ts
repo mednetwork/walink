@@ -199,6 +199,8 @@ export async function middleware(req: NextRequest) {
     const isAllowedJoinPath =
       pathname.startsWith("/join/") ||
       pathname.startsWith("/api/join/") ||
+      pathname.startsWith("/stamp/") ||
+      pathname.startsWith("/api/stamp/") ||
       pathname.startsWith("/s/");
 
     if (!isAllowedJoinPath) {

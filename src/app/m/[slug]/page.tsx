@@ -13,6 +13,15 @@ import {
   scopeMetricsToBranch,
 } from "@/lib/metrics";
 import { formatBillingMonth } from "@/lib/pricing";
+import {
+  computeDailyStampCode,
+  formatMoroccoDateLabel,
+  getMoroccoDateKey,
+  getUpcomingDailyCodes,
+  normalizeSelfStampCooldownHours,
+  normalizeStampMethod,
+} from "@/lib/daily-stamp-code";
+import { getSelfStampUrl } from "@/lib/urls";
 import { getCachedMerchantPublicBySlug } from "@/lib/cache";
 import MerchantDashboardClient from "@/components/MerchantDashboardClient";
 
@@ -177,7 +186,37 @@ export default async function MerchantDashboardPage({ params }: MerchantPageProp
 
   const monthlyPointsUsed = pointUsageAgg?._sum.points ?? 0;
 
-  // Serialize dates for Client Component (never send raw owner PIN or unauthorized data)
+  const resolvedStampMethod = normalizeStampMethod(merchant.stampMethod);
+  const canSeeDailyCode =
+    isSessionValid &&
+    resolvedStampMethod === "CUSTOMER_QR" &&
+    Boolean(merchant.selfStampToken) &&
+    Boolean(merchant.selfStampDailySalt);
+
+  const todayDailyCode =
+    canSeeDailyCode && merchant.selfStampDailySalt
+      ? computeDailyStampCode(
+          merchant.id,
+          merchant.selfStampDailySalt,
+          getMoroccoDateKey(now)
+        )
+      : null;
+
+  const todayDateLabel = canSeeDailyCode
+    ? formatMoroccoDateLabel(getMoroccoDateKey(now))
+    : null;
+
+  const selfStampUrl =
+    canSeeDailyCode && sessionRole === "OWNER" && merchant.selfStampToken
+      ? getSelfStampUrl(merchant.slug, merchant.selfStampToken)
+      : null;
+
+  const weekDailyCodes =
+    canSeeDailyCode && sessionRole === "OWNER" && merchant.selfStampDailySalt
+      ? getUpcomingDailyCodes(merchant.id, merchant.selfStampDailySalt, 7, now)
+      : [];
+
+  // Serialize dates for Client Component (never send raw owner PIN, daily salt, or unauthorized data)
   const serializedMerchant = {
     id: merchant.id,
     name: merchant.name,
@@ -212,6 +251,14 @@ export default async function MerchantDashboardPage({ params }: MerchantPageProp
     autoRadar: merchant.autoRadar,
     autoNearReward: merchant.autoNearReward,
     allowMultiStamps: Boolean(merchant.allowMultiStamps),
+    stampMethod: resolvedStampMethod,
+    selfStampCooldownHours: normalizeSelfStampCooldownHours(
+      merchant.selfStampCooldownHours
+    ),
+    todayDailyCode,
+    todayDateLabel,
+    selfStampUrl,
+    weekDailyCodes,
   };
 
   const serializedCustomers = isSessionValid
