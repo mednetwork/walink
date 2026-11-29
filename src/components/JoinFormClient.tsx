@@ -55,10 +55,9 @@ interface JoinFormClientProps {
 }
 
 type UnifiedQrFlowStage =
-  | "phone_check"
+  | "entry"
   | "self_stamp"
-  | "stamped_result"
-  | "register";
+  | "stamped_result";
 
 const JOIN_PHONE_STORAGE_PREFIX = "walink_joined_phone_";
 const LEGACY_STAMP_PHONE_PREFIX = "walink_selfstamp_phone_";
@@ -142,10 +141,11 @@ export default function JoinFormClient({
   const [verifyingPin, setVerifyingPin] = useState(false);
 
   // Unified Single-QR Smart Flow State (CUSTOMER_QR stores)
-  const [qrStage, setQrStage] = useState<UnifiedQrFlowStage>(
-    isCustomerQrMode ? "phone_check" : "register"
-  );
+  const [qrStage, setQrStage] = useState<UnifiedQrFlowStage>("entry");
   const [checkingPhone, setCheckingPhone] = useState(false);
+  const [verifiedNewPhone, setVerifiedNewPhone] = useState<string | null>(null);
+  const [nameHighlightPrompt, setNameHighlightPrompt] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [lookupInfo, setLookupInfo] = useState<{
     maskedName?: string;
     maskedPhone?: string;
@@ -188,7 +188,11 @@ export default function JoinFormClient({
   }, [merchant.slug]);
 
   const performPhoneLookup = useCallback(
-    async (normalizedPhone: string, activeLocale: Locale, silent = false) => {
+    async (
+      normalizedPhone: string,
+      activeLocale: Locale,
+      silent = false
+    ): Promise<"EXISTS_SELF_STAMP" | "EXISTS_PIN" | "NOT_FOUND" | "ERROR"> => {
       if (!silent) {
         setCheckingPhone(true);
         setError(null);
@@ -218,11 +222,13 @@ export default function JoinFormClient({
           if (!silent) {
             setError(data.error || "تعذر التحقق من رقم الهاتف");
           }
-          return;
+          return "ERROR";
         }
 
         if (data.exists) {
           savePhoneToStorage(normalizedPhone);
+          setVerifiedNewPhone(null);
+          setNameHighlightPrompt(false);
           setLookupInfo({
             maskedName: data.maskedName,
             maskedPhone: data.maskedPhone,
@@ -232,23 +238,25 @@ export default function JoinFormClient({
           if (data.canSelfStamp) {
             setQrStage("self_stamp");
             setDailyCode("");
-          } else {
-            // Cashback card or merchant not using self-stamp -> offer PIN recovery
-            setPinModal({
-              isOpen: true,
-              maskedName: data.maskedName,
-              maskedPhone: data.maskedPhone,
-              attemptsRemaining: 5,
-              locked: false,
-              errorMsg: null,
-            });
+            return "EXISTS_SELF_STAMP";
           }
-        } else {
-          setLookupInfo(null);
-          if (!silent) {
-            setQrStage("register");
-          }
+          // Cashback card or non-self-stamp -> offer PIN recovery
+          setPinModal({
+            isOpen: true,
+            maskedName: data.maskedName,
+            maskedPhone: data.maskedPhone,
+            attemptsRemaining: 5,
+            locked: false,
+            errorMsg: null,
+          });
+          return "EXISTS_PIN";
         }
+
+        setLookupInfo(null);
+        if (!silent) {
+          setVerifiedNewPhone(normalizedPhone);
+        }
+        return "NOT_FOUND";
       } catch {
         if (!silent) {
           setError(
@@ -259,6 +267,7 @@ export default function JoinFormClient({
                 : "تعذر الاتصال بالخادم، يرجى المحاولة مرة أخرى."
           );
         }
+        return "ERROR";
       } finally {
         if (!silent) {
           setCheckingPhone(false);
@@ -297,26 +306,6 @@ export default function JoinFormClient({
       }
     }
   }, [isCustomerQrMode, merchant.slug, performPhoneLookup]);
-
-  const handlePhoneCheckSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setError(null);
-    const normalizedPhone = normalizeMoroccanPhone(phone);
-    setPhone(normalizedPhone);
-
-    if (!isValidMoroccanPhone(normalizedPhone)) {
-      setError(
-        locale === "ar"
-          ? "رقم الهاتف غير صحيح: يجب أن يتكون من 10 أرقام مغربية (مثال: 0612345678)"
-          : locale === "fr"
-            ? "Numéro invalide : il doit comporter 10 chiffres (ex: 0612345678)"
-            : "Número no válido: debe tener 10 dígitos (ej: 0612345678)"
-      );
-      return;
-    }
-
-    await performPhoneLookup(normalizedPhone, locale, false);
-  };
 
   const handleSelfStampSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -395,7 +384,15 @@ export default function JoinFormClient({
       if (data.errorCode === "CUSTOMER_NOT_FOUND") {
         clearStoredPhone();
         setLookupInfo(null);
-        setQrStage("register");
+        setQrStage("entry");
+        setNameHighlightPrompt(true);
+        setError(
+          locale === "fr"
+            ? "Numéro non inscrit : saisissez votre nom complet ci-dessus pour créer votre carte."
+            : locale === "es"
+              ? "Número no registrado: introduce tu nombre completo arriba para crear tu tarjeta."
+              : "هذا الرقم غير مسجل بعد — يرجى كتابة اسمك الكامل لإنشاء بطاقتك الآن."
+        );
         return;
       }
 
@@ -546,17 +543,6 @@ export default function JoinFormClient({
     e.preventDefault();
     setError(null);
 
-    if (!name.trim()) {
-      setError(
-        locale === "ar"
-          ? "يرجى كتابة الاسم الكامل"
-          : locale === "fr"
-          ? "Veuillez entrer votre nom complet"
-          : "Por favor introduce tu nombre completo"
-      );
-      return;
-    }
-
     const normalizedPhone = normalizeMoroccanPhone(phone);
     setPhone(normalizedPhone);
 
@@ -571,12 +557,47 @@ export default function JoinFormClient({
       return;
     }
 
+    if (isCustomerQrMode && verifiedNewPhone !== normalizedPhone) {
+      const lookupOutcome = await performPhoneLookup(
+        normalizedPhone,
+        locale,
+        false
+      );
+      if (lookupOutcome !== "NOT_FOUND") {
+        return;
+      }
+    }
+
+    if (!name.trim()) {
+      if (isCustomerQrMode) {
+        setNameHighlightPrompt(true);
+        setError(
+          locale === "fr"
+            ? "Vous êtes un nouveau client ! Veuillez saisir votre nom complet ci-dessus pour créer votre carte."
+            : locale === "es"
+              ? "¡Eres cliente nuevo! Introduce tu nombre completo arriba para crear tu tarjeta."
+              : "أنت زائر جديد! يرجى كتابة اسمك الكامل في الخانة أعلاه لإصدار بطاقتك الآن."
+        );
+        setTimeout(() => nameInputRef.current?.focus(), 50);
+      } else {
+        setError(
+          locale === "ar"
+            ? "يرجى كتابة الاسم الكامل"
+            : locale === "fr"
+            ? "Veuillez entrer votre nom complet"
+            : "Por favor introduce tu nombre completo"
+        );
+      }
+      return;
+    }
+
     setLoading(true);
 
     try {
       const res = await fetch(`/api/join/${merchant.slug}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(8000),
         body: JSON.stringify({
           name: name.trim(),
           phone: normalizedPhone,
@@ -744,75 +765,6 @@ export default function JoinFormClient({
           />
         </div>
 
-        {/* Customer Unified QR Stages OR Classic Onboarding Form */}
-        {isCustomerQrMode && qrStage === "phone_check" && (
-          <form onSubmit={handlePhoneCheckSubmit} className="space-y-4">
-            {error && (
-              <div className="p-3 rounded-2xl bg-[#FEE2E2] border border-[#FECACA] text-[#991B1B] text-xs font-semibold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <div className="p-3.5 rounded-2xl bg-[#EFEAE4]/70 border border-[#161514]/10 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#F85B04]/15 text-[#DA5004] flex items-center justify-center shrink-0">
-                <QrCode className="w-5 h-5" aria-hidden="true" />
-              </div>
-              <p className="text-xs text-[#161514]/80 font-medium leading-relaxed">
-                {locale === "fr"
-                  ? "Entrez votre numéro : si vous êtes déjà inscrit vous recevez votre tampon du jour, sinon vous créez votre carte en 5s."
-                  : locale === "es"
-                    ? "Introduce tu número: si ya estás registrado recibes tu sello de hoy, si no creas tu tarjeta en 5s."
-                    : "أدخل رقم هاتفك: إذا كنت مسجلاً ستأخذ طابع اليوم مباشرة، وإذا كنت زائراً جديداً ستنشئ بطاقتك في ثوانٍ."}
-              </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="unified-phone-check" className="text-xs font-bold text-[#161514] block">
-                {t.onboarding.phoneLabel}
-              </label>
-              <div className="relative">
-                <input
-                  id="unified-phone-check"
-                  type="tel"
-                  inputMode="tel"
-                  dir="ltr"
-                  maxLength={22}
-                  autoComplete="tel"
-                  required
-                  value={phone}
-                  onChange={(e) => setPhone(formatPhoneInputValue(e.target.value))}
-                  onBlur={() => setPhone((prev) => normalizeMoroccanPhone(prev))}
-                  placeholder={t.onboarding.phonePlaceholder}
-                  className={`w-full px-4 py-3 rounded-2xl bg-white border-2 border-[#161514]/10 hover:border-[#161514]/15 text-[#161514] placeholder-[#161514]/45 focus:outline-none focus:border-[#F85B04] focus:ring-2 focus:ring-[#F85B04]/20 transition text-base font-mono font-medium ${isRTL ? "text-right" : "text-left"}`}
-                />
-                <Smartphone className={`w-4 h-4 text-[#8696A0] absolute ${isRTL ? "left-4" : "right-4"} top-1/2 -translate-y-1/2 pointer-events-none`} />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={checkingPhone}
-              className="w-full min-h-[48px] py-3.5 px-6 rounded-full font-bold text-sm bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] hover:to-[#E25102] text-white shadow-md shadow-[#F85B04]/25 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {checkingPhone ? (
-                <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-              ) : (
-                <>
-                  <span>
-                    {locale === "fr"
-                      ? "Continuer"
-                      : locale === "es"
-                        ? "Continuar"
-                        : "متابعة"}
-                  </span>
-                  <ArrowLeft className={`w-4 h-4 ${isRTL ? "" : "rotate-180"}`} />
-                </>
-              )}
-            </button>
-          </form>
-        )}
-
         {isCustomerQrMode && qrStage === "self_stamp" && (
           <form onSubmit={handleSelfStampSubmit} className="space-y-4">
             {error && (
@@ -843,10 +795,12 @@ export default function JoinFormClient({
                 onClick={() => {
                   clearStoredPhone();
                   setLookupInfo(null);
+                  setVerifiedNewPhone(null);
+                  setNameHighlightPrompt(false);
                   setPhone("");
                   setDailyCode("");
                   setError(null);
-                  setQrStage("phone_check");
+                  setQrStage("entry");
                 }}
                 className="min-h-[44px] px-3 py-1.5 rounded-xl bg-white border border-[#161514]/15 text-[11px] font-bold text-[#161514] hover:bg-[#EFEAE4] shrink-0 cursor-pointer"
               >
@@ -991,31 +945,20 @@ export default function JoinFormClient({
           </div>
         )}
 
-        {(!isCustomerQrMode || qrStage === "register") && (
+        {(!isCustomerQrMode || qrStage === "entry") && (
           <>
             {isCustomerQrMode && (
-              <div className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 text-xs">
-                <span className="font-bold text-[#161514]">
+              <div className="p-3.5 rounded-2xl bg-[#EFEAE4]/70 border border-[#161514]/10 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#F85B04]/15 text-[#DA5004] flex items-center justify-center shrink-0">
+                  <QrCode className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <p className="text-xs text-[#161514]/80 font-medium leading-relaxed">
                   {locale === "fr"
-                    ? "Nouvelle inscription"
+                    ? "Nouveau client : saisissez nom et téléphone. Déjà client : saisissez uniquement votre numéro pour recevoir le tampon du jour."
                     : locale === "es"
-                      ? "Nuevo registro"
-                      : "تسجيل بطاقة جديدة"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setQrStage("phone_check");
-                  }}
-                  className="min-h-[44px] px-3 py-1 rounded-xl bg-white border border-[#161514]/15 font-bold text-[#DA5004] cursor-pointer"
-                >
-                  {locale === "fr"
-                    ? "Changer de numéro"
-                    : locale === "es"
-                      ? "Cambiar número"
-                      : "تغيير الرقم"}
-                </button>
+                      ? "Cliente nuevo: introduce nombre y teléfono. Ya eres cliente: solo tu número para recibir el sello de hoy."
+                      : "زبون جديد؟ أدخل اسمك ورقمك. لديك بطاقة من قبل؟ أدخل رقم الهاتف فقط واترك الاسم فارغاً."}
+                </p>
               </div>
             )}
 
@@ -1080,17 +1023,36 @@ export default function JoinFormClient({
               )}
 
               <div className="space-y-1.5">
-                <label htmlFor="join-full-name" className="text-xs font-bold text-[#161514] block">
-                  {t.onboarding.nameLabel}
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <label htmlFor="join-full-name" className="text-xs font-bold text-[#161514] block">
+                    {t.onboarding.nameLabel}
+                  </label>
+                  {isCustomerQrMode && (
+                    <span className="text-[11px] font-semibold text-[#DA5004]">
+                      {locale === "fr"
+                        ? "(Nouveau client uniquement — vide si déjà inscrit)"
+                        : locale === "es"
+                          ? "(Solo nuevo cliente — vacío si ya estás registrado)"
+                          : "(للزبون الجديد فقط — إذا كنت مسجلاً اتركه فارغاً)"}
+                    </span>
+                  )}
+                </div>
                 <input
                   id="join-full-name"
+                  ref={nameInputRef}
                   type="text"
-                  required
+                  required={!isCustomerQrMode}
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (nameHighlightPrompt) setNameHighlightPrompt(false);
+                  }}
                   placeholder={t.onboarding.namePlaceholder}
-                  className="w-full px-4 py-3 rounded-2xl bg-white border-2 border-[#161514]/10 hover:border-[#161514]/15 text-[#161514] placeholder-[#161514]/45 focus:outline-none focus:border-[#F85B04] focus:ring-2 focus:ring-[#F85B04]/20 transition text-base font-medium"
+                  className={`w-full px-4 py-3 rounded-2xl bg-white border-2 text-[#161514] placeholder-[#161514]/45 focus:outline-none focus:border-[#F85B04] focus:ring-2 focus:ring-[#F85B04]/20 transition text-base font-medium ${
+                    nameHighlightPrompt
+                      ? "border-[#F85B04] ring-2 ring-[#F85B04]/25"
+                      : "border-[#161514]/10 hover:border-[#161514]/15"
+                  }`}
                 />
               </div>
 
@@ -1108,7 +1070,10 @@ export default function JoinFormClient({
                     autoComplete="tel"
                     required
                     value={phone}
-                    onChange={(e) => setPhone(formatPhoneInputValue(e.target.value))}
+                    onChange={(e) => {
+                      setPhone(formatPhoneInputValue(e.target.value));
+                      setVerifiedNewPhone(null);
+                    }}
                     onBlur={() => setPhone((prev) => normalizeMoroccanPhone(prev))}
                     placeholder={t.onboarding.phonePlaceholder}
                     className={`w-full px-4 py-3 rounded-2xl bg-white border-2 border-[#161514]/10 hover:border-[#161514]/15 text-[#161514] placeholder-[#161514]/45 focus:outline-none focus:border-[#F85B04] focus:ring-2 focus:ring-[#F85B04]/20 transition text-base font-mono font-medium ${isRTL ? "text-right" : "text-left"}`}
@@ -1165,11 +1130,35 @@ export default function JoinFormClient({
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || checkingPhone}
                 className="w-full min-h-[48px] py-3.5 px-6 rounded-full font-bold text-sm bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] hover:to-[#E25102] text-white shadow-md shadow-[#F85B04]/25 transition-all duration-200 transform hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
-                {loading ? (
+                {loading || checkingPhone ? (
                   <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                ) : isCustomerQrMode ? (
+                  name.trim().length > 0 ? (
+                    <>
+                      <span>
+                        {locale === "fr"
+                          ? "Créer la carte / Continuer"
+                          : locale === "es"
+                            ? "Crear tarjeta / Continuar"
+                            : "إنشاء البطاقة / متابعة"}
+                      </span>
+                      <CheckCircle2 className="w-4 h-4" />
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        {locale === "fr"
+                          ? "Continuer"
+                          : locale === "es"
+                            ? "Continuar"
+                            : "متابعة"}
+                      </span>
+                      <ArrowLeft className={`w-4 h-4 ${isRTL ? "" : "rotate-180"}`} />
+                    </>
+                  )
                 ) : (
                   <>
                     <span>{t.onboarding.submitBtn}</span>
