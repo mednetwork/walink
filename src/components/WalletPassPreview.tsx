@@ -4,6 +4,14 @@ import React, { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { formatStamps, roundStamps } from "@/lib/utils";
 import {
+  convertPointsToCurrencyValue,
+  formatCashbackRateDisplay,
+  formatCleanNumber,
+  getEffectiveCashbackRate,
+  getPointsUnitLabel,
+  normalizeCashbackType,
+} from "@/lib/cashback";
+import {
   Coffee,
   Scissors,
   Utensils,
@@ -145,9 +153,12 @@ export interface WalletPassPreviewProps {
   stamps?: number;
   stampsRequired?: number;
   rewardName?: string;
+  cashbackType?: string;
   cashbackRate?: number;
   cashbackBalance?: number;
   totalCashbackEarned?: number;
+  pointsConversionPoints?: number;
+  pointsConversionAmount?: number;
   currency?: string;
   memberCode?: string;
   compact?: boolean;
@@ -169,9 +180,12 @@ export default function WalletPassPreview({
   stamps = 4,
   stampsRequired = 5,
   rewardName = "قهوة مجانية",
+  cashbackType = "CURRENCY",
   cashbackRate = 10,
   cashbackBalance = 35.5,
   totalCashbackEarned = 55.5,
+  pointsConversionPoints = 100,
+  pointsConversionAmount = 10,
   currency = "DH",
   memberCode = "4821",
   compact = false,
@@ -180,7 +194,7 @@ export default function WalletPassPreview({
   isVip = false,
   totalVisits,
   vipVisitsThreshold = 10,
-  vipCashbackBonus = 5,
+  vipCashbackBonus,
 }: WalletPassPreviewProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
 
@@ -212,9 +226,32 @@ export default function WalletPassPreview({
         vipVisitsThreshold !== undefined &&
         totalVisits >= vipVisitsThreshold)
   );
-  const effectiveCashbackRate = isVipCustomer
-    ? cashbackRate + (vipCashbackBonus || 5)
-    : cashbackRate;
+  const normalizedCashbackType = normalizeCashbackType(cashbackType);
+  const isPointsMode = normalizedCashbackType === "POINTS";
+  const effectiveCashbackRate = getEffectiveCashbackRate(
+    {
+      cashbackType: normalizedCashbackType,
+      cashbackRate,
+      vipCashbackBonus,
+      pointsConversionPoints,
+      pointsConversionAmount,
+      currency,
+    },
+    isVipCustomer
+  );
+  const rateDisplay = formatCashbackRateDisplay(
+    effectiveCashbackRate,
+    normalizedCashbackType,
+    currency,
+    locale
+  );
+  const pointsEquivCurrency = isPointsMode
+    ? convertPointsToCurrencyValue(
+        Number(cashbackBalance || 0),
+        pointsConversionPoints,
+        pointsConversionAmount
+      )
+    : 0;
 
   const isCashback = loyaltyType === "CASHBACK";
   const isRTL = locale === "ar";
@@ -224,17 +261,29 @@ export default function WalletPassPreview({
     passSubtitle:
       locale === "ar"
         ? isCashback
-          ? "بطاقة كاش باك رقمية"
+          ? isPointsMode
+            ? "بطاقة نقاط رقمية"
+            : "بطاقة كاش باك رقمية"
           : "بطاقة ولاء رقمية"
         : locale === "fr"
         ? isCashback
-          ? "Carte Cashback Digitale"
+          ? isPointsMode
+            ? "Carte Points Fidélité"
+            : "Carte Cashback Digitale"
           : "Carte de Fidélité Digitale"
         : isCashback
-        ? "Tarjeta Cashback Digital"
+        ? isPointsMode
+          ? "Tarjeta de Puntos"
+          : "Tarjeta Cashback Digital"
         : "Tarjeta de Fidelidad Digital",
     stampsHeader: locale === "ar" ? "الأختام" : locale === "fr" ? "TAMPONS" : "SELLOS",
-    cashbackHeader: locale === "ar" ? "نسبة الاسترداد" : "CASHBACK",
+    cashbackHeader: isPointsMode
+      ? locale === "ar"
+        ? "معدل النقاط"
+        : "POINTS"
+      : locale === "ar"
+        ? "نسبة الاسترداد"
+        : "CASHBACK",
     availableBalance:
       locale === "ar"
         ? "الرصيد المتاح للصرف"
@@ -312,9 +361,9 @@ export default function WalletPassPreview({
             <div className="text-[10px] text-amber-300/80 font-medium">
               {labels.cashbackHeader}
             </div>
-            <div className="text-sm font-bold text-amber-300 font-mono tracking-tight flex items-center justify-center gap-1">
-              <Coins className="w-3.5 h-3.5" />
-              <span>{effectiveCashbackRate}%</span>
+            <div className="text-xs sm:text-sm font-bold text-amber-300 font-mono tracking-tight flex items-center justify-center gap-1 tabular-nums">
+              <Coins className="w-3.5 h-3.5 shrink-0" />
+              <span>{rateDisplay}</span>
             </div>
           </div>
         ) : (
@@ -330,21 +379,41 @@ export default function WalletPassPreview({
       {/* Program Middle Strip: Stamps Grid OR Cashback Balance Card */}
       {isCashback ? (
         <div className="my-5 relative z-10">
-          <div className="p-4 rounded-2xl bg-black/55 backdrop-blur-md border border-amber-400/25 shadow-inner">
-            <div className="flex items-center justify-between mb-1.5">
+          <div className="p-4 rounded-2xl bg-black/55 backdrop-blur-md border border-amber-400/25 shadow-inner space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-white/70">
                 {labels.availableBalance}
               </span>
-              <span className="text-[10px] font-bold text-amber-300 bg-amber-400/20 px-2.5 py-0.5 rounded-full border border-amber-300/30">
-                +{effectiveCashbackRate}% {labels.onEveryPurchase}
+              <span className="text-[10px] font-bold text-amber-300 bg-amber-400/20 px-2.5 py-0.5 rounded-full border border-amber-300/30 tabular-nums">
+                +{rateDisplay} {labels.onEveryPurchase}
               </span>
             </div>
-            <div className="flex items-baseline gap-1.5 mt-1">
-              <span className="text-3xl font-extrabold font-mono tracking-tight text-amber-300 drop-shadow-sm">
-                {Number(cashbackBalance || 0).toFixed(2)}
-              </span>
-              <span className="text-sm font-bold text-amber-200/90">{currency}</span>
+            <div className="flex items-baseline justify-between gap-2 mt-1">
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-3xl font-extrabold font-mono tracking-tight text-amber-300 drop-shadow-sm tabular-nums">
+                  {isPointsMode
+                    ? formatCleanNumber(Number(cashbackBalance || 0))
+                    : Number(cashbackBalance || 0).toFixed(2)}
+                </span>
+                <span className="text-sm font-bold text-amber-200/90">
+                  {isPointsMode ? getPointsUnitLabel(locale) : currency}
+                </span>
+              </div>
+              {isPointsMode && (
+                <span className="text-[11px] font-mono font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-lg border border-emerald-400/30 tabular-nums">
+                  ≈ {pointsEquivCurrency.toFixed(2)} {currency}
+                </span>
+              )}
             </div>
+            {isPointsMode && (
+              <p className="text-[10px] text-white/70 font-medium tabular-nums">
+                {locale === "fr"
+                  ? `Valeur : ${formatCleanNumber(pointsConversionPoints)} pts = ${formatCleanNumber(pointsConversionAmount)} ${currency}`
+                  : locale === "es"
+                    ? `Valor: ${formatCleanNumber(pointsConversionPoints)} pts = ${formatCleanNumber(pointsConversionAmount)} ${currency}`
+                    : `كل ${formatCleanNumber(pointsConversionPoints)} نقطة = ${formatCleanNumber(pointsConversionAmount)} ${currency} تخفيض`}
+              </p>
+            )}
           </div>
         </div>
       ) : (

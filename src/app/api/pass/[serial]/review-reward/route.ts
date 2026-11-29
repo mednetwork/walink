@@ -5,6 +5,7 @@ import { isPhysicalCounterVisit } from "@/lib/metrics";
 import { hasRadarAndReviewsFeature } from "@/lib/pricing";
 import { pushGoogleWalletUpdate } from "@/lib/google-wallet";
 import { sendApplePassUpdate } from "@/lib/apple-wallet";
+import { formatCashbackWithEquivalent } from "@/lib/cashback";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -140,6 +141,17 @@ export async function POST(
           },
         });
 
+        const rewardTextAr = formatCashbackWithEquivalent(
+          rewardAmount,
+          merchant,
+          "ar"
+        );
+        const rewardTextLocalized = formatCashbackWithEquivalent(
+          rewardAmount,
+          merchant,
+          lang
+        );
+
         const transaction = await tx.transaction.create({
           data: {
             merchantId: merchant.id,
@@ -148,17 +160,17 @@ export async function POST(
             stampsDelta: 0,
             cashbackDelta: rewardAmount,
             staffName: "النظام",
-            note: `مكافأة تقييم Google Maps ⭐ (+${rewardAmount} ${currency})`,
+            note: `مكافأة تقييم Google Maps ⭐ (+${rewardTextAr})`,
             createdAt: now,
           },
         });
 
         const notificationBody =
           lang === "fr"
-            ? `⭐ Merci pour votre avis 5 étoiles ! +${rewardAmount} ${currency} ajoutés à votre portefeuille cashback.`
+            ? `⭐ Merci pour votre avis 5 étoiles ! +${rewardTextLocalized} ajoutés à votre carte.`
             : lang === "es"
-            ? `⭐ ¡Gracias por tu reseña de 5 estrellas! Se han añadido +${rewardAmount} ${currency} a tu saldo cashback.`
-            : `⭐ شكراً على تقييمك 5 نجوم! تمت إضافة +${rewardAmount} ${currency} إلى محفظة الكاش باك الخاصة بك.`;
+            ? `⭐ ¡Gracias por tu reseña de 5 estrellas! Se han añadido +${rewardTextLocalized} a tu tarjeta.`
+            : `⭐ شكراً على تقييمك 5 نجوم! تمت إضافة +${rewardTextAr} إلى رصيدك.`;
 
         const notification = await tx.notification.create({
           data: {

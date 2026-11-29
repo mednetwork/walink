@@ -14,6 +14,7 @@ import { getLocalizedRewardName } from "@/lib/i18n/rewards";
 import { Locale } from "@/lib/i18n/translations";
 import { isPhysicalCounterVisit } from "@/lib/metrics";
 import { formatBillingMonth, hasRadarAndReviewsFeature } from "@/lib/pricing";
+import { formatCashbackWithEquivalent } from "@/lib/cashback";
 
 export type SelfStampErrorCode =
   | "RATE_LIMITED"
@@ -64,8 +65,11 @@ export interface SelfStampMerchantContext {
   stampsRequired: number;
   rewardName: string;
   currency: string;
+  cashbackType: string;
   cashbackRate: number;
   welcomeCashback: number;
+  pointsConversionPoints: number;
+  pointsConversionAmount: number;
   referralBonus: number;
   vipVisitsThreshold: number;
   vipCashbackBonus: number;
@@ -87,8 +91,11 @@ export const SELF_STAMP_MERCHANT_SELECT = {
   stampsRequired: true,
   rewardName: true,
   currency: true,
+  cashbackType: true,
   cashbackRate: true,
   welcomeCashback: true,
+  pointsConversionPoints: true,
+  pointsConversionAmount: true,
   referralBonus: true,
   vipVisitsThreshold: true,
   vipCashbackBonus: true,
@@ -158,9 +165,10 @@ async function activateReferralInTx(
     roundStamps((referrer.stamps || 0) + referralStampBonus)
   );
 
+  const refDisplayAr = formatCashbackWithEquivalent(refBonusDH, merchant, "ar");
   const referrerTitle = merchant.name;
   const referrerBody = isReferrerCashback
-    ? `🎉 قام صديقك ${referredCustomer.name} بزيارة المتجر وتفعيل بطاقته! تمت إضافة مكافأة الإحالة (+${refBonusDH} ${currency}) إلى رصيد الكاش باك الخاص بك.`
+    ? `🎉 قام صديقك ${referredCustomer.name} بزيارة المتجر وتفعيل بطاقته! تمت إضافة مكافأة الإحالة (+${refDisplayAr}) إلى رصيدك.`
     : `🎉 قام صديقك ${referredCustomer.name} بزيارة المتجر وتفعيل بطاقته! تمت إضافة +0.5 ختم (نصف ختم) كمكافأة إحالة إلى بطاقتك (${formatStamps(referrerNextStamps)}/${merchant.stampsRequired}).`;
 
   if (isReferrerCashback) {
@@ -179,7 +187,7 @@ async function activateReferralInTx(
         type: "CASHBACK_EARNED",
         cashbackDelta: refBonusDH,
         staffName: "النظام",
-        note: `مكافأة إحالة وتفعيل صديقك (+50%): ${referredCustomer.name} 🎁 (+${refBonusDH} ${currency})`,
+        note: `مكافأة إحالة وتفعيل صديقك (+50%): ${referredCustomer.name} 🎁 (+${refDisplayAr})`,
         createdAt: now,
       },
     });

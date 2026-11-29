@@ -5,6 +5,11 @@ import { hasRadarAndReviewsFeature } from "@/lib/pricing";
 import { invalidateMerchantCache } from "@/lib/cache";
 import { syncMerchantAppleWalletLocations } from "@/lib/apple-wallet";
 import { isValidCoordinatePair } from "@/lib/radar";
+import {
+  normalizeCashbackRate,
+  normalizeCashbackType,
+  normalizePointsConversion,
+} from "@/lib/cashback";
 
 export async function PATCH(
   req: NextRequest,
@@ -49,8 +54,30 @@ export async function PATCH(
       updateData.loyaltyMode = body.loyaltyMode;
     }
 
-    if (body.cashbackRate !== undefined && !isNaN(Number(body.cashbackRate))) {
-      updateData.cashbackRate = Math.max(1, Math.min(50, Number(body.cashbackRate)));
+    if (body.cashbackType === "CURRENCY" || body.cashbackType === "POINTS") {
+      updateData.cashbackType = body.cashbackType;
+    }
+
+    if (body.welcomeCashback !== undefined && !isNaN(Number(body.welcomeCashback))) {
+      updateData.welcomeCashback = Math.max(0, Number(body.welcomeCashback));
+    }
+
+    if (body.minCashbackRedeem !== undefined && !isNaN(Number(body.minCashbackRedeem))) {
+      updateData.minCashbackRedeem = Math.max(0, Number(body.minCashbackRedeem));
+    }
+
+    if (body.pointsConversionPoints !== undefined && !isNaN(Number(body.pointsConversionPoints))) {
+      updateData.pointsConversionPoints = normalizePointsConversion(
+        body.pointsConversionPoints,
+        undefined
+      ).pointsConversionPoints;
+    }
+
+    if (body.pointsConversionAmount !== undefined && !isNaN(Number(body.pointsConversionAmount))) {
+      updateData.pointsConversionAmount = normalizePointsConversion(
+        undefined,
+        body.pointsConversionAmount
+      ).pointsConversionAmount;
     }
 
     if (body.cooldownMinutes !== undefined && !isNaN(Number(body.cooldownMinutes))) {
@@ -241,11 +268,34 @@ export async function PATCH(
         radarMessage: true,
         radarZones: true,
         branches: true,
+        cashbackType: true,
+        vipCashbackBonus: true,
       },
     });
 
     if (!existingMerchantState) {
       return NextResponse.json({ error: "المحل التجاري غير موجود" }, { status: 404 });
+    }
+
+    const effectiveNextCashbackType =
+      typeof updateData.cashbackType === "string"
+        ? normalizeCashbackType(updateData.cashbackType)
+        : normalizeCashbackType(existingMerchantState.cashbackType);
+
+    if (body.cashbackRate !== undefined && !isNaN(Number(body.cashbackRate))) {
+      updateData.cashbackRate = normalizeCashbackRate(
+        body.cashbackRate,
+        effectiveNextCashbackType
+      );
+    }
+
+    if (
+      normalizeCashbackType(existingMerchantState.cashbackType) !== "POINTS" &&
+      effectiveNextCashbackType === "POINTS" &&
+      body.vipCashbackBonus === undefined &&
+      existingMerchantState.vipCashbackBonus === 5
+    ) {
+      updateData.vipCashbackBonus = 0;
     }
 
     if (!hasRadarAndReviewsFeature(existingMerchantState.plan)) {
@@ -261,7 +311,13 @@ export async function PATCH(
         slug: true,
         plan: true,
         loyaltyMode: true,
+        cashbackType: true,
         cashbackRate: true,
+        welcomeCashback: true,
+        minCashbackRedeem: true,
+        pointsConversionPoints: true,
+        pointsConversionAmount: true,
+        currency: true,
         latitude: true,
         longitude: true,
         googleMapsUrl: true,

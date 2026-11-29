@@ -34,6 +34,14 @@ import CustomerQrScannerModal, {
   SelfStampSuccessPayload,
 } from "@/components/CustomerQrScannerModal";
 import { formatTimeAgoArabic, formatStamps } from "@/lib/utils";
+import {
+  formatCashbackBalance,
+  formatCashbackRateDisplay,
+  formatCashbackWithEquivalent,
+  formatCleanNumber,
+  getPointsUnitLabel,
+  normalizeCashbackType,
+} from "@/lib/cashback";
 import { soundEngine } from "@/lib/sound";
 import { Locale, translations, TranslationDictionary } from "@/lib/i18n/translations";
 import { getLocalizedRewardName } from "@/lib/i18n/rewards";
@@ -84,7 +92,10 @@ interface MerchantData {
   rewardName: string;
   customerPrefix: string;
   loyaltyMode?: string;
+  cashbackType?: string;
   cashbackRate?: number;
+  pointsConversionPoints?: number;
+  pointsConversionAmount?: number;
   currency?: string;
   latitude: number | null;
   longitude: number | null;
@@ -1193,45 +1204,75 @@ export default function CustomerPassHubClient({
 
           // 3. Detect Cashback Earned or Redeemed
           if (Math.abs(newCashback - oldCashback) >= 0.01) {
+            const isPoints = normalizeCashbackType(merchant.cashbackType) === "POINTS";
             if (newCashback > oldCashback) {
-              const gained = (newCashback - oldCashback).toFixed(2);
+              const rawGained = Number((newCashback - oldCashback).toFixed(2));
+              const gainedStr = formatCashbackWithEquivalent(rawGained, merchant, locale);
+              const newBalStr = formatCashbackBalance(newCashback, merchant.cashbackType, currency, locale);
+              const rateStr = formatCashbackRateDisplay(cashbackRate, merchant.cashbackType, currency, locale);
               showBanner({
                 id: `cashback-earned-${Date.now()}`,
-                title: t.pass.cashbackEarnedTitle,
-                message: t.pass.cashbackEarnedBody
-                  .replace("{amount}", gained)
-                  .replace("{rate}", String(cashbackRate))
-                  .replace("{currency}", currency)
-                  .replace("{balance}", newCashback.toFixed(2)),
+                title: isPoints
+                  ? locale === "fr"
+                    ? "Points ajoutés ! 🪙"
+                    : locale === "es"
+                      ? "¡Puntos añadidos! 🪙"
+                      : "تمت إضافة نقاط جديدة! 🪙"
+                  : t.pass.cashbackEarnedTitle,
+                message: isPoints
+                  ? locale === "fr"
+                    ? `+${gainedStr} ajoutés (${rateStr}). Nouveau solde : ${newBalStr}.`
+                    : locale === "es"
+                      ? `+${gainedStr} añadidos (${rateStr}). Nuevo saldo: ${newBalStr}.`
+                      : `تمت إضافة +${gainedStr} (${rateStr}). رصيدك الحالي: ${newBalStr}.`
+                  : t.pass.cashbackEarnedBody
+                      .replace("{amount}", rawGained.toFixed(2))
+                      .replace("{rate}", String(cashbackRate))
+                      .replace("{currency}", currency)
+                      .replace("{balance}", newCashback.toFixed(2)),
                 time: t.pass.timeNow,
                 icon: "cashback",
                 meta: {
                   kind: "cashback_earned",
                   params: {
-                    amount: gained,
+                    amount: isPoints ? formatCleanNumber(rawGained) : rawGained.toFixed(2),
                     rate: cashbackRate,
-                    currency,
-                    balance: newCashback.toFixed(2),
+                    currency: isPoints ? getPointsUnitLabel(locale) : currency,
+                    balance: isPoints ? formatCleanNumber(newCashback) : newCashback.toFixed(2),
                   },
                 },
               }, true);
             } else {
-              const spent = (oldCashback - newCashback).toFixed(2);
+              const rawSpent = Number((oldCashback - newCashback).toFixed(2));
+              const spentStr = formatCashbackWithEquivalent(rawSpent, merchant, locale);
+              const newBalStr = formatCashbackBalance(newCashback, merchant.cashbackType, currency, locale);
               showBanner({
                 id: `cashback-redeemed-${Date.now()}`,
-                title: t.pass.cashbackRedeemedTitle,
-                message: t.pass.cashbackRedeemedBody
-                  .replace("{amount}", spent)
-                  .replace("{currency}", currency)
-                  .replace("{balance}", newCashback.toFixed(2)),
+                title: isPoints
+                  ? locale === "fr"
+                    ? "Points utilisés ! 🎁"
+                    : locale === "es"
+                      ? "¡Puntos canjeados! 🎁"
+                      : "تم استبدال النقاط بنجاح! 🎁"
+                  : t.pass.cashbackRedeemedTitle,
+                message: isPoints
+                  ? locale === "fr"
+                    ? `${spentStr} utilisés. Solde restant : ${newBalStr}.`
+                    : locale === "es"
+                      ? `${spentStr} canjeados. Saldo restante: ${newBalStr}.`
+                      : `تم خصم ${spentStr}. رصيدك المتبقي: ${newBalStr}.`
+                  : t.pass.cashbackRedeemedBody
+                      .replace("{amount}", rawSpent.toFixed(2))
+                      .replace("{currency}", currency)
+                      .replace("{balance}", newCashback.toFixed(2)),
                 time: t.pass.timeNow,
                 icon: "cashback",
                 meta: {
                   kind: "cashback_redeemed",
                   params: {
-                    amount: spent,
-                    currency,
-                    balance: newCashback.toFixed(2),
+                    amount: isPoints ? formatCleanNumber(rawSpent) : rawSpent.toFixed(2),
+                    currency: isPoints ? getPointsUnitLabel(locale) : currency,
+                    balance: isPoints ? formatCleanNumber(newCashback) : newCashback.toFixed(2),
                   },
                 },
               }, true);
@@ -1739,9 +1780,12 @@ export default function CustomerPassHubClient({
             stamps={customer.stamps}
             stampsRequired={merchant.stampsRequired}
             rewardName={merchant.rewardName}
+            cashbackType={merchant.cashbackType}
             cashbackRate={cashbackRate}
             cashbackBalance={customer.cashbackBalance || 0}
             totalCashbackEarned={customer.totalCashbackEarned || 0}
+            pointsConversionPoints={merchant.pointsConversionPoints}
+            pointsConversionAmount={merchant.pointsConversionAmount}
             currency={currency}
             memberCode={customer.memberCode}
             qrValue={`WALINK:${customer.passSerial}:${timeToken}`}
@@ -2016,8 +2060,13 @@ export default function CustomerPassHubClient({
           <p className="text-xs text-[#161514]/65 leading-relaxed">
             {isCashback
               ? t.walletEnterprise.referral.cashbackDesc
-                .replace("{bonus}", String(merchant.referralBonus || 10))
-                .replace("{currency}", currency)
+                  .replace("{bonus}", String(merchant.referralBonus || 10))
+                  .replace(
+                    "{currency}",
+                    normalizeCashbackType(merchant.cashbackType) === "POINTS"
+                      ? getPointsUnitLabel(locale)
+                      : currency
+                  )
               : t.walletEnterprise.referral.stampsDesc}
           </p>
           <div className="flex items-center gap-2 pt-1">
@@ -2235,16 +2284,25 @@ export default function CustomerPassHubClient({
                   <span className="text-[10px] text-[#161514]/65 block">
                     {t.pass.balanceAvailable}:
                   </span>
-                  <span className="font-mono font-bold text-[#DA5004]">
-                    {Number(customer.cashbackBalance || 0).toFixed(2)} {currency}
+                  <span className="font-mono font-bold text-[#DA5004] tabular-nums block">
+                    {formatCashbackWithEquivalent(
+                      Number(customer.cashbackBalance || 0),
+                      merchant,
+                      locale
+                    )}
                   </span>
                 </div>
                 <div className="p-3 rounded-xl bg-[#EFEAE4] border border-[#161514]/10">
                   <span className="text-[10px] text-[#161514]/65 block">
                     {t.pass.totalEarned}
                   </span>
-                  <span className="font-mono font-bold text-[#DA5004]">
-                    {Number(customer.totalCashbackEarned || 0).toFixed(2)} {currency}
+                  <span className="font-mono font-bold text-[#DA5004] tabular-nums block">
+                    {formatCashbackBalance(
+                      Number(customer.totalCashbackEarned || 0),
+                      merchant.cashbackType,
+                      currency,
+                      locale
+                    )}
                   </span>
                 </div>
               </>
@@ -2295,14 +2353,20 @@ export default function CustomerPassHubClient({
                   </div>
 
                   <span
-                    className={`font-mono font-bold text-xs ${(tx.cashbackDelta && tx.cashbackDelta > 0) ||
+                    className={`font-mono font-bold text-xs tabular-nums ${
+                      (tx.cashbackDelta && tx.cashbackDelta > 0) ||
                       tx.stampsDelta > 0
-                      ? "text-[#DA5004]"
-                      : "text-amber-600"
-                      }`}
+                        ? "text-[#DA5004]"
+                        : "text-amber-600"
+                    }`}
                   >
                     {tx.cashbackDelta
-                      ? `${tx.cashbackDelta > 0 ? "+" : ""}${tx.cashbackDelta} ${currency}`
+                      ? `${tx.cashbackDelta > 0 ? "+" : "-"}${formatCashbackBalance(
+                          Math.abs(tx.cashbackDelta),
+                          merchant.cashbackType,
+                          currency,
+                          locale
+                        )}`
                       : `${tx.stampsDelta > 0 ? "+" : ""}${formatStamps(tx.stampsDelta)} ختم`}
                   </span>
                 </div>

@@ -6,6 +6,11 @@ import Link from "next/link";
 import QRCode from "qrcode";
 import { getJoinUrl } from "@/lib/urls";
 import {
+  calculateCashbackEarned,
+  convertPointsToCurrencyValue,
+  formatCleanNumber,
+} from "@/lib/cashback";
+import {
   Store,
   MapPin,
   Phone,
@@ -138,9 +143,13 @@ interface MerchantFormData {
   rewardName: string;
   customerPrefix: string;
   loyaltyMode: string;
+  cashbackType: "CURRENCY" | "POINTS";
   cashbackRate: number;
   welcomeCashback: number;
   minCashbackRedeem: number;
+  pointsConversionPoints: number;
+  pointsConversionAmount: number;
+  vipCashbackBonus: number;
   currency: string;
   latitude: number | null;
   longitude: number | null;
@@ -214,9 +223,17 @@ export default function MerchantForm({
     rewardName: initialData?.rewardName || "قهوة مجانية",
     customerPrefix: initialData?.customerPrefix || "عزيزي",
     loyaltyMode: initialData?.loyaltyMode || "BOTH",
-    cashbackRate: initialData?.cashbackRate ?? 10,
+    cashbackType: initialData?.cashbackType === "POINTS" ? "POINTS" : "CURRENCY",
+    cashbackRate:
+      initialData?.cashbackRate ??
+      (initialData?.cashbackType === "POINTS" ? 2 : 10),
     welcomeCashback: initialData?.welcomeCashback ?? 5,
     minCashbackRedeem: initialData?.minCashbackRedeem ?? 0,
+    pointsConversionPoints: initialData?.pointsConversionPoints ?? 100,
+    pointsConversionAmount: initialData?.pointsConversionAmount ?? 10,
+    vipCashbackBonus:
+      initialData?.vipCashbackBonus ??
+      (initialData?.cashbackType === "POINTS" ? 0 : 5),
     currency: initialData?.currency || "DH",
     latitude: initialData?.latitude ?? null,
     longitude: initialData?.longitude ?? null,
@@ -956,64 +973,305 @@ export default function MerchantForm({
             {/* Cashback Specific Fields (If BOTH or CASHBACK) */}
             {(formData.loyaltyMode === "BOTH" ||
               formData.loyaltyMode === "CASHBACK") && (
-              <div className="p-4 rounded-2xl bg-amber-50/50 border border-amber-200 grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-[11px] font-semibold text-amber-900 mb-1 block">
-                    نسبة الكاش باك (%) *
-                  </label>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    min="1"
-                    max="50"
-                    value={formData.cashbackRate}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        cashbackRate: parseFloat(e.target.value) || 10,
-                      })
-                    }
-                    className="w-full bg-white border border-[#161514]/15 rounded-xl px-3 py-2 text-xs font-mono text-[#161514] focus:outline-none focus:border-[#F85B04]"
-                  />
+              <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-4">
+                {/* Currency (%) vs Points (per 10 DH) Switcher */}
+                <div className="space-y-2">
+                  <span className="text-xs font-bold text-[#161514] block">
+                    نوع احتساب الكاش باك:
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormData((prev) => ({
+                          ...prev,
+                          cashbackType: "CURRENCY",
+                          cashbackRate:
+                            prev.cashbackType === "POINTS" && prev.cashbackRate < 1
+                              ? 10
+                              : Math.min(50, Math.max(1, prev.cashbackRate || 10)),
+                          vipCashbackBonus:
+                            prev.cashbackType === "POINTS" && prev.vipCashbackBonus === 0
+                              ? 5
+                              : prev.vipCashbackBonus,
+                        }));
+                      }}
+                      className={`min-h-[48px] p-3 rounded-xl border text-start transition cursor-pointer ${
+                        formData.cashbackType === "CURRENCY"
+                          ? "bg-white border-[#F85B04] ring-1 ring-[#F85B04] shadow-sm"
+                          : "bg-white/60 border-[#161514]/15 hover:bg-white"
+                      }`}
+                    >
+                      <span className="font-bold text-xs text-[#161514] block">
+                        💵 بالعملة (نسبة مئوية %)
+                      </span>
+                      <span className="text-[10px] text-[#161514]/65 block mt-0.5">
+                        يسترجع الزبون نسبة % من قيمة الفاتورة بالـ {formData.currency}.
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormData((prev) => ({
+                          ...prev,
+                          cashbackType: "POINTS",
+                          cashbackRate:
+                            prev.cashbackType === "CURRENCY"
+                              ? 2
+                              : Math.max(0.5, prev.cashbackRate || 2),
+                          vipCashbackBonus:
+                            prev.cashbackType === "CURRENCY" && prev.vipCashbackBonus === 5
+                              ? 0
+                              : prev.vipCashbackBonus,
+                        }));
+                      }}
+                      className={`min-h-[48px] p-3 rounded-xl border text-start transition cursor-pointer ${
+                        formData.cashbackType === "POINTS"
+                          ? "bg-white border-[#F85B04] ring-1 ring-[#F85B04] shadow-sm"
+                          : "bg-white/60 border-[#161514]/15 hover:bg-white"
+                      }`}
+                    >
+                      <span className="font-bold text-xs text-[#161514] block">
+                        🪙 بالنقاط (كل 10 {formData.currency} = X نقطة)
+                      </span>
+                      <span className="text-[10px] text-[#161514]/65 block mt-0.5">
+                        يجمع الزبون نقاطاً على كل 10 {formData.currency} ويحولها لخصم نقدي.
+                      </span>
+                    </button>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="text-[11px] font-semibold text-amber-900 mb-1 block">
-                    هدية الترحيب للكاش باك (DH)
-                  </label>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    min="0"
-                    value={formData.welcomeCashback}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        welcomeCashback: parseFloat(e.target.value) || 0,
-                      })
-                    }
-                    className="w-full bg-white border border-[#161514]/15 rounded-xl px-3 py-2 text-xs font-mono text-[#161514] focus:outline-none focus:border-[#F85B04]"
-                  />
+                {/* Preset Pills for Points mode */}
+                {formData.cashbackType === "POINTS" && (
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-semibold text-amber-900 block">
+                      اختر عدد النقاط مقابل كل 10 {formData.currency}:
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[1, 2, 3, 5, 10].map((pts) => (
+                        <button
+                          key={pts}
+                          type="button"
+                          onClick={() =>
+                            setFormData((prev) => ({ ...prev, cashbackRate: pts }))
+                          }
+                          className={`min-h-[44px] px-3.5 py-1.5 rounded-xl border text-xs font-mono font-bold tabular-nums transition cursor-pointer ${
+                            Number(formData.cashbackRate) === pts
+                              ? "bg-[#F85B04] text-white border-[#F85B04] shadow-sm"
+                              : "bg-white border-[#161514]/15 text-[#161514] hover:bg-[#EFEAE4]"
+                          }`}
+                        >
+                          {pts} {pts === 1 ? "نقطة" : "نقاط"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label
+                      htmlFor="admin-cashback-rate"
+                      className="text-[11px] font-semibold text-amber-900 mb-1 block"
+                    >
+                      {formData.cashbackType === "POINTS"
+                        ? `نقاط لكل 10 ${formData.currency} *`
+                        : "نسبة الكاش باك (%) *"}
+                    </label>
+                    <input
+                      id="admin-cashback-rate"
+                      type="number"
+                      inputMode="decimal"
+                      min={formData.cashbackType === "POINTS" ? "0.5" : "1"}
+                      max={formData.cashbackType === "POINTS" ? "1000" : "50"}
+                      step={formData.cashbackType === "POINTS" ? "0.5" : "1"}
+                      value={formData.cashbackRate}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          cashbackRate:
+                            parseFloat(e.target.value) ||
+                            (formData.cashbackType === "POINTS" ? 2 : 10),
+                        })
+                      }
+                      className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-2 text-base font-mono text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="admin-welcome-cashback"
+                      className="text-[11px] font-semibold text-amber-900 mb-1 block"
+                    >
+                      {formData.cashbackType === "POINTS"
+                        ? "نقاط الترحيب عند التسجيل (نقطة)"
+                        : `هدية الترحيب (${formData.currency})`}
+                    </label>
+                    <input
+                      id="admin-welcome-cashback"
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      value={formData.welcomeCashback}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          welcomeCashback: parseFloat(e.target.value) || 0,
+                        })
+                      }
+                      className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-2 text-base font-mono text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
+                    />
+                    {formData.cashbackType === "POINTS" && formData.welcomeCashback > 0 && (
+                      <span className="text-[10px] text-amber-800 font-semibold mt-0.5 block tabular-nums">
+                        ≈{" "}
+                        {convertPointsToCurrencyValue(
+                          formData.welcomeCashback,
+                          formData.pointsConversionPoints,
+                          formData.pointsConversionAmount
+                        ).toFixed(2)}{" "}
+                        {formData.currency}
+                      </span>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="admin-min-cashback-redeem"
+                      className="text-[11px] font-semibold text-amber-900 mb-1 block"
+                    >
+                      {formData.cashbackType === "POINTS"
+                        ? "الحد الأدنى للاستبدال (نقطة)"
+                        : `الحد الأدنى للصرف (${formData.currency})`}
+                    </label>
+                    <input
+                      id="admin-min-cashback-redeem"
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      value={formData.minCashbackRedeem}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          minCashbackRedeem: parseFloat(e.target.value) || 0,
+                        })
+                      }
+                      className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-2 text-base font-mono text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
+                    />
+                    {formData.cashbackType === "POINTS" && formData.minCashbackRedeem > 0 && (
+                      <span className="text-[10px] text-amber-800 font-semibold mt-0.5 block tabular-nums">
+                        ≈{" "}
+                        {convertPointsToCurrencyValue(
+                          formData.minCashbackRedeem,
+                          formData.pointsConversionPoints,
+                          formData.pointsConversionAmount
+                        ).toFixed(2)}{" "}
+                        {formData.currency}
+                      </span>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="admin-vip-cashback-bonus"
+                      className="text-[11px] font-semibold text-amber-900 mb-1 block"
+                    >
+                      {formData.cashbackType === "POINTS"
+                        ? `نقاط VIP إضافية / 10 ${formData.currency}`
+                        : "نسبة VIP الإضافية (%)"}
+                    </label>
+                    <input
+                      id="admin-vip-cashback-bonus"
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="0.5"
+                      value={formData.vipCashbackBonus}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          vipCashbackBonus: Math.max(0, parseFloat(e.target.value) || 0),
+                        })
+                      }
+                      className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-2 text-base font-mono text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
+                    />
+                  </div>
                 </div>
 
-                <div>
-                  <label className="text-[11px] font-semibold text-amber-900 mb-1 block">
-                    الحد الأدنى للصرف (DH)
-                  </label>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    min="0"
-                    value={formData.minCashbackRedeem}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        minCashbackRedeem: parseFloat(e.target.value) || 0,
-                      })
-                    }
-                    className="w-full bg-white border border-[#161514]/15 rounded-xl px-3 py-2 text-xs font-mono text-[#161514] focus:outline-none focus:border-[#F85B04]"
-                  />
-                </div>
+                {/* Points Conversion Rule (every X points = Y currency discount) */}
+                {formData.cashbackType === "POINTS" && (
+                  <div className="p-3.5 rounded-xl bg-white border border-amber-300 space-y-2.5">
+                    <span className="text-xs font-bold text-[#161514] block">
+                      قيمة النقاط عند الدفع والخصم (كل X نقطة = Y {formData.currency}):
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="admin-conv-points"
+                          className="text-[11px] font-semibold text-[#161514]/75 mb-1 block"
+                        >
+                          عدد النقاط (مثال: 100 نقطة):
+                        </label>
+                        <input
+                          id="admin-conv-points"
+                          type="number"
+                          inputMode="decimal"
+                          min="1"
+                          step="1"
+                          value={formData.pointsConversionPoints}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              pointsConversionPoints: Math.max(1, parseFloat(e.target.value) || 100),
+                            })
+                          }
+                          className="w-full min-h-[44px] bg-[#EFEAE4]/60 border border-[#161514]/15 rounded-xl px-3 py-2 text-base font-mono text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="admin-conv-amount"
+                          className="text-[11px] font-semibold text-[#161514]/75 mb-1 block"
+                        >
+                          تساوي بالـ {formData.currency} (مثال: 10):
+                        </label>
+                        <input
+                          id="admin-conv-amount"
+                          type="number"
+                          inputMode="decimal"
+                          min="0.5"
+                          step="0.5"
+                          value={formData.pointsConversionAmount}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              pointsConversionAmount: Math.max(0.5, parseFloat(e.target.value) || 10),
+                            })
+                          }
+                          className="w-full min-h-[44px] bg-[#EFEAE4]/60 border border-[#161514]/15 rounded-xl px-3 py-2 text-base font-mono text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
+                        />
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] font-semibold text-[#DA5004] bg-[#F85B04]/10 px-3 py-2 rounded-lg tabular-nums">
+                      مثال حي: فاتورة بـ 100 {formData.currency} تكسب الزبون{" "}
+                      {formatCleanNumber(
+                        calculateCashbackEarned(100, formData, false).earned
+                      )}{" "}
+                      نقطة (قيمتها{" "}
+                      {convertPointsToCurrencyValue(
+                        calculateCashbackEarned(100, formData, false).earned,
+                        formData.pointsConversionPoints,
+                        formData.pointsConversionAmount
+                      ).toFixed(2)}{" "}
+                      {formData.currency}) • كل {formatCleanNumber(formData.pointsConversionPoints)}{" "}
+                      نقطة = {formatCleanNumber(formData.pointsConversionAmount)} {formData.currency}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2238,8 +2496,12 @@ export default function MerchantForm({
                 stamps={previewStamps}
                 stampsRequired={formData.stampsRequired}
                 rewardName={formData.rewardName || "المكافأة"}
+                cashbackType={formData.cashbackType}
                 cashbackRate={formData.cashbackRate}
                 cashbackBalance={formData.welcomeCashback}
+                pointsConversionPoints={formData.pointsConversionPoints}
+                pointsConversionAmount={formData.pointsConversionAmount}
+                vipCashbackBonus={formData.vipCashbackBonus}
                 currency={formData.currency}
                 memberCode="4821"
                 compact={true}

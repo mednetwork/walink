@@ -21,11 +21,14 @@ model Merchant {
   stampsRequired  Int           @default(5)
   rewardName      String        @default("قهوة مجانية")
   customerPrefix  String        @default("عزيزي")
-  loyaltyMode     String        @default("BOTH") // "STAMPS", "CASHBACK", or "BOTH"
-  cashbackRate    Float         @default(10)     // e.g., 10 means 10% cashback
-  welcomeCashback Float         @default(5)      // e.g., 5 MAD welcome bonus on signup (0 if disabled)
-  minCashbackRedeem Float       @default(0)      // Minimum balance required to redeem cashback
-  currency        String        @default("DH")   // "DH", "MAD", "€"
+  loyaltyMode            String        @default("BOTH") // "STAMPS", "CASHBACK", or "BOTH"
+  cashbackType           String        @default("CURRENCY") // "CURRENCY" (%) or "POINTS" (per 10 currency)
+  cashbackRate           Float         @default(10)     // CURRENCY: % (e.g. 10 = 10%); POINTS: points per 10 currency
+  welcomeCashback        Float         @default(5)      // Welcome bonus (currency or points depending on cashbackType)
+  minCashbackRedeem      Float         @default(0)      // Minimum balance required to redeem (currency or points)
+  pointsConversionPoints Float         @default(100)    // POINTS mode: X points
+  pointsConversionAmount Float         @default(10)     // POINTS mode: = Y currency discount on payment
+  currency               String        @default("DH")   // "DH", "MAD", "€"
   latitude        Float?        @default(33.5731)
   longitude       Float?        @default(-7.5898)
   radarMessage    String        @default("أنت بالقرب منا! تفضل بزيارتنا وبطاقتك جاهزة.")

@@ -10,6 +10,7 @@ import {
   normalizeStampMethod,
 } from "@/lib/daily-stamp-code";
 import { getSelfStampUrl } from "@/lib/urls";
+import { normalizeCashbackType } from "@/lib/cashback";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,17 @@ export default async function EditMerchantPage({ params }: EditMerchantPageProps
     stampsRequired: merchant.stampsRequired,
     rewardName: merchant.rewardName,
     customerPrefix: merchant.customerPrefix,
+    loyaltyMode: merchant.loyaltyMode,
+    cashbackType: normalizeCashbackType(merchant.cashbackType),
+    cashbackRate: merchant.cashbackRate,
+    welcomeCashback: merchant.welcomeCashback,
+    minCashbackRedeem: merchant.minCashbackRedeem,
+    pointsConversionPoints: merchant.pointsConversionPoints,
+    pointsConversionAmount: merchant.pointsConversionAmount,
+    currency: merchant.currency,
+    vipVisitsThreshold: merchant.vipVisitsThreshold,
+    vipCashbackBonus: merchant.vipCashbackBonus,
+    referralBonus: merchant.referralBonus,
     latitude: merchant.latitude,
     longitude: merchant.longitude,
     radarMessage: merchant.radarMessage,

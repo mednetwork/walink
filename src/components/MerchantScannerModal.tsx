@@ -24,6 +24,16 @@ import {
 import { soundEngine } from "@/lib/sound";
 import { Locale, translations } from "@/lib/i18n/translations";
 import { formatStamps } from "@/lib/utils";
+import {
+  calculateCashbackEarned,
+  convertPointsToCurrencyValue,
+  formatCashbackBalance,
+  formatCashbackRateDisplay,
+  formatCashbackWithEquivalent,
+  formatCleanNumber,
+  getPointsUnitLabel,
+  normalizeCashbackType,
+} from "@/lib/cashback";
 
 interface BarcodeDetectorResult {
   rawValue: string;
@@ -54,6 +64,7 @@ export interface CustomerSummary {
   totalSpent?: number;
   totalVisits: number;
   rewardsRedeemed: number;
+  isVip?: boolean;
   lastVisitAt?: string | Date;
 }
 
@@ -88,7 +99,11 @@ interface MerchantScannerModalProps {
   rewardName: string;
   stampsRequired: number;
   loyaltyMode?: string;
+  cashbackType?: string;
   cashbackRate?: number;
+  pointsConversionPoints?: number;
+  pointsConversionAmount?: number;
+  vipCashbackBonus?: number;
   currency?: string;
   minCashbackRedeem?: number;
   customers: CustomerSummary[];
@@ -115,7 +130,11 @@ export default function MerchantScannerModal({
   rewardName,
   stampsRequired,
   loyaltyMode = "BOTH",
+  cashbackType = "CURRENCY",
   cashbackRate = 10,
+  pointsConversionPoints = 100,
+  pointsConversionAmount = 10,
+  vipCashbackBonus,
   currency = "DH",
   minCashbackRedeem = 0,
   customers,
@@ -144,9 +163,34 @@ export default function MerchantScannerModal({
   const [redeemBillTotal, setRedeemBillTotal] = useState<string>("");
   const billInputRef = useRef<HTMLInputElement | null>(null);
 
-  const calculatedEarned = Number(
-    (((parseFloat(billAmount) || 0) * cashbackRate) / 100).toFixed(2)
+  const normalizedCashbackType = normalizeCashbackType(cashbackType);
+  const isPointsMode = normalizedCashbackType === "POINTS";
+  const cashbackCalc = calculateCashbackEarned(
+    parseFloat(billAmount) || 0,
+    {
+      cashbackType: normalizedCashbackType,
+      cashbackRate,
+      vipCashbackBonus,
+      pointsConversionPoints,
+      pointsConversionAmount,
+      currency,
+    },
+    Boolean(selectedCustomer?.isVip)
   );
+  const calculatedEarned = cashbackCalc.earned;
+  const effectivePosRateDisplay = formatCashbackRateDisplay(
+    cashbackCalc.effectiveRate,
+    normalizedCashbackType,
+    currency,
+    locale
+  );
+  const calculatedEarnedEquivDh = isPointsMode
+    ? convertPointsToCurrencyValue(
+        calculatedEarned,
+        pointsConversionPoints,
+        pointsConversionAmount
+      )
+    : calculatedEarned;
 
   // Anti-Fraud Cooldown & Web NFC State
   const [stampDelta, setStampDelta] = useState<number>(1);
@@ -1004,7 +1048,14 @@ export default function MerchantScannerModal({
 
   const parsedRedeem = parseFloat(redeemAmount) || 0;
   const parsedBillTotal = parseFloat(redeemBillTotal) || 0;
-  const remainingCashToPay = Math.max(0, parsedBillTotal - parsedRedeem);
+  const redeemCashDiscountDh = isPointsMode
+    ? convertPointsToCurrencyValue(
+        parsedRedeem,
+        pointsConversionPoints,
+        pointsConversionAmount
+      )
+    : parsedRedeem;
+  const remainingCashToPay = Math.max(0, parsedBillTotal - redeemCashDiscountDh);
 
   if (!isOpen) return null;
 
@@ -1274,9 +1325,13 @@ export default function MerchantScannerModal({
                     {selectedCustomer.name}
                   </h4>
                   {isCashback ? (
-                    <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300 flex items-center gap-1">
+                    <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300 flex items-center gap-1 tabular-nums">
                       <Coins className="w-3 h-3 text-amber-600" />
-                      <span>{t.merchant.badgeCashback} ({cashbackRate}%)</span>
+                      <span>
+                        {isPointsMode
+                          ? `${locale === "ar" ? "النقاط" : "Points"} (${effectivePosRateDisplay})`
+                          : `${t.merchant.badgeCashback} (${effectivePosRateDisplay})`}
+                      </span>
                     </span>
                   ) : (
                     <span className="text-[10px] font-bold text-[#DA5004] bg-[#F85B04]/10 px-2 py-0.5 rounded-full border border-[#F85B04]/25 flex items-center gap-1">
@@ -1542,15 +1597,32 @@ export default function MerchantScannerModal({
             {isCashback && (
               <div className="space-y-3">
                 {/* Available Balance Display */}
-                <div className="p-3 rounded-xl bg-white border border-amber-300 flex items-center justify-between shadow-sm">
+                <div className="p-3 rounded-xl bg-white border border-amber-300 flex items-center justify-between gap-2 shadow-sm">
                   <span className="text-xs text-[#161514]/65 font-semibold">
                     {t.merchant.currentBalance}
                   </span>
-                  <div className="flex items-baseline gap-1 font-mono">
-                    <span className="text-xl font-extrabold text-amber-700">
-                      {Number(selectedCustomer.cashbackBalance || 0).toFixed(2)}
-                    </span>
-                    <span className="text-xs text-amber-600 font-bold">{currency}</span>
+                  <div className="text-end">
+                    <div className="flex items-baseline justify-end gap-1 font-mono tabular-nums">
+                      <span className="text-xl font-extrabold text-amber-700">
+                        {isPointsMode
+                          ? formatCleanNumber(Number(selectedCustomer.cashbackBalance || 0))
+                          : Number(selectedCustomer.cashbackBalance || 0).toFixed(2)}
+                      </span>
+                      <span className="text-xs text-amber-600 font-bold">
+                        {isPointsMode ? getPointsUnitLabel(locale) : currency}
+                      </span>
+                    </div>
+                    {isPointsMode && (
+                      <span className="text-[10px] font-mono font-bold text-emerald-700 tabular-nums block">
+                        ≈{" "}
+                        {convertPointsToCurrencyValue(
+                          Number(selectedCustomer.cashbackBalance || 0),
+                          pointsConversionPoints,
+                          pointsConversionAmount
+                        ).toFixed(2)}{" "}
+                        {currency}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -1615,24 +1687,36 @@ export default function MerchantScannerModal({
                     </div>
 
                     {/* Calculation Preview */}
-                    <p className="text-[11px] text-[#DA5004] font-semibold leading-tight">
-                      {t.merchant.calculatePreview
-                        .replace("{amount}", String(calculatedEarned))
-                        .replace("{currency}", currency)
-                        .replace("{rate}", String(cashbackRate))}
+                    <p className="text-[11px] text-[#DA5004] font-semibold leading-tight tabular-nums">
+                      {isPointsMode
+                        ? locale === "fr"
+                          ? `Gagné : +${formatCleanNumber(calculatedEarned)} pts (≈ ${calculatedEarnedEquivDh.toFixed(2)} ${currency}) • Taux ${effectivePosRateDisplay}`
+                          : locale === "es"
+                            ? `Ganado: +${formatCleanNumber(calculatedEarned)} pts (≈ ${calculatedEarnedEquivDh.toFixed(2)} ${currency}) • Tasa ${effectivePosRateDisplay}`
+                            : `سيكسب الزبون: +${formatCleanNumber(calculatedEarned)} نقطة (≈ ${calculatedEarnedEquivDh.toFixed(2)} ${currency}) بمعدل ${effectivePosRateDisplay}`
+                        : t.merchant.calculatePreview
+                            .replace("{amount}", String(calculatedEarned))
+                            .replace("{currency}", currency)
+                            .replace("{rate}", String(cashbackCalc.effectiveRate))}
                     </p>
 
                     <button
                       type="button"
                       disabled={loading || calculatedEarned <= 0}
                       onClick={handleCashbackEarn}
-                      className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 shadow-md shadow-[#F85B04]/20"
+                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 shadow-md shadow-[#F85B04]/20 tabular-nums"
                     >
                       <Plus className="w-4 h-4" />
                       <span>
-                        {t.merchant.confirmEarnBtn
-                          .replace("{amount}", String(calculatedEarned))
-                          .replace("{currency}", currency)}
+                        {isPointsMode
+                          ? locale === "fr"
+                            ? `Confirmer +${formatCleanNumber(calculatedEarned)} pts`
+                            : locale === "es"
+                              ? `Confirmar +${formatCleanNumber(calculatedEarned)} pts`
+                              : `تأكيد إضافة +${formatCleanNumber(calculatedEarned)} نقطة`
+                          : t.merchant.confirmEarnBtn
+                              .replace("{amount}", String(calculatedEarned))
+                              .replace("{currency}", currency)}
                       </span>
                     </button>
                   </div>
@@ -1644,10 +1728,16 @@ export default function MerchantScannerModal({
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
                         <label className="text-[11px] text-[#161514]/65 font-semibold block">
-                          {t.merchant.redeemAmountLabel.replace(
-                            "{currency}",
-                            currency
-                          )}
+                          {isPointsMode
+                            ? locale === "fr"
+                              ? "Points à déduire :"
+                              : locale === "es"
+                                ? "Puntos a canjear:"
+                                : "عدد النقاط المطلوب خصمها:"
+                            : t.merchant.redeemAmountLabel.replace(
+                                "{currency}",
+                                currency
+                              )}
                         </label>
                         <button
                           type="button"
@@ -1656,18 +1746,24 @@ export default function MerchantScannerModal({
                               String(selectedCustomer.cashbackBalance || 0)
                             )
                           }
-                          className="text-[10px] text-amber-700 font-bold underline hover:text-amber-800"
+                          className="text-[10px] text-amber-700 font-bold underline hover:text-amber-800 tabular-nums"
                         >
-                          {t.merchant.redeemFullBtn
-                            .replace(
-                              "{amount}",
-                              String(
-                                Number(
-                                  selectedCustomer.cashbackBalance || 0
-                                ).toFixed(2)
-                              )
-                            )
-                            .replace("{currency}", currency)}
+                          {isPointsMode
+                            ? locale === "fr"
+                              ? `Tout utiliser (${formatCleanNumber(Number(selectedCustomer.cashbackBalance || 0))} pts)`
+                              : locale === "es"
+                                ? `Usar todo (${formatCleanNumber(Number(selectedCustomer.cashbackBalance || 0))} pts)`
+                                : `صرف الكل (${formatCleanNumber(Number(selectedCustomer.cashbackBalance || 0))} نقطة)`
+                            : t.merchant.redeemFullBtn
+                                .replace(
+                                  "{amount}",
+                                  String(
+                                    Number(
+                                      selectedCustomer.cashbackBalance || 0
+                                    ).toFixed(2)
+                                  )
+                                )
+                                .replace("{currency}", currency)}
                         </button>
                       </div>
                       <input
@@ -1678,10 +1774,28 @@ export default function MerchantScannerModal({
                         step="any"
                         value={redeemAmount}
                         onChange={(e) => setRedeemAmount(e.target.value)}
-                        placeholder="0.00"
-                        aria-label="مبلغ الكاش باك المراد صرفه"
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#161514]/15 text-[#161514] font-mono text-sm focus:outline-none focus:border-amber-500 shadow-sm"
+                        placeholder={isPointsMode ? "50" : "0.00"}
+                        aria-label={isPointsMode ? "عدد النقاط المراد صرفها" : "مبلغ الكاش باك المراد صرفه"}
+                        className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white border border-[#161514]/15 text-[#161514] font-mono text-base tabular-nums focus:outline-none focus:border-amber-500 shadow-sm"
                       />
+                      {isPointsMode && parsedRedeem > 0 && (
+                        <p className="text-[11px] font-bold text-emerald-700 tabular-nums">
+                          {locale === "fr"
+                            ? `Équivalent remise : ${redeemCashDiscountDh.toFixed(2)} ${currency}`
+                            : locale === "es"
+                              ? `Descuento equivalente: ${redeemCashDiscountDh.toFixed(2)} ${currency}`
+                              : `قيمة الخصم النقدي من الفاتورة: ${redeemCashDiscountDh.toFixed(2)} ${currency}`}
+                        </p>
+                      )}
+                      {minCashbackRedeem > 0 && (
+                        <p className="text-[10px] text-[#161514]/60 tabular-nums">
+                          {locale === "fr"
+                            ? `Minimum requis : ${formatCashbackBalance(minCashbackRedeem, normalizedCashbackType, currency, "fr")}`
+                            : locale === "es"
+                              ? `Mínimo requerido: ${formatCashbackBalance(minCashbackRedeem, normalizedCashbackType, currency, "es")}`
+                              : `الحد الأدنى للاستبدال: ${formatCashbackBalance(minCashbackRedeem, normalizedCashbackType, currency, "ar")}`}
+                        </p>
+                      )}
                     </div>
 
                     <div className="space-y-1">
@@ -1696,12 +1810,12 @@ export default function MerchantScannerModal({
                         value={redeemBillTotal}
                         onChange={(e) => setRedeemBillTotal(e.target.value)}
                         placeholder="100"
-                        className="w-full px-3 py-2 rounded-xl bg-white border border-[#161514]/15 text-[#161514] font-mono text-xs focus:outline-none shadow-sm"
+                        className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white border border-[#161514]/15 text-[#161514] font-mono text-base focus:outline-none shadow-sm"
                       />
                     </div>
 
                     {parsedBillTotal > 0 && (
-                      <p className="text-[11px] text-[#161514] font-semibold">
+                      <p className="text-[11px] text-[#161514] font-semibold tabular-nums">
                         {t.merchant.remainingToPay
                           .replace("{amount}", remainingCashToPay.toFixed(2))
                           .replace("{currency}", currency)}
@@ -1716,13 +1830,24 @@ export default function MerchantScannerModal({
                         parsedRedeem > (selectedCustomer.cashbackBalance || 0)
                       }
                       onClick={handleCashbackRedeem}
-                      className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 shadow-md shadow-amber-500/20"
+                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 shadow-md shadow-amber-500/20 tabular-nums"
                     >
                       <Coins className="w-4 h-4" />
                       <span>
-                        {t.merchant.confirmRedeemBtn
-                          .replace("{amount}", String(parsedRedeem))
-                          .replace("{currency}", currency)}
+                        {isPointsMode
+                          ? formatCashbackWithEquivalent(
+                              parsedRedeem,
+                              {
+                                cashbackType: normalizedCashbackType,
+                                pointsConversionPoints,
+                                pointsConversionAmount,
+                                currency,
+                              },
+                              locale
+                            )
+                          : t.merchant.confirmRedeemBtn
+                              .replace("{amount}", String(parsedRedeem))
+                              .replace("{currency}", currency)}
                       </span>
                     </button>
                   </div>

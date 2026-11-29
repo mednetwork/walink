@@ -8,6 +8,12 @@ import { Locale } from "@/lib/i18n/translations";
 import { getStoreSessionFromCookies } from "@/lib/auth";
 import { isPhysicalCounterVisit } from "@/lib/metrics";
 import { formatBillingMonth, hasRadarAndReviewsFeature } from "@/lib/pricing";
+import {
+  calculateCashbackEarned,
+  formatCashbackBalance,
+  formatCashbackRateDisplay,
+  formatCashbackWithEquivalent,
+} from "@/lib/cashback";
 
 class CooldownActiveError extends Error {
   public readonly payload: {
@@ -53,8 +59,11 @@ interface MerchantStampModel {
   primaryColor?: string | null;
   rewardName: string;
   loyaltyMode?: string | null;
+  cashbackType?: string | null;
   cashbackRate?: number | null;
   welcomeCashback?: number | null;
+  pointsConversionPoints?: number | null;
+  pointsConversionAmount?: number | null;
   vipVisitsThreshold?: number | null;
   vipCashbackBonus?: number | null;
   latitude?: number | null;
@@ -144,9 +153,10 @@ async function processReferralActivationInTx(
     roundStamps((referrer.stamps || 0) + referralStampBonus)
   );
 
+  const refDisplayAr = formatCashbackWithEquivalent(refBonusDH, merchant, "ar");
   const referrerNotifTitle = merchant.name;
   const referrerNotifBody = isReferrerCashback
-    ? `🎉 قام صديقك ${referredCustomer.name} بزيارة المتجر وتفعيل بطاقته! تمت إضافة مكافأة الإحالة (+${refBonusDH} ${currency}) إلى رصيد الكاش باك الخاص بك.`
+    ? `🎉 قام صديقك ${referredCustomer.name} بزيارة المتجر وتفعيل بطاقته! تمت إضافة مكافأة الإحالة (+${refDisplayAr}) إلى رصيدك.`
     : `🎉 قام صديقك ${referredCustomer.name} بزيارة المتجر وتفعيل بطاقته! تمت إضافة +0.5 ختم (نصف ختم) كمكافأة إحالة إلى بطاقتك (${formatStamps(referrerNextStamps)}/${merchant.stampsRequired}).`;
 
   if (isReferrerCashback) {
@@ -165,7 +175,7 @@ async function processReferralActivationInTx(
         type: "CASHBACK_EARNED",
         cashbackDelta: refBonusDH,
         staffName: "النظام",
-        note: `مكافأة إحالة وتفعيل صديقك (+50%): ${referredCustomer.name} 🎁 (+${refBonusDH} ${currency})`,
+        note: `مكافأة إحالة وتفعيل صديقك (+50%): ${referredCustomer.name} 🎁 (+${refDisplayAr})`,
         createdAt: now,
       },
     });
@@ -246,10 +256,13 @@ export async function POST(
         rewardName: true,
         stampsRequired: true,
         loyaltyMode: true,
+        cashbackType: true,
         cashbackRate: true,
         welcomeCashback: true,
         referralBonus: true,
         minCashbackRedeem: true,
+        pointsConversionPoints: true,
+        pointsConversionAmount: true,
         currency: true,
         latitude: true,
         longitude: true,
@@ -624,17 +637,29 @@ export async function POST(
         !isAlreadyVip &&
         lockedCustomer.totalVisits + 1 >= (merchant.vipVisitsThreshold || 10);
       const isVipCustomer = isAlreadyVip || willBecomeVip;
-      const effectiveCashbackRate = isVipCustomer
-        ? merchant.cashbackRate + (merchant.vipCashbackBonus || 5)
-        : merchant.cashbackRate;
 
       // Action 2: CASHBACK_EARN
       if (action === "CASHBACK_EARN") {
         const bill = Number(billAmount || 0);
         const isFirstActivation = lockedCustomer.isActivated === false;
-        const earned = Number(((bill * effectiveCashbackRate) / 100).toFixed(2));
+        const { earned, effectiveRate: effectiveCashbackRate } =
+          calculateCashbackEarned(bill, merchant, isVipCustomer);
         const newBalance = Number(
           ((lockedCustomer.cashbackBalance || 0) + earned).toFixed(2)
+        );
+        const earnedDisplayAr = formatCashbackWithEquivalent(earned, merchant, "ar");
+        const newBalanceDisplayAr = formatCashbackWithEquivalent(newBalance, merchant, "ar");
+        const rateLabelAr = formatCashbackRateDisplay(
+          effectiveCashbackRate,
+          merchant.cashbackType,
+          currency,
+          "ar"
+        );
+        const baseRateLabelAr = formatCashbackRateDisplay(
+          merchant.cashbackRate || 10,
+          merchant.cashbackType,
+          currency,
+          "ar"
         );
 
         const updatedCustomer = await tx.customer.update({
@@ -660,10 +685,10 @@ export async function POST(
             staffName: resolvedStaffName,
             branchName: resolvedBranchName,
             note: isFirstActivation
-              ? `تفعيل البطاقة + كاش باك الفاتورة الأولى ${earned} ${currency} 💰🎁`
+              ? `تفعيل البطاقة + رصيد الفاتورة الأولى +${earnedDisplayAr} 💰🎁`
               : isVipCustomer
-              ? `كاش باك VIP الذهبي ${effectiveCashbackRate}% على فاتورة ${bill} ${currency}`
-              : `كاش باك ${merchant.cashbackRate}% على فاتورة ${bill} ${currency}`,
+              ? `كاش باك VIP الذهبي (${rateLabelAr}) على فاتورة ${bill} ${currency} → +${earnedDisplayAr}`
+              : `كاش باك (${baseRateLabelAr}) على فاتورة ${bill} ${currency} → +${earnedDisplayAr}`,
             createdAt: now,
           },
         });
@@ -675,8 +700,8 @@ export async function POST(
             type: "CASHBACK",
             title: merchant.name,
             body: isFirstActivation
-              ? `🎉 أهلاً بك! تم تفعيل بطاقتك وإضافة كاش باك زيارتك الأولى (+${earned} ${currency})! رصيدك المتاح: ${newBalance} ${currency}.`
-              : `💰 تمت إضافة +${earned} ${currency} كاش باك إلى بطاقتك! رصيدك المتاح: ${newBalance} ${currency}.`,
+              ? `🎉 أهلاً بك! تم تفعيل بطاقتك وإضافة +${earnedDisplayAr}! رصيدك المتاح: ${newBalanceDisplayAr}.`
+              : `💰 تمت إضافة +${earnedDisplayAr} إلى بطاقتك! رصيدك المتاح: ${newBalanceDisplayAr}.`,
             createdAt: now,
           },
         });
@@ -731,22 +756,44 @@ export async function POST(
       if (action === "CASHBACK_REDEEM") {
         const toRedeem = Number(redeemAmount || 0);
         const currentBal = Number(lockedCustomer.cashbackBalance || 0);
+        const currentBalLabel = formatCashbackBalance(
+          currentBal,
+          merchant.cashbackType,
+          currency,
+          "ar"
+        );
+        const minRedeemLabel = formatCashbackBalance(
+          merchant.minCashbackRedeem,
+          merchant.cashbackType,
+          currency,
+          "ar"
+        );
 
         if (toRedeem > currentBal) {
           throw new StampValidationError(
-            `الرصيد المتاح (${currentBal} ${currency}) أقل من المبلغ المطلوب خصمه.`,
+            `الرصيد المتاح (${currentBalLabel}) أقل من القيمة المطلوب خصمها.`,
             400
           );
         }
 
         if (merchant.minCashbackRedeem > 0 && currentBal < merchant.minCashbackRedeem) {
           throw new StampValidationError(
-            `الحد الأدنى للبدء في استخدام الكاش باك هو ${merchant.minCashbackRedeem} ${currency}.`,
+            `الحد الأدنى للبدء في استبدال الرصيد هو ${minRedeemLabel}.`,
             400
           );
         }
 
         const remainingBal = Number((currentBal - toRedeem).toFixed(2));
+        const redeemDisplayAr = formatCashbackWithEquivalent(
+          toRedeem,
+          merchant,
+          "ar"
+        );
+        const remainingDisplayAr = formatCashbackWithEquivalent(
+          remainingBal,
+          merchant,
+          "ar"
+        );
 
         const updatedCustomer = await tx.customer.update({
           where: { id: lockedCustomer.id },
@@ -765,7 +812,7 @@ export async function POST(
             cashbackDelta: -toRedeem,
             staffName: resolvedStaffName,
             branchName: resolvedBranchName,
-            note: `خصم ${toRedeem} ${currency} من رصيد الكاش باك`,
+            note: `خصم ${redeemDisplayAr} من الرصيد`,
             createdAt: now,
           },
         });
@@ -776,7 +823,7 @@ export async function POST(
             customerId: lockedCustomer.id,
             type: "CASHBACK",
             title: merchant.name,
-            body: `🎉 تم استخدام ${toRedeem} ${currency} من رصيدك. رصيدك المتبقي: ${remainingBal} ${currency}.`,
+            body: `🎉 تم استخدام ${redeemDisplayAr} من رصيدك. رصيدك المتبقي: ${remainingDisplayAr}.`,
             createdAt: now,
           },
         });
@@ -1105,17 +1152,24 @@ export async function POST(
 
     if (txOutcome.kind === "CASHBACK_EARN") {
       const { earned, bill, isFirstActivation, effectiveCashbackRate } = txOutcome;
+      const earnedText = formatCashbackWithEquivalent(earned, merchant, lang);
+      const rateText = formatCashbackRateDisplay(
+        effectiveCashbackRate,
+        merchant.cashbackType,
+        currency,
+        lang
+      );
       const earnMsg = isFirstActivation
         ? lang === "fr"
-          ? `🎉 Carte de ${txOutcome.updatedCustomer.name} activée avec le cashback de première visite (+${earned} ${currency}) !`
+          ? `🎉 Carte de ${txOutcome.updatedCustomer.name} activée avec bonus de première visite (+${earnedText}) !`
           : lang === "es"
-          ? `¡🎉 Tarjeta de ${txOutcome.updatedCustomer.name} activada con el cashback de primera visita (+${earned} ${currency})!`
-          : `🎉 تم تفعيل بطاقة ${txOutcome.updatedCustomer.name} وإضافة كاش باك زيارتك الأولى (+${earned} ${currency}) بنجاح!`
+          ? `¡🎉 Tarjeta de ${txOutcome.updatedCustomer.name} activada con bono de primera visita (+${earnedText})!`
+          : `🎉 تم تفعيل بطاقة ${txOutcome.updatedCustomer.name} وإضافة رصيد الزيارة الأولى (+${earnedText}) بنجاح!`
         : lang === "fr"
-        ? `+${earned} ${currency} (${effectiveCashbackRate}%) crédités à ${txOutcome.updatedCustomer.name} avec succès !`
+        ? `+${earnedText} (${rateText}) crédités à ${txOutcome.updatedCustomer.name} avec succès !`
         : lang === "es"
-        ? `¡+${earned} ${currency} (${effectiveCashbackRate}%) acreditados a ${txOutcome.updatedCustomer.name} con éxito!`
-        : `تمت إضافة +${earned} ${currency} (${effectiveCashbackRate}%) لـ ${txOutcome.updatedCustomer.name} بنجاح!`;
+        ? `¡+${earnedText} (${rateText}) acreditados a ${txOutcome.updatedCustomer.name} con éxito!`
+        : `تمت إضافة +${earnedText} (${rateText}) لـ ${txOutcome.updatedCustomer.name} بنجاح!`;
 
       return NextResponse.json({
         success: true,
@@ -1132,12 +1186,19 @@ export async function POST(
 
     if (txOutcome.kind === "CASHBACK_REDEEM") {
       const { toRedeem, remainingBal } = txOutcome;
+      const redeemText = formatCashbackWithEquivalent(toRedeem, merchant, lang);
+      const remainingText = formatCashbackBalance(
+        remainingBal,
+        merchant.cashbackType,
+        currency,
+        lang
+      );
       const redeemCashbackMsg =
         lang === "fr"
-          ? `${toRedeem} ${currency} déduits du solde de ${txOutcome.updatedCustomer.name} avec succès. Solde restant : ${remainingBal} ${currency}.`
+          ? `${redeemText} déduits du solde de ${txOutcome.updatedCustomer.name} avec succès. Solde restant : ${remainingText}.`
           : lang === "es"
-          ? `${toRedeem} ${currency} descontados del saldo de ${txOutcome.updatedCustomer.name} con éxito. Saldo restante: ${remainingBal} ${currency}.`
-          : `تم خصم ${toRedeem} ${currency} من رصيد ${txOutcome.updatedCustomer.name} بنجاح. الرصيد المتبقي: ${remainingBal} ${currency}.`;
+          ? `${redeemText} descontados del saldo de ${txOutcome.updatedCustomer.name} con éxito. Saldo restante: ${remainingText}.`
+          : `تم خصم ${redeemText} من رصيد ${txOutcome.updatedCustomer.name} بنجاح. الرصيد المتبقي: ${remainingText}.`;
 
       return NextResponse.json({
         success: true,

@@ -1,6 +1,12 @@
 import crypto from "crypto";
 import { buildDeduplicatedRadarLocations } from "@/lib/radar";
 import { formatStamps, roundStamps } from "@/lib/utils";
+import {
+  formatCashbackRateDisplay,
+  formatCashbackWithEquivalent,
+  getEffectiveCashbackRate,
+  normalizeCashbackType,
+} from "@/lib/cashback";
 
 export interface GoogleWalletConfig {
   isConfigured: boolean;
@@ -98,8 +104,11 @@ export interface MerchantPassModel {
   stampsRequired: number;
   rewardName: string;
   loyaltyMode?: string | null;
+  cashbackType?: string | null;
   cashbackRate?: number | null;
   welcomeCashback?: number | null;
+  pointsConversionPoints?: number | null;
+  pointsConversionAmount?: number | null;
   vipVisitsThreshold?: number | null;
   vipCashbackBonus?: number | null;
   latitude?: number | null;
@@ -250,8 +259,10 @@ export function buildLoyaltyObject(
 
   const isCashback = customer.loyaltyType === "CASHBACK";
   const isUnactivated = customer.isActivated === false;
-  const effectiveCashbackRate =
-    (merchant.cashbackRate || 10) + (customer.isVip ? (merchant.vipCashbackBonus || 5) : 0);
+  const effectiveCashbackRate = getEffectiveCashbackRate(
+    merchant,
+    Boolean(customer.isVip)
+  );
 
   // Dynamic Primary & Secondary Loyalty Points
   let loyaltyPoints: Record<string, unknown>;
@@ -287,25 +298,46 @@ export function buildLoyaltyObject(
       },
     };
   } else if (isCashback) {
-    const pointsLabel =
-      locale === "fr"
+    const isPointsMode = normalizeCashbackType(merchant.cashbackType) === "POINTS";
+    const pointsLabel = isPointsMode
+      ? locale === "fr"
+        ? "Points fidélité"
+        : locale === "es"
+          ? "Puntos de fidelidad"
+          : "رصيد النقاط"
+      : locale === "fr"
         ? "Solde Cashback"
         : locale === "es"
-        ? "Saldo Cashback"
-        : "رصيد الكاش باك";
-    const secLabel = customer.isVip ? "VIP GOLD" : "Cashback";
+          ? "Saldo Cashback"
+          : "رصيد الكاش باك";
+    const secLabel = customer.isVip
+      ? "VIP GOLD"
+      : isPointsMode
+        ? locale === "ar"
+          ? "النقاط"
+          : "Points"
+        : "Cashback";
 
     loyaltyPoints = {
       label: pointsLabel,
       balance: {
-        string: `${Number(customer.cashbackBalance || 0).toFixed(2)} ${currency}`,
+        string: formatCashbackWithEquivalent(
+          Number(customer.cashbackBalance || 0),
+          merchant,
+          locale
+        ),
       },
     };
 
     secondaryLoyaltyPoints = {
       label: secLabel,
       balance: {
-        string: `${effectiveCashbackRate}%`,
+        string: formatCashbackRateDisplay(
+          effectiveCashbackRate,
+          merchant.cashbackType,
+          currency,
+          locale
+        ),
       },
     };
   } else {

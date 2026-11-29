@@ -7,6 +7,11 @@ import {
   normalizeSelfStampCooldownHours,
   normalizeStampMethod,
 } from "@/lib/daily-stamp-code";
+import {
+  normalizeCashbackRate,
+  normalizeCashbackType,
+  normalizePointsConversion,
+} from "@/lib/cashback";
 import { hasRadarAndReviewsFeature, normalizeMerchantPlan } from "@/lib/pricing";
 import { isValidCoordinatePair } from "@/lib/radar";
 
@@ -80,9 +85,12 @@ export async function POST(req: NextRequest) {
       rewardName = "قهوة مجانية",
       customerPrefix = "عزيزي",
       loyaltyMode = "BOTH",
+      cashbackType = "CURRENCY",
       cashbackRate = 10,
       welcomeCashback = 5,
       minCashbackRedeem = 0,
+      pointsConversionPoints = 100,
+      pointsConversionAmount = 10,
       currency = "DH",
       latitude = null,
       longitude = null,
@@ -134,6 +142,15 @@ export async function POST(req: NextRequest) {
     const resolvedBranches = Math.max(1, Number(maxBranches) || 1);
     const resolvedPlan = normalizeMerchantPlan(plan, resolvedBranches);
     const canUseRadarReviews = hasRadarAndReviewsFeature(resolvedPlan);
+    const resolvedCashbackType = normalizeCashbackType(cashbackType);
+    const resolvedCashbackRate = normalizeCashbackRate(
+      cashbackRate,
+      resolvedCashbackType
+    );
+    const resolvedConversion = normalizePointsConversion(
+      pointsConversionPoints,
+      pointsConversionAmount
+    );
     const resolvedStampMethod = normalizeStampMethod(stampMethod);
     const resolvedSelfStampCooldown = normalizeSelfStampCooldownHours(
       selfStampCooldownHours
@@ -167,9 +184,12 @@ export async function POST(req: NextRequest) {
           rewardName,
           customerPrefix,
           loyaltyMode,
-          cashbackRate: Number(cashbackRate) || 10,
-          welcomeCashback: Number(welcomeCashback) || 0,
-          minCashbackRedeem: Number(minCashbackRedeem) || 0,
+          cashbackType: resolvedCashbackType,
+          cashbackRate: resolvedCashbackRate,
+          welcomeCashback: Math.max(0, Number(welcomeCashback) || 0),
+          minCashbackRedeem: Math.max(0, Number(minCashbackRedeem) || 0),
+          pointsConversionPoints: resolvedConversion.pointsConversionPoints,
+          pointsConversionAmount: resolvedConversion.pointsConversionAmount,
           currency: currency || "DH",
           latitude: isValidCoordinatePair(latitude, longitude)
             ? parseFloat(String(latitude))

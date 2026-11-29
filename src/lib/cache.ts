@@ -13,9 +13,12 @@ export interface CachedMerchantPublic {
   rewardName: string;
   customerPrefix: string;
   loyaltyMode: string;
+  cashbackType: string;
   cashbackRate: number;
   welcomeCashback: number;
   minCashbackRedeem: number;
+  pointsConversionPoints: number;
+  pointsConversionAmount: number;
   currency: string;
   referralBonus: number;
   allowMultiStamps: boolean;
@@ -151,9 +154,12 @@ export async function getCachedMerchantPublicBySlug(
       rewardName: true,
       customerPrefix: true,
       loyaltyMode: true,
+      cashbackType: true,
       cashbackRate: true,
       welcomeCashback: true,
       minCashbackRedeem: true,
+      pointsConversionPoints: true,
+      pointsConversionAmount: true,
       currency: true,
       referralBonus: true,
       allowMultiStamps: true,

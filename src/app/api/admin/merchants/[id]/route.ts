@@ -7,6 +7,11 @@ import {
   normalizeSelfStampCooldownHours,
   normalizeStampMethod,
 } from "@/lib/daily-stamp-code";
+import {
+  normalizeCashbackRate,
+  normalizeCashbackType,
+  normalizePointsConversion,
+} from "@/lib/cashback";
 import { syncMerchantAppleWalletLocations } from "@/lib/apple-wallet";
 
 export async function GET(
@@ -84,9 +89,12 @@ export async function PATCH(
       "rewardName",
       "customerPrefix",
       "loyaltyMode",
+      "cashbackType",
       "cashbackRate",
       "welcomeCashback",
       "minCashbackRedeem",
+      "pointsConversionPoints",
+      "pointsConversionAmount",
       "currency",
       "latitude",
       "longitude",
@@ -125,9 +133,25 @@ export async function PATCH(
           key === "cooldownMinutes" ||
           key === "vipVisitsThreshold" ||
           key === "vipCashbackBonus" ||
-          key === "referralBonus"
+          key === "referralBonus" ||
+          key === "welcomeCashback" ||
+          key === "minCashbackRedeem"
         ) {
-          updateData[key] = Number(body[key]);
+          updateData[key] = Math.max(0, Number(body[key]) || 0);
+        } else if (key === "cashbackType") {
+          updateData.cashbackType = normalizeCashbackType(body[key]);
+        } else if (key === "cashbackRate") {
+          updateData.cashbackRate = Number(body[key]);
+        } else if (key === "pointsConversionPoints") {
+          updateData.pointsConversionPoints = normalizePointsConversion(
+            body[key],
+            undefined
+          ).pointsConversionPoints;
+        } else if (key === "pointsConversionAmount") {
+          updateData.pointsConversionAmount = normalizePointsConversion(
+            undefined,
+            body[key]
+          ).pointsConversionAmount;
         } else if (key === "latitude" || key === "longitude") {
           const rawVal = body[key];
           if (rawVal === null || rawVal === "") {
@@ -169,6 +193,9 @@ export async function PATCH(
         radarMessage: true,
         radarZones: true,
         branches: true,
+        cashbackType: true,
+        cashbackRate: true,
+        vipCashbackBonus: true,
         stampMethod: true,
         selfStampToken: true,
         selfStampDailySalt: true,
@@ -178,6 +205,27 @@ export async function PATCH(
 
     if (!existingMerchant) {
       return NextResponse.json({ error: "المحل غير موجود" }, { status: 404 });
+    }
+
+    const effectiveNextCashbackType =
+      typeof updateData.cashbackType === "string"
+        ? normalizeCashbackType(updateData.cashbackType)
+        : normalizeCashbackType(existingMerchant.cashbackType);
+
+    if ("cashbackRate" in updateData) {
+      updateData.cashbackRate = normalizeCashbackRate(
+        updateData.cashbackRate,
+        effectiveNextCashbackType
+      );
+    }
+
+    if (
+      normalizeCashbackType(existingMerchant.cashbackType) !== "POINTS" &&
+      effectiveNextCashbackType === "POINTS" &&
+      !("vipCashbackBonus" in updateData) &&
+      existingMerchant.vipCashbackBonus === 5
+    ) {
+      updateData.vipCashbackBonus = 0;
     }
 
     const effectiveNextStampMethod =

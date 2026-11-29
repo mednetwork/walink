@@ -17,6 +17,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import WalletPassPreview, { getMerchantLucideIcon } from "@/components/WalletPassPreview";
+import { formatCashbackRateDisplay, normalizeCashbackType } from "@/lib/cashback";
 import {
   formatPhoneInputValue,
   isValidMoroccanPhone,
@@ -38,8 +39,11 @@ interface JoinFormMerchant {
   rewardName: string;
   customerPrefix: string;
   loyaltyMode?: string; // STAMPS, CASHBACK, BOTH
+  cashbackType?: string;
   cashbackRate?: number;
   welcomeCashback?: number;
+  pointsConversionPoints?: number;
+  pointsConversionAmount?: number;
   currency?: string;
   stampMethod?: string;
   selfStampCooldownHours?: number;
@@ -434,8 +438,11 @@ export default function JoinFormClient({
   };
 
   const isCashback = selectedLoyaltyType === "CASHBACK";
-  const cashbackRate = merchant.cashbackRate || 10;
+  const cashbackType = normalizeCashbackType(merchant.cashbackType);
+  const cashbackRate = merchant.cashbackRate || (cashbackType === "POINTS" ? 2 : 10);
   const welcomeCashback = merchant.welcomeCashback ?? 5;
+  const pointsConversionPoints = merchant.pointsConversionPoints || 100;
+  const pointsConversionAmount = merchant.pointsConversionAmount || 10;
   const currency = merchant.currency || "DH";
 
   const handleVerifyPin = async (e?: React.FormEvent) => {
@@ -724,8 +731,11 @@ export default function JoinFormClient({
             loyaltyType={selectedLoyaltyType}
             stampsRequired={merchant.stampsRequired}
             rewardName={merchant.rewardName}
+            cashbackType={cashbackType}
             cashbackRate={cashbackRate}
             cashbackBalance={welcomeCashback}
+            pointsConversionPoints={pointsConversionPoints}
+            pointsConversionAmount={pointsConversionAmount}
             currency={currency}
             stamps={1}
             memberCode="----"
@@ -1043,10 +1053,16 @@ export default function JoinFormClient({
                     <div className="flex items-center gap-1.5 font-bold text-xs text-[#B45309]">
                       <Coins className="w-4 h-4" />
                       <span>
-                        {t.onboarding.cashbackProgramTitle.replace(
-                          "{rate}",
-                          String(cashbackRate)
-                        )}
+                        {cashbackType === "POINTS"
+                          ? locale === "fr"
+                            ? `Programme Points (${formatCashbackRateDisplay(cashbackRate, "POINTS", currency, "fr")})`
+                            : locale === "es"
+                              ? `Programa Puntos (${formatCashbackRateDisplay(cashbackRate, "POINTS", currency, "es")})`
+                              : `برنامج النقاط (${formatCashbackRateDisplay(cashbackRate, "POINTS", currency, "ar")})`
+                          : t.onboarding.cashbackProgramTitle.replace(
+                              "{rate}",
+                              String(cashbackRate)
+                            )}
                       </span>
                     </div>
                   </button>

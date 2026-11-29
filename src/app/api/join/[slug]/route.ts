@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { normalizeMoroccanPhone, isValidMoroccanPhone } from "@/lib/utils";
 import { getCachedMerchantPublicBySlug } from "@/lib/cache";
 import { checkJoinLookupRateLimit } from "@/lib/daily-stamp-code";
+import { formatCashbackWithEquivalent } from "@/lib/cashback";
 
 export const dynamic = "force-dynamic";
 
@@ -400,6 +401,11 @@ export async function POST(
         },
       });
 
+      const welcomeTextAr = formatCashbackWithEquivalent(
+        welcomeBonus,
+        merchant,
+        "ar"
+      );
       await tx.transaction.create({
         data: {
           merchantId: merchant.id,
@@ -411,7 +417,7 @@ export async function POST(
           note: isReferred
             ? "إنشاء بطاقة عبر دعوة صديق (بانتظار التفعيل عند أول زيارة للمتجر) 🎁"
             : isCashback
-            ? `تفعيل بطاقة كاش باك + هدية ترحيبية ${welcomeBonus} ${merchant.currency}`
+            ? `تفعيل بطاقة كاش باك + هدية ترحيبية ${welcomeTextAr}`
             : "تفعيل بطاقة الأختام + أول ختم ترحيبي هدية 🎁",
         },
       });
@@ -419,6 +425,11 @@ export async function POST(
       return created;
     });
 
+    const localizedWelcomeText = formatCashbackWithEquivalent(
+      welcomeBonus,
+      merchant,
+      lang
+    );
     return NextResponse.json(
       {
         existing: false,
@@ -427,7 +438,11 @@ export async function POST(
         message: isReferred
           ? "تم إنشاء بطاقتك بنجاح! تفضل بزيارتنا لتفعيل هديتك الأولى."
           : isCashback
-          ? `تم تفعيل بطاقة الكاش باك بنجاح وحصلت على ${welcomeBonus} ${merchant.currency} كهدية ترحيبية!`
+          ? lang === "fr"
+            ? `Carte activée avec succès ! Bonus de bienvenue : ${localizedWelcomeText}`
+            : lang === "es"
+              ? `¡Tarjeta activada con éxito! Bono de bienvenida: ${localizedWelcomeText}`
+              : `تم تفعيل بطاقة الكاش باك بنجاح وحصلت على ${localizedWelcomeText} كهدية ترحيبية!`
           : "تم تفعيل بطاقتك بنجاح وحصلت على أول ختم هدية!",
       },
       { status: 201 }

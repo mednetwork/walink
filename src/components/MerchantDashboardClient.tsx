@@ -10,6 +10,16 @@ import {
 } from "@/lib/google-maps";
 import { formatStamps } from "@/lib/utils";
 import {
+  calculateCashbackEarned,
+  convertPointsToCurrencyValue,
+  formatCashbackBalance,
+  formatCashbackRateDisplay,
+  formatCashbackWithEquivalent,
+  formatCleanNumber,
+  getPointsUnitLabel,
+  normalizeCashbackType,
+} from "@/lib/cashback";
+import {
   LayoutDashboard,
   Users,
   Megaphone,
@@ -204,9 +214,15 @@ interface MerchantDashboardClientProps {
     credits: number;
     monthlyPointsUsed?: number;
     loyaltyMode?: string;
+    cashbackType?: string;
     cashbackRate?: number;
     welcomeCashback?: number;
     minCashbackRedeem?: number;
+    pointsConversionPoints?: number;
+    pointsConversionAmount?: number;
+    vipVisitsThreshold?: number;
+    vipCashbackBonus?: number;
+    referralBonus?: number;
     currency?: string;
     latitude?: number;
     longitude?: number;
@@ -478,6 +494,30 @@ export default function MerchantDashboardClient({
             longitude: nextLng,
             googleMapsUrl: nextMapsUrl,
             radarMessage: nextRadarMsg,
+            ...(typeof data.merchant.loyaltyMode === "string"
+              ? { loyaltyMode: data.merchant.loyaltyMode }
+              : {}),
+            ...(typeof data.merchant.cashbackType === "string"
+              ? { cashbackType: data.merchant.cashbackType }
+              : {}),
+            ...(typeof data.merchant.cashbackRate === "number"
+              ? { cashbackRate: data.merchant.cashbackRate }
+              : {}),
+            ...(typeof data.merchant.welcomeCashback === "number"
+              ? { welcomeCashback: data.merchant.welcomeCashback }
+              : {}),
+            ...(typeof data.merchant.minCashbackRedeem === "number"
+              ? { minCashbackRedeem: data.merchant.minCashbackRedeem }
+              : {}),
+            ...(typeof data.merchant.pointsConversionPoints === "number"
+              ? { pointsConversionPoints: data.merchant.pointsConversionPoints }
+              : {}),
+            ...(typeof data.merchant.pointsConversionAmount === "number"
+              ? { pointsConversionAmount: data.merchant.pointsConversionAmount }
+              : {}),
+            ...(typeof data.merchant.vipCashbackBonus === "number"
+              ? { vipCashbackBonus: data.merchant.vipCashbackBonus }
+              : {}),
             ...(typeof data.merchant.stampMethod === "string"
               ? { stampMethod: data.merchant.stampMethod }
               : {}),
@@ -497,6 +537,30 @@ export default function MerchantDashboardClient({
               ? { weekDailyCodes: data.merchant.weekDailyCodes }
               : {}),
           }));
+
+          if (!hasLoyaltyUnsavedRef.current) {
+            if (typeof data.merchant.loyaltyMode === "string") {
+              setMerchantLoyaltyMode(data.merchant.loyaltyMode);
+            }
+            if (typeof data.merchant.cashbackType === "string") {
+              setMerchantCashbackType(normalizeCashbackType(data.merchant.cashbackType));
+            }
+            if (typeof data.merchant.cashbackRate === "number") {
+              setMerchantCashbackRate(data.merchant.cashbackRate);
+            }
+            if (typeof data.merchant.welcomeCashback === "number") {
+              setMerchantWelcomeCashback(data.merchant.welcomeCashback);
+            }
+            if (typeof data.merchant.minCashbackRedeem === "number") {
+              setMerchantMinCashbackRedeem(data.merchant.minCashbackRedeem);
+            }
+            if (typeof data.merchant.pointsConversionPoints === "number") {
+              setMerchantPointsConvPoints(data.merchant.pointsConversionPoints);
+            }
+            if (typeof data.merchant.pointsConversionAmount === "number") {
+              setMerchantPointsConvAmount(data.merchant.pointsConversionAmount);
+            }
+          }
 
           if (!hasLocationUnsavedRef.current) {
             setMerchantLatitude(nextLat ?? "");
@@ -1340,7 +1404,22 @@ export default function MerchantDashboardClient({
 
   // Tab 4 (Settings) States
   const [merchantLoyaltyMode, setMerchantLoyaltyMode] = useState(merchant.loyaltyMode || "BOTH");
+  const [merchantCashbackType, setMerchantCashbackType] = useState<"CURRENCY" | "POINTS">(
+    normalizeCashbackType(merchant.cashbackType)
+  );
   const [merchantCashbackRate, setMerchantCashbackRate] = useState(merchant.cashbackRate || 10);
+  const [merchantWelcomeCashback, setMerchantWelcomeCashback] = useState(
+    merchant.welcomeCashback ?? 5
+  );
+  const [merchantMinCashbackRedeem, setMerchantMinCashbackRedeem] = useState(
+    merchant.minCashbackRedeem ?? 0
+  );
+  const [merchantPointsConvPoints, setMerchantPointsConvPoints] = useState(
+    merchant.pointsConversionPoints || 100
+  );
+  const [merchantPointsConvAmount, setMerchantPointsConvAmount] = useState(
+    merchant.pointsConversionAmount || 10
+  );
   const [merchantLatitude, setMerchantLatitude] = useState<number | string>(merchant.latitude ?? "");
   const [merchantLongitude, setMerchantLongitude] = useState<number | string>(merchant.longitude ?? "");
   const [merchantGoogleMapsUrl, setMerchantGoogleMapsUrl] = useState(merchant.googleMapsUrl || "");
@@ -1426,10 +1505,22 @@ export default function MerchantDashboardClient({
     hasLocationUnsavedRef.current = hasLocationUnsavedChanges;
   }, [hasLocationUnsavedChanges]);
 
-  const hasUnsavedChanges =
+  const hasLoyaltyUnsavedChanges =
     merchantLoyaltyMode !== (merchant.loyaltyMode || "BOTH") ||
+    merchantCashbackType !== normalizeCashbackType(merchant.cashbackType) ||
     Number(merchantCashbackRate) !== Number(merchant.cashbackRate || 10) ||
-    hasLocationUnsavedChanges;
+    Number(merchantWelcomeCashback) !== Number(merchant.welcomeCashback ?? 5) ||
+    Number(merchantMinCashbackRedeem) !== Number(merchant.minCashbackRedeem ?? 0) ||
+    Number(merchantPointsConvPoints) !== Number(merchant.pointsConversionPoints || 100) ||
+    Number(merchantPointsConvAmount) !== Number(merchant.pointsConversionAmount || 10);
+
+  const hasLoyaltyUnsavedRef = useRef<boolean>(false);
+  useEffect(() => {
+    hasLoyaltyUnsavedRef.current = hasLoyaltyUnsavedChanges;
+  }, [hasLoyaltyUnsavedChanges]);
+
+  const hasUnsavedChanges =
+    hasLoyaltyUnsavedChanges || hasLocationUnsavedChanges;
 
   const handleGoogleMapsUrlChange = (val: string) => {
     setMerchantGoogleMapsUrl(val);
@@ -1501,7 +1592,12 @@ export default function MerchantDashboardClient({
         body: JSON.stringify({
           actorRole: authRole,
           loyaltyMode: merchantLoyaltyMode,
+          cashbackType: merchantCashbackType,
           cashbackRate: Number(merchantCashbackRate),
+          welcomeCashback: Number(merchantWelcomeCashback),
+          minCashbackRedeem: Number(merchantMinCashbackRedeem),
+          pointsConversionPoints: Number(merchantPointsConvPoints),
+          pointsConversionAmount: Number(merchantPointsConvAmount),
           latitude: latNum,
           longitude: lngNum,
           googleMapsUrl: merchantGoogleMapsUrl.trim(),
@@ -1513,10 +1609,26 @@ export default function MerchantDashboardClient({
         throw new Error("Failed to save settings");
       }
 
+      const savePayload = (await res.json().catch(() => ({}))) as {
+        settings?: {
+          vipCashbackBonus?: number;
+          cashbackRate?: number;
+          cashbackType?: string;
+        };
+      };
+
       setMerchant((m) => ({
         ...m,
         loyaltyMode: merchantLoyaltyMode,
-        cashbackRate: Number(merchantCashbackRate),
+        cashbackType: savePayload.settings?.cashbackType || merchantCashbackType,
+        cashbackRate: savePayload.settings?.cashbackRate ?? Number(merchantCashbackRate),
+        welcomeCashback: Number(merchantWelcomeCashback),
+        minCashbackRedeem: Number(merchantMinCashbackRedeem),
+        pointsConversionPoints: Number(merchantPointsConvPoints),
+        pointsConversionAmount: Number(merchantPointsConvAmount),
+        ...(typeof savePayload.settings?.vipCashbackBonus === "number"
+          ? { vipCashbackBonus: savePayload.settings.vipCashbackBonus }
+          : {}),
         latitude: latNum === null ? undefined : latNum !== undefined ? latNum : m.latitude,
         longitude: lngNum === null ? undefined : lngNum !== undefined ? lngNum : m.longitude,
         googleMapsUrl: merchantGoogleMapsUrl.trim(),
@@ -1710,6 +1822,13 @@ export default function MerchantDashboardClient({
               googleMapsUrl: nextMapsUrl,
               radarMessage: nextRadarMsg,
             }));
+            setMerchantLoyaltyMode(storeData.merchant.loyaltyMode || "BOTH");
+            setMerchantCashbackType(normalizeCashbackType(storeData.merchant.cashbackType));
+            setMerchantCashbackRate(storeData.merchant.cashbackRate || 10);
+            setMerchantWelcomeCashback(storeData.merchant.welcomeCashback ?? 5);
+            setMerchantMinCashbackRedeem(storeData.merchant.minCashbackRedeem ?? 0);
+            setMerchantPointsConvPoints(storeData.merchant.pointsConversionPoints || 100);
+            setMerchantPointsConvAmount(storeData.merchant.pointsConversionAmount || 10);
             setMerchantLatitude(nextLat ?? "");
             setMerchantLongitude(nextLng ?? "");
             setMerchantGoogleMapsUrl(nextMapsUrl);
@@ -2527,11 +2646,18 @@ export default function MerchantDashboardClient({
             {/* Metrics Display Box */}
             {successModalData.type === "CASHBACK" ? (
               <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-2 mb-4 text-xs">
-                <div className="flex items-baseline justify-center gap-1 font-mono text-amber-700">
+                <div className="flex items-baseline justify-center gap-1 font-mono text-amber-700 tabular-nums">
                   <span className="text-2xl font-black">
-                    +{Number(successModalData.cashbackEarned || 0).toFixed(2)}
+                    +
+                    {normalizeCashbackType(merchant.cashbackType) === "POINTS"
+                      ? formatCleanNumber(Number(successModalData.cashbackEarned || 0))
+                      : Number(successModalData.cashbackEarned || 0).toFixed(2)}
                   </span>
-                  <span className="text-sm font-bold">{successModalData.currency || "DH"}</span>
+                  <span className="text-sm font-bold">
+                    {normalizeCashbackType(merchant.cashbackType) === "POINTS"
+                      ? getPointsUnitLabel(locale)
+                      : successModalData.currency || "DH"}
+                  </span>
                 </div>
                 <p className="text-[11px] text-amber-800 font-semibold">
                   {locale === "ar"
@@ -2540,10 +2666,10 @@ export default function MerchantDashboardClient({
                       ? "Ajouté au solde du portefeuille"
                       : "Añadido al saldo del monedero"}
                   {successModalData.billAmount ? (
-                    <span className="block text-[10px] text-amber-700/80 mt-0.5">
+                    <span className="block text-[10px] text-amber-700/80 mt-0.5 tabular-nums">
                       {locale === "ar"
-                        ? `(من فاتورة بقيمة ${successModalData.billAmount} DH)`
-                        : `(Facture de ${successModalData.billAmount} DH)`}
+                        ? `(من فاتورة بقيمة ${successModalData.billAmount} ${successModalData.currency || "DH"})`
+                        : `(Facture de ${successModalData.billAmount} ${successModalData.currency || "DH"})`}
                     </span>
                   ) : null}
                 </p>
@@ -2551,8 +2677,12 @@ export default function MerchantDashboardClient({
                   <span className="text-[#161514]/65 font-medium">
                     {locale === "ar" ? "رصيد المحفظة الجديد:" : "Nouveau solde :"}
                   </span>
-                  <span className="font-mono font-bold text-amber-900">
-                    {Number(successModalData.cashbackBalance || 0).toFixed(2)} {successModalData.currency || "DH"}
+                  <span className="font-mono font-bold text-amber-900 tabular-nums">
+                    {formatCashbackWithEquivalent(
+                      Number(successModalData.cashbackBalance || 0),
+                      merchant,
+                      locale
+                    )}
                   </span>
                 </div>
               </div>
@@ -3222,8 +3352,13 @@ export default function MerchantDashboardClient({
                           </span>
                           <div className="text-end">
                             {isCashbackCust ? (
-                              <span className="font-mono font-bold text-amber-600 text-xs block">
-                                {Number(c.cashbackBalance || 0).toFixed(2)} {merchant.currency || "DH"}
+                              <span className="font-mono font-bold text-amber-600 text-xs block tabular-nums">
+                                {formatCashbackBalance(
+                                  Number(c.cashbackBalance || 0),
+                                  merchant.cashbackType,
+                                  merchant.currency || "DH",
+                                  locale
+                                )}
                               </span>
                             ) : (
                               <span className="font-mono font-bold text-[#DA5004] text-xs block">
@@ -4048,30 +4183,275 @@ export default function MerchantDashboardClient({
                   </div>
                 </div>
 
-                {/* Cashback Rate Selector */}
+                {/* Cashback Mode & Rate Selector (Currency % vs Points per 10 DH) */}
                 {(merchantLoyaltyMode === "CASHBACK" || merchantLoyaltyMode === "BOTH") && (
-                  <div className="space-y-1 pt-1.5 border-t border-[#161514]/10">
-                    <div className="flex items-center justify-between text-[10px] text-[#161514]/65">
-                      <span className="font-semibold text-[#161514]">نسبة الكاش باك من كل فاتورة:</span>
-                      <span className="font-bold text-amber-600 font-mono text-xs">
-                        {merchantCashbackRate}%
+                  <div className="space-y-3 pt-2 border-t border-[#161514]/10">
+                    {/* Mode Switcher */}
+                    <div className="space-y-1.5">
+                      <span className="text-[11px] font-bold text-[#161514] block">
+                        {locale === "fr"
+                          ? "Type de calcul Cashback :"
+                          : locale === "es"
+                            ? "Tipo de cálculo Cashback:"
+                            : "نظام الكاش باك (العملة % أم النقاط):"}
                       </span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {[5, 10, 15, 20].map((rate) => (
+                      <div className="grid grid-cols-2 gap-2">
                         <button
-                          key={rate}
                           type="button"
-                          onClick={() => setMerchantCashbackRate(rate)}
-                          className={`flex-1 py-1 rounded-lg border text-center text-[11px] font-bold font-mono transition ${Number(merchantCashbackRate) === rate
-                            ? "bg-amber-100 text-amber-800 border-amber-300 font-bold"
-                            : "bg-white border-[#161514]/15 text-[#161514]/65 hover:bg-[#EFEAE4]"
-                            }`}
+                          onClick={() => {
+                            setMerchantCashbackType("CURRENCY");
+                            if (merchantCashbackType === "POINTS" && merchantCashbackRate < 1) {
+                              setMerchantCashbackRate(10);
+                            } else if (merchantCashbackRate > 50) {
+                              setMerchantCashbackRate(10);
+                            }
+                          }}
+                          className={`min-h-[44px] py-2 px-2.5 rounded-xl border text-center text-[11px] font-bold transition cursor-pointer ${
+                            merchantCashbackType === "CURRENCY"
+                              ? "bg-[#F85B04] text-white border-[#F85B04] shadow-sm"
+                              : "bg-white border-[#161514]/15 text-[#161514] hover:bg-[#EFEAE4]"
+                          }`}
                         >
-                          {rate}%
+                          {locale === "fr"
+                            ? "💵 Pourcentage (%)"
+                            : locale === "es"
+                              ? "💵 Porcentaje (%)"
+                              : "💵 العملة (نسبة %)"}
                         </button>
-                      ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMerchantCashbackType("POINTS");
+                            if (merchantCashbackType === "CURRENCY") {
+                              setMerchantCashbackRate(2);
+                            }
+                          }}
+                          className={`min-h-[44px] py-2 px-2.5 rounded-xl border text-center text-[11px] font-bold transition cursor-pointer ${
+                            merchantCashbackType === "POINTS"
+                              ? "bg-[#F85B04] text-white border-[#F85B04] shadow-sm"
+                              : "bg-white border-[#161514]/15 text-[#161514] hover:bg-[#EFEAE4]"
+                          }`}
+                        >
+                          {locale === "fr"
+                            ? `🪙 Points / 10 ${merchant.currency || "DH"}`
+                            : locale === "es"
+                              ? `🪙 Puntos / 10 ${merchant.currency || "DH"}`
+                              : `🪙 النقاط (لكل 10 ${merchant.currency || "DH"})`}
+                        </button>
+                      </div>
                     </div>
+
+                    {/* Rate Controls */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <label htmlFor="merchant-cashback-rate-input" className="font-semibold text-[#161514]">
+                          {merchantCashbackType === "POINTS"
+                            ? locale === "fr"
+                              ? `Points gagnés par 10 ${merchant.currency || "DH"} :`
+                              : locale === "es"
+                                ? `Puntos ganados cada 10 ${merchant.currency || "DH"}:`
+                                : `عدد النقاط مقابل كل 10 ${merchant.currency || "DH"}:`
+                            : locale === "fr"
+                              ? "Taux de Cashback sur chaque facture :"
+                              : locale === "es"
+                                ? "Porcentaje de Cashback por compra:"
+                                : "نسبة الكاش باك من كل فاتورة:"}
+                        </label>
+                        <span className="font-bold text-[#DA5004] font-mono text-xs tabular-nums">
+                          {formatCashbackRateDisplay(
+                            merchantCashbackRate,
+                            merchantCashbackType,
+                            merchant.currency || "DH",
+                            locale
+                          )}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {(merchantCashbackType === "POINTS" ? [1, 2, 3, 5, 10] : [5, 10, 15, 20]).map(
+                          (rate) => (
+                            <button
+                              key={rate}
+                              type="button"
+                              onClick={() => setMerchantCashbackRate(rate)}
+                              className={`flex-1 min-h-[44px] py-1.5 px-2 rounded-xl border text-center text-xs font-bold font-mono tabular-nums transition cursor-pointer ${
+                                Number(merchantCashbackRate) === rate
+                                  ? "bg-amber-100 text-amber-900 border-amber-400 shadow-xs"
+                                  : "bg-white border-[#161514]/15 text-[#161514]/75 hover:bg-[#EFEAE4]"
+                              }`}
+                            >
+                              {merchantCashbackType === "POINTS"
+                                ? `${rate} ${getPointsUnitLabel(locale)}`
+                                : `${rate}%`}
+                            </button>
+                          )
+                        )}
+                      </div>
+
+                      <input
+                        id="merchant-cashback-rate-input"
+                        type="number"
+                        inputMode="decimal"
+                        min={merchantCashbackType === "POINTS" ? "0.5" : "1"}
+                        max={merchantCashbackType === "POINTS" ? "1000" : "50"}
+                        step={merchantCashbackType === "POINTS" ? "0.5" : "1"}
+                        value={merchantCashbackRate}
+                        onChange={(e) =>
+                          setMerchantCashbackRate(
+                            parseFloat(e.target.value) ||
+                              (merchantCashbackType === "POINTS" ? 2 : 10)
+                          )
+                        }
+                        className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-2 text-base font-mono font-bold text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
+                      />
+                    </div>
+
+                    {/* Points Conversion Rule + Welcome + Min Redeem */}
+                    {merchantCashbackType === "POINTS" && (
+                      <div className="p-3 rounded-xl bg-[#EFEAE4]/70 border border-[#161514]/10 space-y-2.5">
+                        <span className="text-[11px] font-bold text-[#161514] block">
+                          {locale === "fr"
+                            ? `Valeur de conversion (X pts = Y ${merchant.currency || "DH"}) :`
+                            : locale === "es"
+                              ? `Valor de canje (X pts = Y ${merchant.currency || "DH"}):`
+                              : `قيمة النقاط عند الدفع (كل X نقطة = Y ${merchant.currency || "DH"}):`}
+                        </span>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label htmlFor="merchant-conv-pts" className="text-[10px] font-semibold text-[#161514]/70 block mb-1">
+                              {locale === "fr" ? "Nombre de points" : locale === "es" ? "Puntos" : "عدد النقاط (مثال: 100)"}
+                            </label>
+                            <input
+                              id="merchant-conv-pts"
+                              type="number"
+                              inputMode="decimal"
+                              min="1"
+                              step="1"
+                              value={merchantPointsConvPoints}
+                              onChange={(e) =>
+                                setMerchantPointsConvPoints(
+                                  Math.max(1, parseFloat(e.target.value) || 100)
+                                )
+                              }
+                              className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-1.5 text-base font-mono font-bold text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="merchant-conv-amt" className="text-[10px] font-semibold text-[#161514]/70 block mb-1">
+                              {locale === "fr"
+                                ? `Équivalent (${merchant.currency || "DH"})`
+                                : locale === "es"
+                                  ? `Equivalente (${merchant.currency || "DH"})`
+                                  : `تساوي (${merchant.currency || "DH"})`}
+                            </label>
+                            <input
+                              id="merchant-conv-amt"
+                              type="number"
+                              inputMode="decimal"
+                              min="0.5"
+                              step="0.5"
+                              value={merchantPointsConvAmount}
+                              onChange={(e) =>
+                                setMerchantPointsConvAmount(
+                                  Math.max(0.5, parseFloat(e.target.value) || 10)
+                                )
+                              }
+                              className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-1.5 text-base font-mono font-bold text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <div>
+                            <label htmlFor="merchant-welcome-pts" className="text-[10px] font-semibold text-[#161514]/70 block mb-1">
+                              {locale === "fr"
+                                ? "Points de bienvenue"
+                                : locale === "es"
+                                  ? "Puntos de bienvenida"
+                                  : "نقاط الترحيب عند التسجيل"}
+                            </label>
+                            <input
+                              id="merchant-welcome-pts"
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              step="any"
+                              value={merchantWelcomeCashback}
+                              onChange={(e) =>
+                                setMerchantWelcomeCashback(Math.max(0, parseFloat(e.target.value) || 0))
+                              }
+                              className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-1.5 text-base font-mono font-bold text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="merchant-min-redeem-pts" className="text-[10px] font-semibold text-[#161514]/70 block mb-1">
+                              {locale === "fr"
+                                ? "Min pour utiliser (pts)"
+                                : locale === "es"
+                                  ? "Mínimo canje (pts)"
+                                  : "الحد الأدنى للصرف (نقطة)"}
+                            </label>
+                            <input
+                              id="merchant-min-redeem-pts"
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              step="any"
+                              value={merchantMinCashbackRedeem}
+                              onChange={(e) =>
+                                setMerchantMinCashbackRedeem(Math.max(0, parseFloat(e.target.value) || 0))
+                              }
+                              className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-1.5 text-base font-mono font-bold text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
+                            />
+                          </div>
+                        </div>
+
+                        <p className="text-[11px] font-semibold text-[#DA5004] bg-white px-2.5 py-2 rounded-lg border border-[#F85B04]/25 tabular-nums">
+                          {locale === "fr"
+                            ? `Aperçu : 100 ${merchant.currency || "DH"} = ${formatCleanNumber(
+                                calculateCashbackEarned(100, {
+                                  cashbackType: "POINTS",
+                                  cashbackRate: merchantCashbackRate,
+                                }).earned
+                              )} pts (≈ ${convertPointsToCurrencyValue(
+                                calculateCashbackEarned(100, {
+                                  cashbackType: "POINTS",
+                                  cashbackRate: merchantCashbackRate,
+                                }).earned,
+                                merchantPointsConvPoints,
+                                merchantPointsConvAmount
+                              ).toFixed(2)} ${merchant.currency || "DH"})`
+                            : locale === "es"
+                              ? `Ejemplo: 100 ${merchant.currency || "DH"} = ${formatCleanNumber(
+                                  calculateCashbackEarned(100, {
+                                    cashbackType: "POINTS",
+                                    cashbackRate: merchantCashbackRate,
+                                  }).earned
+                                )} pts (≈ ${convertPointsToCurrencyValue(
+                                  calculateCashbackEarned(100, {
+                                    cashbackType: "POINTS",
+                                    cashbackRate: merchantCashbackRate,
+                                  }).earned,
+                                  merchantPointsConvPoints,
+                                  merchantPointsConvAmount
+                                ).toFixed(2)} ${merchant.currency || "DH"})`
+                              : `معاينة: فاتورة 100 ${merchant.currency || "DH"} = ${formatCleanNumber(
+                                  calculateCashbackEarned(100, {
+                                    cashbackType: "POINTS",
+                                    cashbackRate: merchantCashbackRate,
+                                  }).earned
+                                )} نقطة (≈ ${convertPointsToCurrencyValue(
+                                  calculateCashbackEarned(100, {
+                                    cashbackType: "POINTS",
+                                    cashbackRate: merchantCashbackRate,
+                                  }).earned,
+                                  merchantPointsConvPoints,
+                                  merchantPointsConvAmount
+                                ).toFixed(2)} ${merchant.currency || "DH"} تخفيض)`}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -4806,7 +5186,11 @@ export default function MerchantDashboardClient({
         rewardName={merchant.rewardName}
         stampsRequired={merchant.stampsRequired}
         loyaltyMode={merchant.loyaltyMode}
+        cashbackType={merchant.cashbackType}
         cashbackRate={merchant.cashbackRate}
+        pointsConversionPoints={merchant.pointsConversionPoints}
+        pointsConversionAmount={merchant.pointsConversionAmount}
+        vipCashbackBonus={merchant.vipCashbackBonus}
         currency={merchant.currency}
         minCashbackRedeem={merchant.minCashbackRedeem}
         customers={customers}

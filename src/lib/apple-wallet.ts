@@ -7,6 +7,13 @@ import prisma from "@/lib/prisma";
 import { buildDeduplicatedRadarLocations } from "@/lib/radar";
 import { formatStamps, roundStamps, runWithBoundedConcurrency } from "@/lib/utils";
 import { renderStampsStripPng } from "@/lib/stamps-png";
+import {
+  convertPointsToCurrencyValue,
+  formatCashbackBalance,
+  formatCashbackRateDisplay,
+  getEffectiveCashbackRate,
+  normalizeCashbackType,
+} from "@/lib/cashback";
 
 export interface AppleWalletConfig {
   isConfigured: boolean;
@@ -56,9 +63,12 @@ export interface MerchantPassData {
   stampsRequired: number;
   rewardName: string;
   loyaltyMode?: string | null;
+  cashbackType?: string | null;
   cashbackRate?: number | null;
   vipVisitsThreshold?: number | null;
   vipCashbackBonus?: number | null;
+  pointsConversionPoints?: number | null;
+  pointsConversionAmount?: number | null;
   currency?: string | null;
   latitude?: number | null;
   longitude?: number | null;
@@ -366,7 +376,12 @@ export async function generateApplePass(
         ? "Visitez-nous pour l'activer 🎁"
         : "¡Visítenos para activar! 🎁"
       : isCashback
-      ? `${Number(customer.cashbackBalance || 0).toFixed(2)} ${currency}`
+      ? formatCashbackBalance(
+          Number(customer.cashbackBalance || 0),
+          merchant.cashbackType,
+          currency,
+          locale
+        )
       : isStampsFull
       ? `🎉 ${merchant.rewardName} ${locale === "ar" ? "(جاهزة للاستلام!)" : locale === "fr" ? "(Prête !)" : "(¡Lista!)"}`
       : merchant.rewardName,
@@ -425,17 +440,29 @@ export async function generateApplePass(
       ? `Reste ${formattedRemaining} tampons`
       : `Quedan ${formattedRemaining} sellos`,
     cashbackRateLabel:
-      locale === "ar"
-        ? "نسبة الكاش باك"
-        : locale === "fr"
-        ? "TAUX CASHBACK"
-        : "TASA CASHBACK",
+      normalizeCashbackType(merchant.cashbackType) === "POINTS"
+        ? locale === "ar"
+          ? "معدل النقاط"
+          : locale === "fr"
+            ? "TAUX POINTS"
+            : "TASA PUNTOS"
+        : locale === "ar"
+          ? "نسبة الكاش باك"
+          : locale === "fr"
+            ? "TAUX CASHBACK"
+            : "TASA CASHBACK",
     totalSavedLabel:
-      locale === "ar"
-        ? "إجمالي التوفير"
-        : locale === "fr"
-        ? "TOTAL ÉCONOMISÉ"
-        : "TOTAL AHORRADO",
+      normalizeCashbackType(merchant.cashbackType) === "POINTS"
+        ? locale === "ar"
+          ? "القيمة عند الدفع"
+          : locale === "fr"
+            ? "VALEUR REMISE"
+            : "VALOR CANJE"
+        : locale === "ar"
+          ? "إجمالي التوفير"
+          : locale === "fr"
+            ? "TOTAL ÉCONOMISÉ"
+            : "TOTAL AHORRADO",
     memberLabel:
       locale === "ar"
         ? "رقم العضوية"
@@ -468,11 +495,17 @@ export async function generateApplePass(
         ? "Détails de l'offre"
         : "Detalles de la oferta",
     offerValue: isCashback
-      ? locale === "ar"
-        ? `استرجع ${merchant.cashbackRate || 10}% من قيمة كل فاتورة كرصيد متاح للاستخدام في مشترياتك القادمة.`
-        : locale === "fr"
-        ? `Recevez ${merchant.cashbackRate || 10}% du montant de chaque achat en solde fidélité pour vos prochaines visites.`
-        : `Recibe el ${merchant.cashbackRate || 10}% de cada compra en saldo para tus próximas visitas.`
+      ? normalizeCashbackType(merchant.cashbackType) === "POINTS"
+        ? locale === "ar"
+          ? `اجمع ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "ar")} على كل فاتورة (${merchant.pointsConversionPoints || 100} نقطة = ${merchant.pointsConversionAmount || 10} ${currency}).`
+          : locale === "fr"
+            ? `Gagnez ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "fr")} sur chaque achat (${merchant.pointsConversionPoints || 100} pts = ${merchant.pointsConversionAmount || 10} ${currency}).`
+            : `Gana ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "es")} en cada compra (${merchant.pointsConversionPoints || 100} pts = ${merchant.pointsConversionAmount || 10} ${currency}).`
+        : locale === "ar"
+          ? `استرجع ${merchant.cashbackRate || 10}% من قيمة كل فاتورة كرصيد متاح للاستخدام في مشترياتك القادمة.`
+          : locale === "fr"
+            ? `Recevez ${merchant.cashbackRate || 10}% du montant de chaque achat en solde fidélité pour vos prochaines visites.`
+            : `Recibe el ${merchant.cashbackRate || 10}% de cada compra en saldo para tus próximas visitas.`
       : locale === "ar"
       ? `اجمع ${stampsRequired} أختام واحصل فوراً على ${merchant.rewardName}. كل زيارة أو طلب يمنحك ختماً إضافياً.`
       : locale === "fr"
@@ -568,12 +601,23 @@ export async function generateApplePass(
 
   // 3. Secondary Fields (3 Clean High-Contrast Columns Guaranteed Visible Above Barcode)
   if (isCashback) {
-    const effectiveRate = customer.isVip
-      ? (merchant.cashbackRate || 10) + (merchant.vipCashbackBonus || 0)
-      : merchant.cashbackRate || 10;
-    const totalSaved = Number(
-      customer.totalCashbackEarned || customer.cashbackBalance || 0
-    ).toFixed(2);
+    const isPointsMode = normalizeCashbackType(merchant.cashbackType) === "POINTS";
+    const effectiveRate = getEffectiveCashbackRate(merchant, Boolean(customer.isVip));
+    const rateDisplay = formatCashbackRateDisplay(
+      effectiveRate,
+      merchant.cashbackType,
+      currency,
+      locale
+    );
+    const totalSavedOrEquiv = isPointsMode
+      ? `${convertPointsToCurrencyValue(
+          Number(customer.cashbackBalance || 0),
+          merchant.pointsConversionPoints,
+          merchant.pointsConversionAmount
+        ).toFixed(2)} ${currency}`
+      : `${Number(
+          customer.totalCashbackEarned || customer.cashbackBalance || 0
+        ).toFixed(2)} ${currency}`;
 
     pass.secondaryFields.push({
       key: "customer_name",
@@ -585,14 +629,14 @@ export async function generateApplePass(
     pass.secondaryFields.push({
       key: "cashback_rate",
       label: passStrings.cashbackRateLabel,
-      value: `${effectiveRate}%${customer.isVip ? " 👑" : ""}`,
+      value: `${rateDisplay}${customer.isVip ? " 👑" : ""}`,
       textAlignment: "PKTextAlignmentCenter",
     });
 
     pass.secondaryFields.push({
       key: "total_saved",
       label: passStrings.totalSavedLabel,
-      value: `${totalSaved} ${currency}`,
+      value: totalSavedOrEquiv,
       textAlignment: "PKTextAlignmentRight",
     });
   } else {
