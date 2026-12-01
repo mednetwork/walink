@@ -1,9 +1,16 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { normalizeMoroccanPhone, isValidMoroccanPhone } from "@/lib/utils";
 import { getCachedMerchantPublicBySlug } from "@/lib/cache";
 import { checkJoinLookupRateLimit } from "@/lib/daily-stamp-code";
 import { formatCashbackWithEquivalent } from "@/lib/cashback";
+import {
+  ensureCustomerIdentity,
+  readCustomerSessionFromRequest,
+  resolveIdentityReferralForMerchant,
+  setCustomerSessionCookie,
+} from "@/lib/customer-session";
 
 export const dynamic = "force-dynamic";
 
@@ -65,7 +72,15 @@ export async function POST(
       }
     }
 
-    if (!phone || typeof phone !== "string") {
+    const walletSession = await readCustomerSessionFromRequest(req);
+    const rawInputPhone =
+      typeof phone === "string" && phone.trim()
+        ? phone
+        : mode !== "lookup" && walletSession?.phone
+          ? walletSession.phone
+          : "";
+
+    if (!rawInputPhone) {
       const missingPhoneMsg =
         lang === "fr"
           ? "Veuillez saisir votre numéro de téléphone"
@@ -78,7 +93,7 @@ export async function POST(
       );
     }
 
-    const normalizedPhone = normalizeMoroccanPhone(phone);
+    const normalizedPhone = normalizeMoroccanPhone(rawInputPhone);
     if (!isValidMoroccanPhone(normalizedPhone)) {
       const invalidPhoneMsg =
         lang === "fr"
@@ -150,6 +165,25 @@ export async function POST(
     }
 
     if (existingCustomer) {
+      if (walletSession?.phone === normalizedPhone) {
+        await ensureCustomerIdentity({
+          phone: normalizedPhone,
+          name: existingCustomer.name,
+          defaultPassSerial: existingCustomer.passSerial,
+        });
+        const res = NextResponse.json({
+          existing: true,
+          passSerial: existingCustomer.passSerial,
+          message: "مرحباً بعودتك! تم فتح بطاقتك مباشرة.",
+        });
+        await setCustomerSessionCookie(
+          res,
+          normalizedPhone,
+          req.headers.get("host")
+        );
+        return res;
+      }
+
       const providedPin =
         typeof securityPin === "string" ? securityPin.trim() : "";
 
@@ -232,11 +266,22 @@ export async function POST(
         }
 
         if (pinResult.status === "MATCH") {
-          return NextResponse.json({
+          await ensureCustomerIdentity({
+            phone: normalizedPhone,
+            name: existingCustomer.name,
+            defaultPassSerial: pinResult.passSerial,
+          });
+          const res = NextResponse.json({
             existing: true,
             passSerial: pinResult.passSerial,
             message: "مرحباً بعودتك! تم تأكيد هويتك واسترجاع بطاقتك بنجاح.",
           });
+          await setCustomerSessionCookie(
+            res,
+            normalizedPhone,
+            req.headers.get("host")
+          );
+          return res;
         }
 
         if (pinResult.status === "NEW_LOCK") {
@@ -302,21 +347,45 @@ export async function POST(
       });
     }
 
+    let effectiveName = typeof name === "string" ? name.trim() : "";
+    let inheritedPush: string | null = null;
+    let inheritedPin: string | null = null;
+
+    if (walletSession?.phone === normalizedPhone) {
+      const [identityRow, siblingCards] = await Promise.all([
+        prisma.customerIdentity.findUnique({
+          where: { phone: normalizedPhone },
+          select: { name: true },
+        }),
+        prisma.customer.findMany({
+          where: { phone: normalizedPhone },
+          select: { name: true, securityPin: true, pushSubscription: true },
+        }),
+      ]);
+      if (!effectiveName) {
+        effectiveName =
+          identityRow?.name ||
+          siblingCards.find((s) => s.name && s.name !== "زبون")?.name ||
+          "زبون";
+      }
+      inheritedPin =
+        siblingCards.find((s) => /^\d{4}$/.test(String(s.securityPin || "")))
+          ?.securityPin || null;
+      inheritedPush =
+        siblingCards.find(
+          (s) => s.pushSubscription && s.pushSubscription !== "browser-active"
+        )?.pushSubscription ||
+        siblingCards.find((s) => s.pushSubscription === "browser-active")
+          ?.pushSubscription ||
+        null;
+    }
+
     // New Customer requires name
-    if (!name || typeof name !== "string" || name.trim() === "") {
+    if (!effectiveName) {
       return NextResponse.json(
         { error: "يرجى كتابة الاسم الكامل" },
         { status: 400 }
       );
-    }
-
-    // Determine customer loyaltyType based on merchant mode
-    let effectiveLoyaltyType: "STAMPS" | "CASHBACK" = "STAMPS";
-    if (merchant.loyaltyMode === "CASHBACK") {
-      effectiveLoyaltyType = "CASHBACK";
-    } else if (merchant.loyaltyMode === "BOTH") {
-      effectiveLoyaltyType =
-        requestedLoyaltyType === "CASHBACK" ? "CASHBACK" : "STAMPS";
     }
 
     // Generate a 12-code candidate pool & verify uniqueness in 1 batch query in parallel with referrer lookup
@@ -327,7 +396,7 @@ export async function POST(
     const candidateCodes = Array.from(candidatePool);
     const trimmedRef = ref && typeof ref === "string" ? ref.trim() : "";
 
-    const [takenCodeRows, referrerCustomer] = await Promise.all([
+    const [takenCodeRows, explicitReferrer, identityReferral] = await Promise.all([
       prisma.customer.findMany({
         where: {
           merchantId: merchant.id,
@@ -343,7 +412,33 @@ export async function POST(
             },
           })
         : Promise.resolve(null),
+      resolveIdentityReferralForMerchant(normalizedPhone, merchant.id),
     ]);
+
+    let referrerCustomer = explicitReferrer;
+    if (!referrerCustomer && identityReferral.referrerMemberCode) {
+      referrerCustomer = await prisma.customer.findFirst({
+        where: {
+          merchantId: merchant.id,
+          memberCode: identityReferral.referrerMemberCode,
+        },
+      });
+    }
+
+    // Determine customer loyaltyType based on merchant mode (and referrer match on BOTH stores)
+    let effectiveLoyaltyType: "STAMPS" | "CASHBACK" = "STAMPS";
+    if (merchant.loyaltyMode === "CASHBACK") {
+      effectiveLoyaltyType = "CASHBACK";
+    } else if (merchant.loyaltyMode === "BOTH") {
+      if (referrerCustomer?.loyaltyType === "CASHBACK") {
+        effectiveLoyaltyType = "CASHBACK";
+      } else if (referrerCustomer?.loyaltyType === "STAMPS") {
+        effectiveLoyaltyType = "STAMPS";
+      } else {
+        effectiveLoyaltyType =
+          requestedLoyaltyType === "CASHBACK" ? "CASHBACK" : "STAMPS";
+      }
+    }
 
     const takenCodeSet = new Set(takenCodeRows.map((c) => c.memberCode));
     let memberCode = candidateCodes.find((code) => !takenCodeSet.has(code)) || "";
@@ -366,13 +461,13 @@ export async function POST(
 
     const isReferred = Boolean(referrerCustomer);
 
-    // Determine custom security PIN or default to 4-digit memberCode
+    // Determine custom security PIN, inherited PIN, or default to 4-digit memberCode
     const customPin =
       securityPin &&
       typeof securityPin === "string" &&
       /^\d{4}$/.test(securityPin.trim())
         ? securityPin.trim()
-        : memberCode;
+        : inheritedPin || memberCode;
 
     // Create new customer:
     // Organic customers receive their welcome gift immediately and are active.
@@ -385,7 +480,7 @@ export async function POST(
       const created = await tx.customer.create({
         data: {
           merchantId: merchant.id,
-          name: name.trim(),
+          name: effectiveName,
           phone: normalizedPhone,
           memberCode,
           securityPin: customPin,
@@ -398,6 +493,7 @@ export async function POST(
           referredByCode: referrerCustomer ? referrerCustomer.memberCode : null,
           isActivated: !isReferred,
           walletType: "WEBPASS",
+          pushSubscription: inheritedPush,
         },
       });
 
@@ -425,12 +521,18 @@ export async function POST(
       return created;
     });
 
+    await ensureCustomerIdentity({
+      phone: normalizedPhone,
+      name: effectiveName,
+      defaultPassSerial: newCustomer.passSerial,
+    });
+
     const localizedWelcomeText = formatCashbackWithEquivalent(
       welcomeBonus,
       merchant,
       lang
     );
-    return NextResponse.json(
+    const res = NextResponse.json(
       {
         existing: false,
         passSerial: newCustomer.passSerial,
@@ -447,6 +549,12 @@ export async function POST(
       },
       { status: 201 }
     );
+    await setCustomerSessionCookie(
+      res,
+      normalizedPhone,
+      req.headers.get("host")
+    );
+    return res;
   } catch (error: unknown) {
     console.error("Error in customer onboarding join API:", error);
     const msg = error instanceof Error ? error.message : "تعذر تسجيل العميل";

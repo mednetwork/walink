@@ -98,11 +98,17 @@ self.addEventListener("notificationclick", (event) => {
         }
       }
 
-      // Fallback if URL omitted: focus any open /pass/ tab rather than opening "/"
+      // Fallback if URL omitted: focus any open /wallet or /pass/ tab rather than opening "/"
       for (const client of clientList) {
-        if (client.url.includes("/pass/") && "focus" in client) {
+        if (
+          (client.url.includes("/wallet") || client.url.includes("/pass/")) &&
+          "focus" in client
+        ) {
           return client.focus();
         }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow("/wallet");
       }
       return undefined;
     })

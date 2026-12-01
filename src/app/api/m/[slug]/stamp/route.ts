@@ -83,20 +83,51 @@ interface ReferrerPushPayload {
  */
 async function processReferralActivationInTx(
   tx: Prisma.TransactionClient,
-  referredCustomer: { id: string; name: string; referredByCode: string | null },
+  referredCustomer: {
+    id: string;
+    name: string;
+    phone: string;
+    referredByCode: string | null;
+  },
   merchant: MerchantStampModel,
   now: Date,
   firstBillEarnedCashback?: number
 ): Promise<ReferrerPushPayload | null> {
-  if (!referredCustomer.referredByCode) return null;
+  let effectiveRefCode = referredCustomer.referredByCode;
+  let referrerMeta: { id: string; memberCode: string } | null = null;
 
-  const referrerMeta = await tx.customer.findFirst({
-    where: {
-      merchantId: merchant.id,
-      memberCode: referredCustomer.referredByCode,
-    },
-    select: { id: true },
-  });
+  if (effectiveRefCode) {
+    referrerMeta = await tx.customer.findFirst({
+      where: {
+        merchantId: merchant.id,
+        memberCode: effectiveRefCode,
+      },
+      select: { id: true, memberCode: true },
+    });
+  } else {
+    const identity = await tx.customerIdentity.findUnique({
+      where: { phone: referredCustomer.phone },
+      select: { referredByPhone: true },
+    });
+    if (identity?.referredByPhone && identity.referredByPhone !== referredCustomer.phone) {
+      referrerMeta = await tx.customer.findUnique({
+        where: {
+          merchantId_phone: {
+            merchantId: merchant.id,
+            phone: identity.referredByPhone,
+          },
+        },
+        select: { id: true, memberCode: true },
+      });
+      if (referrerMeta) {
+        effectiveRefCode = referrerMeta.memberCode;
+        await tx.customer.update({
+          where: { id: referredCustomer.id },
+          data: { referredByCode: effectiveRefCode },
+        });
+      }
+    }
+  }
 
   if (!referrerMeta || referrerMeta.id === referredCustomer.id) return null;
 
@@ -728,16 +759,15 @@ export async function POST(
           });
         }
 
-        const referrerPush =
-          isFirstActivation && lockedCustomer.referredByCode
-            ? await processReferralActivationInTx(
-                tx,
-                lockedCustomer,
-                merchant,
-                now,
-                earned
-              )
-            : null;
+        const referrerPush = isFirstActivation
+          ? await processReferralActivationInTx(
+              tx,
+              lockedCustomer,
+              merchant,
+              now,
+              earned
+            )
+          : null;
 
         return {
           kind: "CASHBACK_EARN" as const,
@@ -1109,10 +1139,9 @@ export async function POST(
         });
       }
 
-      const referrerPush =
-        isFirstActivation && lockedCustomer.referredByCode
-          ? await processReferralActivationInTx(tx, lockedCustomer, merchant, now)
-          : null;
+      const referrerPush = isFirstActivation
+        ? await processReferralActivationInTx(tx, lockedCustomer, merchant, now)
+        : null;
 
       return {
         kind: "STAMP" as const,

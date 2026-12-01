@@ -173,10 +173,21 @@ export async function middleware(req: NextRequest) {
   // -------------------------------------------------------------
   if (host === "wclient.walink.ma") {
     if (pathname === "/") {
+      const custToken = req.cookies.get("walink_cust_session")?.value;
+      if (custToken) {
+        const { verifyCustomerSessionToken } = await import("@/lib/customer-session-token");
+        const session = await verifyCustomerSessionToken(custToken);
+        if (session) {
+          return NextResponse.redirect(new URL("/wallet", req.url));
+        }
+      }
       return stealth404(req);
     }
 
     const isAllowedPassPath =
+      pathname === "/wallet" ||
+      pathname === "/api/wallet" ||
+      pathname.startsWith("/api/wallet/") ||
       pathname.startsWith("/pass/") ||
       pathname.startsWith("/api/pass/") ||
       pathname.startsWith("/api/apple/");
@@ -199,6 +210,8 @@ export async function middleware(req: NextRequest) {
     const isAllowedJoinPath =
       pathname.startsWith("/join/") ||
       pathname.startsWith("/api/join/") ||
+      pathname.startsWith("/invite/") ||
+      pathname.startsWith("/api/invite/") ||
       pathname.startsWith("/stamp/") ||
       pathname.startsWith("/api/stamp/") ||
       pathname.startsWith("/s/");

@@ -121,19 +121,48 @@ export function getRequestClientIp(req: NextRequest): string {
 
 async function activateReferralInTx(
   tx: Prisma.TransactionClient,
-  referredCustomer: { id: string; name: string; referredByCode: string | null },
+  referredCustomer: {
+    id: string;
+    name: string;
+    phone: string;
+    referredByCode: string | null;
+  },
   merchant: SelfStampMerchantContext,
   now: Date
 ): Promise<ReferrerPushPayload | null> {
-  if (!referredCustomer.referredByCode) return null;
+  let referrerMeta: { id: string; memberCode: string } | null = null;
 
-  const referrerMeta = await tx.customer.findFirst({
-    where: {
-      merchantId: merchant.id,
-      memberCode: referredCustomer.referredByCode,
-    },
-    select: { id: true },
-  });
+  if (referredCustomer.referredByCode) {
+    referrerMeta = await tx.customer.findFirst({
+      where: {
+        merchantId: merchant.id,
+        memberCode: referredCustomer.referredByCode,
+      },
+      select: { id: true, memberCode: true },
+    });
+  } else {
+    const identity = await tx.customerIdentity.findUnique({
+      where: { phone: referredCustomer.phone },
+      select: { referredByPhone: true },
+    });
+    if (identity?.referredByPhone && identity.referredByPhone !== referredCustomer.phone) {
+      referrerMeta = await tx.customer.findUnique({
+        where: {
+          merchantId_phone: {
+            merchantId: merchant.id,
+            phone: identity.referredByPhone,
+          },
+        },
+        select: { id: true, memberCode: true },
+      });
+      if (referrerMeta) {
+        await tx.customer.update({
+          where: { id: referredCustomer.id },
+          data: { referredByCode: referrerMeta.memberCode },
+        });
+      }
+    }
+  }
 
   if (!referrerMeta || referrerMeta.id === referredCustomer.id) return null;
 
@@ -582,10 +611,9 @@ export async function executeCustomerSelfStamp(
       });
     }
 
-    const referrerPush =
-      isFirstActivation && lockedCustomer.referredByCode
-        ? await activateReferralInTx(tx, lockedCustomer, merchant, now)
-        : null;
+    const referrerPush = isFirstActivation
+      ? await activateReferralInTx(tx, lockedCustomer, merchant, now)
+      : null;
 
     return {
       updatedCustomer,

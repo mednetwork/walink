@@ -3,6 +3,10 @@ import { Metadata } from "next";
 import { AlertTriangle } from "lucide-react";
 import prisma from "@/lib/prisma";
 import { getCachedMerchantPublicBySlug } from "@/lib/cache";
+import {
+  readCustomerSessionFromCookies,
+  resolveIdentityReferralForMerchant,
+} from "@/lib/customer-session";
 import { createJoinStampProof, normalizeStampMethod } from "@/lib/daily-stamp-code";
 import JoinFormClient from "@/components/JoinFormClient";
 
@@ -67,5 +71,45 @@ export default async function CustomerJoinPage({ params }: JoinPageProps) {
     }
   }
 
-  return <JoinFormClient merchant={merchant} joinStampProof={joinStampProof} />;
+  const session = await readCustomerSessionFromCookies();
+  let sessionCustomer: {
+    phone: string;
+    name: string;
+    existingPassSerial: string | null;
+    lockedLoyaltyType: "STAMPS" | "CASHBACK" | null;
+  } | null = null;
+
+  if (session?.phone) {
+    const [identity, existingCard, referralInfo] = await Promise.all([
+      prisma.customerIdentity.findUnique({
+        where: { phone: session.phone },
+        select: { name: true },
+      }),
+      prisma.customer.findUnique({
+        where: {
+          merchantId_phone: {
+            merchantId: merchant.id,
+            phone: session.phone,
+          },
+        },
+        select: { passSerial: true, name: true },
+      }),
+      resolveIdentityReferralForMerchant(session.phone, merchant.id),
+    ]);
+
+    sessionCustomer = {
+      phone: session.phone,
+      name: existingCard?.name || identity?.name || "",
+      existingPassSerial: existingCard?.passSerial ?? null,
+      lockedLoyaltyType: referralInfo.referrerLoyaltyType,
+    };
+  }
+
+  return (
+    <JoinFormClient
+      merchant={merchant}
+      joinStampProof={joinStampProof}
+      sessionCustomer={sessionCustomer}
+    />
+  );
 }

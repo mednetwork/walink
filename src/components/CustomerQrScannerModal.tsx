@@ -13,10 +13,12 @@ import {
   RefreshCw,
   QrCode,
   Gift,
+  Coins,
 } from "lucide-react";
 import { Locale } from "@/lib/i18n/translations";
 import { parseWalinkQrValue } from "@/lib/qr-parse";
 import { soundEngine } from "@/lib/sound";
+import type { WalletCardEntry } from "@/lib/customer-session";
 
 interface BarcodeDetectorResult {
   rawValue: string;
@@ -60,37 +62,64 @@ export interface SelfStampSuccessPayload {
   };
 }
 
+export interface WalletCardSummary {
+  passSerial: string;
+  merchantId: string;
+  merchantSlug: string;
+  merchantName: string;
+  loyaltyType: "STAMPS" | "CASHBACK";
+  stampMethod?: string;
+}
+
+interface PendingLoyaltyChoiceMerchant {
+  id: string;
+  slug: string;
+  name: string;
+  city: string;
+  stampsRequired: number;
+  rewardName: string;
+  cashbackType: string;
+  cashbackRate: number;
+  currency: string;
+}
+
 interface CustomerQrScannerModalProps {
   isOpen: boolean;
   onClose: () => void;
   locale: Locale;
-  merchant: {
+  merchant?: {
     name: string;
     slug: string;
     stampsRequired: number;
     rewardName: string;
-  };
-  customer: {
+  } | null;
+  customer?: {
     name: string;
     passSerial: string;
     loyaltyType?: "STAMPS" | "CASHBACK";
     stamps: number;
-  };
+  } | null;
+  walletCards?: WalletCardSummary[];
   onStampSuccess: (payload: SelfStampSuccessPayload) => void;
+  onWalletCardAdded?: (card: WalletCardEntry) => void;
+  onSelectExistingCard?: (passSerial: string) => void;
 }
 
-type ModalPhase = "SCANNING" | "ENTER_CODE" | "RESULT";
+type ModalPhase = "SCANNING" | "ADDING" | "CHOOSE_LOYALTY" | "ENTER_CODE" | "RESULT";
 
 export default function CustomerQrScannerModal({
   isOpen,
   onClose,
   locale,
-  merchant,
-  customer,
+  merchant = null,
+  customer = null,
+  walletCards = [],
   onStampSuccess,
+  onWalletCardAdded,
+  onSelectExistingCard,
 }: CustomerQrScannerModalProps) {
   const isRTL = locale === "ar";
-  const isCashback = customer.loyaltyType === "CASHBACK";
+  const hasAnyCard = Boolean(customer || walletCards.length > 0);
 
   const [phase, setPhase] = useState<ModalPhase>("SCANNING");
   const [cameraState, setCameraState] = useState<
@@ -104,12 +133,23 @@ export default function CustomerQrScannerModal({
   const [dailyCode, setDailyCode] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [targetCard, setTargetCard] = useState<{
+    passSerial: string;
+    merchantName: string;
+    merchantSlug: string;
+  } | null>(null);
+  const [pendingChoice, setPendingChoice] = useState<{
+    merchant: PendingLoyaltyChoiceMerchant;
+    joinParams: { slug?: string; standCode?: string };
+    rawQr: string;
+  } | null>(null);
   const [outcome, setOutcome] = useState<{
     kind: "STAMPED" | "WARNING" | "ERROR";
     message: string;
     stamps?: number;
     stampsRequired?: number;
     isRewardUnlocked?: boolean;
+    canSelfStampNewCard?: boolean;
   } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -145,10 +185,148 @@ export default function CustomerQrScannerModal({
     setManualFallback(false);
     setDailyCode("");
     setScanError(null);
+    setTargetCard(null);
+    setPendingChoice(null);
     setOutcome(null);
     scanLockRef.current = false;
     onClose();
   }, [stopCamera, onClose]);
+
+  const executeWalletJoin = useCallback(
+    async (
+      joinParams: { slug?: string; standCode?: string; loyaltyType?: "STAMPS" | "CASHBACK" },
+      rawText: string
+    ) => {
+      stopCamera();
+      setScanError(null);
+      setPhase("ADDING");
+      try {
+        const res = await fetch("/api/wallet/join", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(9000),
+          body: JSON.stringify({
+            ...joinParams,
+            lang: locale,
+          }),
+        });
+        const data = (await res.json()) as {
+          success?: boolean;
+          status?: "already_exists" | "needs_loyalty_choice" | "created";
+          passSerial?: string;
+          card?: WalletCardEntry | null;
+          merchant?: PendingLoyaltyChoiceMerchant;
+          error?: string;
+        };
+
+        if (!res.ok || !data.success) {
+          soundEngine.playAlert();
+          setOutcome({
+            kind: "ERROR",
+            message:
+              data.error ||
+              (locale === "fr"
+                ? "Impossible d'ajouter ce commerce."
+                : locale === "es"
+                  ? "No se pudo añadir esta tienda."
+                  : "تعذر إضافة بطاقة هذا المتجر."),
+          });
+          setPhase("RESULT");
+          return;
+        }
+
+        if (data.status === "needs_loyalty_choice" && data.merchant) {
+          setPendingChoice({
+            merchant: data.merchant,
+            joinParams: {
+              slug: joinParams.slug,
+              standCode: joinParams.standCode,
+            },
+            rawQr: rawText,
+          });
+          setPhase("CHOOSE_LOYALTY");
+          return;
+        }
+
+        if (data.status === "already_exists" && data.card) {
+          const existing = data.card;
+          onSelectExistingCard?.(existing.customer.passSerial);
+          setTargetCard({
+            passSerial: existing.customer.passSerial,
+            merchantName: existing.merchant.name,
+            merchantSlug: existing.merchant.slug,
+          });
+          if (existing.customer.loyaltyType === "CASHBACK") {
+            soundEngine.playAlert();
+            setOutcome({
+              kind: "WARNING",
+              message:
+                locale === "fr"
+                  ? `Votre carte ${existing.merchant.name} est en mode Cashback : montrez-la au caissier.`
+                  : locale === "es"
+                    ? `Tu tarjeta de ${existing.merchant.name} es de Cashback: muéstrala en caja.`
+                    : `بطاقتك في ${existing.merchant.name} تعمل بنظام الكاش باك — اعرضها على الكاشير.`,
+            });
+            setPhase("RESULT");
+            return;
+          }
+          soundEngine.playStampChime();
+          setScannedQrValue(rawText);
+          setManualFallback(false);
+          setDailyCode("");
+          setPhase("ENTER_CODE");
+          return;
+        }
+
+        if (data.status === "created" && data.card) {
+          const newCard = data.card;
+          soundEngine.playRewardChime();
+          onWalletCardAdded?.(newCard);
+          setTargetCard({
+            passSerial: newCard.customer.passSerial,
+            merchantName: newCard.merchant.name,
+            merchantSlug: newCard.merchant.slug,
+          });
+          setScannedQrValue(rawText);
+          const canSelfStampNewCard =
+            newCard.customer.loyaltyType !== "CASHBACK" &&
+            newCard.merchant.stampMethod === "CUSTOMER_QR";
+          setOutcome({
+            kind: "STAMPED",
+            message:
+              locale === "fr"
+                ? `Carte ${newCard.merchant.name} ajoutée à votre portefeuille !`
+                : locale === "es"
+                  ? `¡Tarjeta de ${newCard.merchant.name} añadida a tu cartera!`
+                  : `🎉 تمت إضافة بطاقة ${newCard.merchant.name} إلى محفظتك فوراً!`,
+            canSelfStampNewCard,
+          });
+          setPhase("RESULT");
+          return;
+        }
+
+        soundEngine.playAlert();
+        setOutcome({
+          kind: "ERROR",
+          message: "استجابة غير متوقعة من الخادم.",
+        });
+        setPhase("RESULT");
+      } catch {
+        soundEngine.playAlert();
+        setOutcome({
+          kind: "ERROR",
+          message:
+            locale === "fr"
+              ? "Erreur réseau, veuillez réessayer."
+              : locale === "es"
+                ? "Error de red, inténtalo de nuevo."
+                : "تعذر الاتصال بالخادم، حاول مجدداً.",
+        });
+        setPhase("RESULT");
+      }
+    },
+    [locale, onSelectExistingCard, onWalletCardAdded, stopCamera]
+  );
 
   const processDecodedQr = useCallback(
     (rawText: string) => {
@@ -156,20 +334,15 @@ export default function CustomerQrScannerModal({
       if (!trimmed) return;
 
       const parsed = parseWalinkQrValue(trimmed);
-      const wrongStoreText =
-        locale === "fr"
-          ? `Ce QR ne correspond pas à ${merchant.name}. Scannez le QR du comptoir.`
-          : locale === "es"
-            ? `Este QR no pertenece a ${merchant.name}. Escanea el QR de caja.`
-            : `هذا الـ QR لا يخص متجر ${merchant.name}. يرجى مسح QR الكاونتر الصحيح للمتجر.`;
-
-      if (
-        parsed.kind === "UNKNOWN" ||
-        ((parsed.kind === "JOIN" || parsed.kind === "STAMP") &&
-          parsed.slug.toLowerCase() !== merchant.slug.toLowerCase())
-      ) {
+      if (parsed.kind === "UNKNOWN") {
         soundEngine.playAlert();
-        setScanError(wrongStoreText);
+        setScanError(
+          locale === "fr"
+            ? "Ce code QR n'appartient pas à Walink."
+            : locale === "es"
+              ? "Este QR no pertenece a Walink."
+              : "هذا الرمز لا يخص متاجر Walink."
+        );
         setTimeout(() => {
           scanLockRef.current = false;
         }, 1600);
@@ -179,15 +352,83 @@ export default function CustomerQrScannerModal({
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         navigator.vibrate([40, 60, 40]);
       }
-      soundEngine.playStampChime();
-      stopCamera();
-      setScanError(null);
-      setScannedQrValue(trimmed);
-      setManualFallback(false);
-      setDailyCode("");
-      setPhase("ENTER_CODE");
+
+      if (parsed.kind === "STAND") {
+        void executeWalletJoin({ standCode: parsed.code }, trimmed);
+        return;
+      }
+
+      const slugLower = parsed.slug.toLowerCase();
+      const matchedWalletCard = walletCards.find(
+        (c) => c.merchantSlug.toLowerCase() === slugLower
+      );
+      const isActiveCardMatch =
+        !matchedWalletCard &&
+        merchant &&
+        customer &&
+        merchant.slug.toLowerCase() === slugLower;
+
+      const resolvedMatch = matchedWalletCard
+        ? {
+            passSerial: matchedWalletCard.passSerial,
+            merchantName: matchedWalletCard.merchantName,
+            merchantSlug: matchedWalletCard.merchantSlug,
+            loyaltyType: matchedWalletCard.loyaltyType,
+          }
+        : isActiveCardMatch && merchant && customer
+          ? {
+              passSerial: customer.passSerial,
+              merchantName: merchant.name,
+              merchantSlug: merchant.slug,
+              loyaltyType: customer.loyaltyType || "STAMPS",
+            }
+          : null;
+
+      if (resolvedMatch) {
+        onSelectExistingCard?.(resolvedMatch.passSerial);
+        stopCamera();
+        setScanError(null);
+        setTargetCard({
+          passSerial: resolvedMatch.passSerial,
+          merchantName: resolvedMatch.merchantName,
+          merchantSlug: resolvedMatch.merchantSlug,
+        });
+
+        if (resolvedMatch.loyaltyType === "CASHBACK") {
+          soundEngine.playAlert();
+          setOutcome({
+            kind: "WARNING",
+            message:
+              locale === "fr"
+                ? `Votre carte ${resolvedMatch.merchantName} est en mode Cashback : présentez-la au caissier.`
+                : locale === "es"
+                  ? `Tu tarjeta de ${resolvedMatch.merchantName} es Cashback: muéstrala en caja.`
+                  : `بطاقتك في ${resolvedMatch.merchantName} تعمل بنظام الكاش باك — اعرضها على الكاشير.`,
+          });
+          setPhase("RESULT");
+          return;
+        }
+
+        soundEngine.playStampChime();
+        setScannedQrValue(trimmed);
+        setManualFallback(false);
+        setDailyCode("");
+        setPhase("ENTER_CODE");
+        return;
+      }
+
+      // Brand-new store scanned! Add seamlessly in 1 call (zero form typing)
+      void executeWalletJoin({ slug: parsed.slug }, trimmed);
     },
-    [locale, merchant.name, merchant.slug, stopCamera]
+    [
+      customer,
+      executeWalletJoin,
+      locale,
+      merchant,
+      onSelectExistingCard,
+      stopCamera,
+      walletCards,
+    ]
   );
 
   const scanFrame = useCallback(() => {
@@ -362,7 +603,7 @@ export default function CustomerQrScannerModal({
   }, [locale, scanFrame, stopCamera]);
 
   useEffect(() => {
-    if (isOpen && !isCashback && phase === "SCANNING") {
+    if (isOpen && phase === "SCANNING") {
       void startCamera();
     } else if (!isOpen) {
       stopCamera();
@@ -370,7 +611,7 @@ export default function CustomerQrScannerModal({
     return () => {
       stopCamera();
     };
-  }, [isOpen, isCashback, phase, startCamera, stopCamera]);
+  }, [isOpen, phase, startCamera, stopCamera]);
 
   const handlePhotoCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -431,10 +672,16 @@ export default function CustomerQrScannerModal({
       return;
     }
 
+    const activeSerial = targetCard?.passSerial || customer?.passSerial;
+    if (!activeSerial) {
+      setScanError("يرجى مسح QR المتجر أولاً");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await fetch(
-        `/api/pass/${encodeURIComponent(customer.passSerial)}/self-stamp`,
+        `/api/pass/${encodeURIComponent(activeSerial)}/self-stamp`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -561,12 +808,20 @@ export default function CustomerQrScannerModal({
             <div>
               <h2 className="font-bold text-sm text-[#161514]">
                 {locale === "fr"
-                  ? "Scanner QR & Valider"
+                  ? "Scanner QR & Ajouter"
                   : locale === "es"
                     ? "Escanear QR y Sellar"
-                    : "مسح QR الكاشير"}
+                    : "مسح QR المتجر"}
               </h2>
-              <p className="text-[11px] text-[#161514]/65">{merchant.name}</p>
+              <p className="text-[11px] text-[#161514]/65">
+                {targetCard?.merchantName ||
+                  merchant?.name ||
+                  (locale === "fr"
+                    ? "Portefeuille multi-enseignes"
+                    : locale === "es"
+                      ? "Cartera multitienda"
+                      : "بطاقاتي • كل المتاجر")}
+              </p>
             </div>
           </div>
           <button
@@ -586,29 +841,90 @@ export default function CustomerQrScannerModal({
         </div>
 
         <div className="p-5 space-y-4">
-          {isCashback ? (
-            <div className="p-5 rounded-2xl bg-[#FFFBEB] border border-[#FCD34D] text-center space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-white text-[#D97706] mx-auto flex items-center justify-center shadow-sm">
-                <Gift className="w-6 h-6" />
-              </div>
-              <p className="text-sm font-bold text-[#92400E] leading-relaxed">
+          {phase === "ADDING" ? (
+            <div className="py-10 flex flex-col items-center justify-center gap-3 text-center">
+              <div className="w-9 h-9 border-[3px] border-[#F85B04] border-t-transparent rounded-full animate-spin" />
+              <p className="text-sm font-bold text-[#161514]">
                 {locale === "fr"
-                  ? "Votre carte est en mode Cashback : présentez le QR de votre carte au caissier pour calculer votre montant."
+                  ? "Vérification du commerce..."
                   : locale === "es"
-                    ? "Tu tarjeta es de tipo Cashback: muestra el QR de tu tarjeta en caja para calcular tu saldo."
-                    : "بطاقتك تعمل بنظام الكاش باك — اعرض رمز QR الموجود في بطاقتك على الكاشير لإدخال مبلغ الفاتورة."}
+                    ? "Comprobando tienda..."
+                    : "جاري تجهيز البطاقة..."}
               </p>
-              <button
-                type="button"
-                onClick={handleClose}
-                className="w-full min-h-[44px] py-2.5 rounded-xl bg-[#161514] text-white text-xs font-bold cursor-pointer"
-              >
-                {locale === "fr"
-                  ? "Afficher ma carte"
-                  : locale === "es"
-                    ? "Ver mi tarjeta"
-                    : "عرض بطاقتي"}
-              </button>
+            </div>
+          ) : phase === "CHOOSE_LOYALTY" && pendingChoice ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-2xl bg-[#EFEAE4]/70 border border-[#161514]/10 text-center space-y-1">
+                <p className="text-sm font-extrabold text-[#161514]">
+                  {pendingChoice.merchant.name}
+                </p>
+                <p className="text-xs text-[#161514]/70">
+                  {locale === "fr"
+                    ? "Choisissez votre programme préféré :"
+                    : locale === "es"
+                      ? "Elige tu programa favorito:"
+                      : "اختر نظام المكافآت المفضل لديك:"}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void executeWalletJoin(
+                      { ...pendingChoice.joinParams, loyaltyType: "STAMPS" },
+                      pendingChoice.rawQr
+                    )
+                  }
+                  className="min-h-[54px] p-4 rounded-2xl border-2 border-[#F85B04]/30 hover:border-[#F85B04] bg-[#F85B04]/5 flex items-center justify-between text-start cursor-pointer transition"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Gift className="w-5 h-5 text-[#F85B04]" />
+                    <div>
+                      <p className="text-sm font-bold text-[#161514]">
+                        {locale === "fr"
+                          ? "Carte à tampons"
+                          : locale === "es"
+                            ? "Tarjeta de sellos"
+                            : "بطاقة الأختام والهدايا"}
+                      </p>
+                      <p className="text-[11px] text-[#161514]/65">
+                        {pendingChoice.merchant.stampsRequired} / {pendingChoice.merchant.rewardName}
+                      </p>
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void executeWalletJoin(
+                      { ...pendingChoice.joinParams, loyaltyType: "CASHBACK" },
+                      pendingChoice.rawQr
+                    )
+                  }
+                  className="min-h-[54px] p-4 rounded-2xl border-2 border-[#D97706]/30 hover:border-[#D97706] bg-[#FFFBEB] flex items-center justify-between text-start cursor-pointer transition"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Coins className="w-5 h-5 text-[#D97706]" />
+                    <div>
+                      <p className="text-sm font-bold text-[#161514]">
+                        {locale === "fr"
+                          ? "Programme Cashback"
+                          : locale === "es"
+                            ? "Programa Cashback"
+                            : "رصيد الكاش باك / النقاط"}
+                      </p>
+                      <p className="text-[11px] text-[#161514]/65">
+                        {pendingChoice.merchant.cashbackRate}{" "}
+                        {pendingChoice.merchant.cashbackType === "POINTS"
+                          ? "pts"
+                          : "%"}
+                      </p>
+                    </div>
+                  </div>
+                </button>
+              </div>
             </div>
           ) : phase === "SCANNING" ? (
             <div className="space-y-4">
@@ -689,10 +1005,10 @@ export default function CustomerQrScannerModal({
 
               <p className="text-center text-xs text-[#161514]/70 font-medium">
                 {locale === "fr"
-                  ? `Pointez la caméra vers le QR du comptoir ${merchant.name}`
+                  ? "Pointez la caméra vers le QR de n'importe quel commerce Walink"
                   : locale === "es"
-                    ? `Apunta la cámara al QR del mostrador de ${merchant.name}`
-                    : `وجّه الكاميرا نحو QR الكاونتر الخاص بـ ${merchant.name}`}
+                    ? "Apunta la cámara al QR de cualquier tienda Walink"
+                    : "وجّه الكاميرا نحو QR أي متجر لأخذ طابع أو إضافة بطاقة جديدة"}
               </p>
 
               {/* Native Camera Snapshot & Manual Fallback Actions */}
@@ -720,27 +1036,34 @@ export default function CustomerQrScannerModal({
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopCamera();
-                    setScanError(null);
-                    setManualFallback(true);
-                    setScannedQrValue("");
-                    setDailyCode("");
-                    setPhase("ENTER_CODE");
-                  }}
-                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-white hover:bg-[#EFEAE4]/60 border border-[#161514]/15 text-xs font-bold text-[#DA5004] flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <KeyRound className="w-4 h-4" />
-                  <span>
-                    {locale === "fr"
-                      ? "Saisir le code du jour directement"
-                      : locale === "es"
-                        ? "Ingresar el código del día directamente"
-                        : "⌨️ إدخال كود اليوم مباشرة بدون كاميرا"}
-                  </span>
-                </button>
+                {hasAnyCard && customer?.loyaltyType !== "CASHBACK" && merchant && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopCamera();
+                      setScanError(null);
+                      setTargetCard({
+                        passSerial: customer!.passSerial,
+                        merchantName: merchant.name,
+                        merchantSlug: merchant.slug,
+                      });
+                      setManualFallback(true);
+                      setScannedQrValue("");
+                      setDailyCode("");
+                      setPhase("ENTER_CODE");
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-white hover:bg-[#EFEAE4]/60 border border-[#161514]/15 text-xs font-bold text-[#DA5004] flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <KeyRound className="w-4 h-4" />
+                    <span>
+                      {locale === "fr"
+                        ? "Saisir le code du jour directement"
+                        : locale === "es"
+                          ? "Ingresar el código del día directamente"
+                          : "⌨️ إدخال كود اليوم مباشرة بدون كاميرا"}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
           ) : phase === "ENTER_CODE" ? (
@@ -755,17 +1078,21 @@ export default function CustomerQrScannerModal({
               <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center gap-2.5 text-xs text-emerald-900 font-bold">
                 <QrCode className="w-5 h-5 text-emerald-600 shrink-0" />
                 <span>
-                  {manualFallback
-                    ? locale === "fr"
-                      ? `Mode saisie directe (${merchant.name})`
-                      : locale === "es"
-                        ? `Ingreso directo (${merchant.name})`
-                        : `أدخل كود اليوم من الكاشير (${merchant.name})`
-                    : locale === "fr"
-                      ? `QR ${merchant.name} vérifié ✓`
-                      : locale === "es"
-                        ? `QR de ${merchant.name} verificado ✓`
-                        : `تم التحقق من QR ${merchant.name} بنجاح ✓`}
+                  {(() => {
+                    const activeMerchantLabel =
+                      targetCard?.merchantName || merchant?.name || "";
+                    return manualFallback
+                      ? locale === "fr"
+                        ? `Mode saisie directe (${activeMerchantLabel})`
+                        : locale === "es"
+                          ? `Ingreso directo (${activeMerchantLabel})`
+                          : `أدخل كود اليوم من الكاشير (${activeMerchantLabel})`
+                      : locale === "fr"
+                        ? `QR ${activeMerchantLabel} vérifié ✓`
+                        : locale === "es"
+                          ? `QR de ${activeMerchantLabel} verificado ✓`
+                          : `تم التحقق من QR ${activeMerchantLabel} بنجاح ✓`;
+                  })()}
                 </span>
               </div>
 
@@ -874,6 +1201,25 @@ export default function CustomerQrScannerModal({
               )}
 
               <div className="flex items-center gap-2">
+                {outcome?.canSelfStampNewCard && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOutcome(null);
+                      setScanError(null);
+                      setManualFallback(false);
+                      setDailyCode("");
+                      setPhase("ENTER_CODE");
+                    }}
+                    className="flex-1 min-h-[48px] py-3 px-4 rounded-full bg-gradient-to-r from-[#F9742A] to-[#F85B04] text-white text-xs font-bold shadow-md cursor-pointer"
+                  >
+                    {locale === "fr"
+                      ? "Tamponner maintenant"
+                      : locale === "es"
+                        ? "Sellar ahora"
+                        : "ختم زيارة اليوم الآن"}
+                  </button>
+                )}
                 {outcome?.kind === "ERROR" && (
                   <button
                     type="button"

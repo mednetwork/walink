@@ -147,8 +147,22 @@ model Customer {
   @@index([merchantId, memberCode])
   @@index([merchantId, lastVisitAt])
   @@index([merchantId, createdAt])
+  @@index([phone])
   @@index([updatedAt])
   @@unique([merchantId, phone])
+}
+
+model CustomerIdentity {
+  id                String   @id @default(cuid())
+  phone             String   @unique
+  name              String
+  referralCode      String   @unique
+  referredByPhone   String?
+  defaultPassSerial String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([referredByPhone])
 }
 
 model Transaction {

@@ -61,20 +61,17 @@ export async function GET(
       return NextResponse.json({ error: "Pass not found" }, { status: 404 });
     }
 
-    const merchantName = customer.merchant.name || "Walink";
-    const primaryColor = customer.merchant.primaryColor || "#008069";
-
     const manifestData = {
-      name: `${merchantName} — بطاقة الوفاء`,
-      short_name: merchantName,
-      description: `بطاقة الوفاء الرقمية الخاصة بـ ${customer.name} في ${merchantName}`,
-      start_url: `/pass/${serial}`,
-      scope: `/pass/${serial}`,
-      id: `/pass/${serial}`,
+      name: "بطاقاتي • Walink",
+      short_name: "بطاقاتي",
+      description: `محفظة بطاقات الوفاء الرقمية — ${customer.merchant.name || "Walink"}`,
+      start_url: "/wallet",
+      scope: "/",
+      id: "/wallet",
       display: "standalone",
       orientation: "portrait",
-      background_color: "#060B18",
-      theme_color: primaryColor,
+      background_color: "#EFEAE4",
+      theme_color: "#F85B04",
       dir: "rtl",
       lang: "ar",
       icons: STANDARD_ICONS,

@@ -25,7 +25,7 @@ import {
 } from "@/lib/utils";
 import { Locale, translations } from "@/lib/i18n/translations";
 import { detectPhoneLocale } from "@/lib/i18n/context";
-import { getPassUrl } from "@/lib/urls";
+import { getWalletUrl } from "@/lib/urls";
 
 interface JoinFormMerchant {
   name: string;
@@ -49,9 +49,17 @@ interface JoinFormMerchant {
   selfStampCooldownHours?: number;
 }
 
+interface SessionCustomerContext {
+  phone: string;
+  name: string;
+  existingPassSerial: string | null;
+  lockedLoyaltyType: "STAMPS" | "CASHBACK" | null;
+}
+
 interface JoinFormClientProps {
   merchant: JoinFormMerchant;
   joinStampProof?: string;
+  sessionCustomer?: SessionCustomerContext | null;
 }
 
 type UnifiedQrFlowStage =
@@ -65,8 +73,10 @@ const LEGACY_STAMP_PHONE_PREFIX = "walink_selfstamp_phone_";
 export default function JoinFormClient({
   merchant,
   joinStampProof = "",
+  sessionCustomer = null,
 }: JoinFormClientProps) {
   const isCustomerQrMode = merchant.stampMethod === "CUSTOMER_QR";
+  const [sessionActive, setSessionActive] = useState(Boolean(sessionCustomer?.phone));
   const MerchantLogoIcon = getMerchantLucideIcon(merchant.logoIcon || merchant.niche);
 
   // Mode B: Detect phone OS language on mount & sync with localStorage/URL
@@ -287,7 +297,26 @@ export default function JoinFormClient({
         setRefCode(r.trim());
       }
 
-      if (isCustomerQrMode && !hasAutoCheckedPhoneRef.current) {
+      if (sessionCustomer?.phone && !hasAutoCheckedPhoneRef.current) {
+        hasAutoCheckedPhoneRef.current = true;
+        const normalizedSessionPhone = normalizeMoroccanPhone(sessionCustomer.phone);
+        if (normalizedSessionPhone) {
+          setPhone(formatPhoneInputValue(normalizedSessionPhone));
+        }
+        if (sessionCustomer.name) {
+          setName(sessionCustomer.name);
+        }
+        if (sessionCustomer.lockedLoyaltyType) {
+          setSelectedLoyaltyType(sessionCustomer.lockedLoyaltyType);
+        }
+        if (isCustomerQrMode && sessionCustomer.existingPassSerial) {
+          void performPhoneLookup(
+            normalizedSessionPhone,
+            detectPhoneLocale("fr"),
+            true
+          );
+        }
+      } else if (isCustomerQrMode && !hasAutoCheckedPhoneRef.current) {
         hasAutoCheckedPhoneRef.current = true;
         try {
           const saved =
@@ -529,13 +558,52 @@ export default function JoinFormClient({
         }
       }
 
-      // Smooth cross-subdomain navigation to Customer Pass Hub
-      window.location.assign(getPassUrl(data.passSerial, locale));
+      // Smooth cross-subdomain navigation to Unified Multi-Store Customer Wallet
+      window.location.assign(
+        getWalletUrl(locale, { store: data.passSerial, added: "1" })
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "حدث خطأ أثناء التحقق من الرمز";
       setPinModal((prev) => ({ ...prev, errorMsg: msg }));
       setVerifyingPin(false);
+    }
+  };
+
+  const handleQuickSessionJoin = async () => {
+    if (!sessionCustomer?.phone) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const effectiveLoyalty =
+        sessionCustomer.lockedLoyaltyType || selectedLoyaltyType;
+      const res = await fetch(`/api/join/${encodeURIComponent(merchant.slug)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({
+          name: sessionCustomer.name || "زبون",
+          phone: sessionCustomer.phone,
+          loyaltyType: effectiveLoyalty,
+          ref: refCode || undefined,
+          refCode: refCode || undefined,
+          lang: locale,
+        }),
+      });
+      const data = (await res.json()) as {
+        passSerial?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.passSerial) {
+        throw new Error(data.error || "تعذر إضافة البطاقة");
+      }
+      window.location.assign(
+        getWalletUrl(locale, { store: data.passSerial, added: "1" })
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "تعذر إضافة البطاقة";
+      setError(msg);
+      setLoading(false);
     }
   };
 
@@ -649,8 +717,10 @@ export default function JoinFormClient({
         }
       }
 
-      // Smooth cross-subdomain navigation to Customer Pass Hub
-      window.location.assign(getPassUrl(data.passSerial, locale));
+      // Smooth cross-subdomain navigation to Unified Multi-Store Customer Wallet
+      window.location.assign(
+        getWalletUrl(locale, { store: data.passSerial, added: "1" })
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "حدث خطأ أثناء إنشاء البطاقة";
       setError(msg);
@@ -913,7 +983,7 @@ export default function JoinFormClient({
 
             {stampOutcome.passSerial && (
               <a
-                href={getPassUrl(stampOutcome.passSerial, locale)}
+                href={getWalletUrl(locale, { store: stampOutcome.passSerial })}
                 className="w-full min-h-[48px] py-3.5 px-5 rounded-full font-bold text-sm bg-gradient-to-r from-[#F9742A] to-[#F85B04] text-white shadow-md flex items-center justify-center gap-2"
               >
                 <span>
@@ -947,6 +1017,155 @@ export default function JoinFormClient({
 
         {(!isCustomerQrMode || qrStage === "entry") && (
           <>
+            {sessionActive && sessionCustomer ? (
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-[#EFEAE4]/70 border border-[#161514]/10 space-y-1.5">
+                  <p className="text-sm font-extrabold text-[#161514]">
+                    {locale === "fr"
+                      ? `Bonjour ${sessionCustomer.name || ""} !`
+                      : locale === "es"
+                        ? `¡Hola ${sessionCustomer.name || ""}!`
+                        : `أهلاً ${sessionCustomer.name || ""}! محفظتك مفعّلة`}
+                  </p>
+                  <p className="text-xs text-[#161514]/70 leading-relaxed">
+                    {sessionCustomer.existingPassSerial
+                      ? locale === "fr"
+                        ? "Vous possédez déjà une carte dans cette enseigne."
+                        : locale === "es"
+                          ? "Ya tienes una tarjeta en esta tienda."
+                          : `لديك بالفعل بطاقة مفعلة في ${merchant.name}.`
+                      : locale === "fr"
+                        ? "Ajoutez cette carte en un seul clic sans ressaisir vos coordonnées."
+                        : locale === "es"
+                          ? "Añade esta tarjeta en un clic sin volver a escribir tus datos."
+                          : `أضف بطاقة ${merchant.name} مباشرة بنقرة واحدة بدون إعادة كتابة بياناتك.`}
+                  </p>
+                </div>
+
+                {loyaltyMode === "BOTH" &&
+                  !sessionCustomer.existingPassSerial &&
+                  !sessionCustomer.lockedLoyaltyType && (
+                    <div className="space-y-2">
+                      <span className="text-xs font-bold text-[#161514] block">
+                        {t.onboarding.chooseProgram}
+                      </span>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLoyaltyType("STAMPS")}
+                          className={`p-3.5 rounded-2xl text-start transition-all border ${
+                            selectedLoyaltyType === "STAMPS"
+                              ? "bg-[#F85B04]/10 border-[#F85B04] shadow-sm ring-1 ring-[#F85B04]"
+                              : "bg-white border-[#161514]/10 hover:bg-[#EFEAE4] text-[#161514]/65"
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 font-bold text-xs text-[#DA5004]">
+                            <Gift className="w-4 h-4" />
+                            <span>{t.onboarding.stampsProgramTitle}</span>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLoyaltyType("CASHBACK")}
+                          className={`p-3.5 rounded-2xl text-start transition-all border ${
+                            selectedLoyaltyType === "CASHBACK"
+                              ? "bg-[#FFFBEB] border-[#D97706] shadow-sm ring-1 ring-[#D97706]"
+                              : "bg-white border-[#161514]/10 hover:bg-[#EFEAE4] text-[#161514]/65"
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 font-bold text-xs text-[#B45309]">
+                            <Coins className="w-4 h-4" />
+                            <span>
+                              {cashbackType === "POINTS"
+                                ? formatCashbackRateDisplay(
+                                    cashbackRate,
+                                    "POINTS",
+                                    currency,
+                                    locale
+                                  )
+                                : t.onboarding.cashbackProgramTitle.replace(
+                                    "{rate}",
+                                    String(cashbackRate)
+                                  )}
+                            </span>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                {error && (
+                  <div className="p-3 rounded-2xl bg-[#FEE2E2] border border-[#FECACA] text-[#991B1B] text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                {sessionCustomer.existingPassSerial ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      window.location.assign(
+                        getWalletUrl(locale, {
+                          store: sessionCustomer.existingPassSerial,
+                        })
+                      );
+                    }}
+                    className="w-full min-h-[48px] py-3.5 px-5 rounded-2xl bg-[#F85B04] hover:bg-[#e05203] text-white font-extrabold text-sm shadow-lg shadow-[#F85B04]/25 flex items-center justify-center gap-2 transition"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>
+                      {locale === "fr"
+                        ? "Ouvrir ma carte"
+                        : locale === "es"
+                          ? "Abrir mi tarjeta"
+                          : "فتح بطاقتي في المحفظة"}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handleQuickSessionJoin}
+                    className="w-full min-h-[48px] py-3.5 px-5 rounded-2xl bg-[#F85B04] hover:bg-[#e05203] disabled:opacity-60 text-white font-extrabold text-sm shadow-lg shadow-[#F85B04]/25 flex items-center justify-center gap-2 transition"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>
+                      {loading
+                        ? locale === "fr"
+                          ? "Ajout en cours..."
+                          : locale === "es"
+                            ? "Añadiendo..."
+                            : "جاري إضافة البطاقة..."
+                        : locale === "fr"
+                          ? `Ajouter la carte ${merchant.name}`
+                          : locale === "es"
+                            ? `Añadir tarjeta ${merchant.name}`
+                            : `إضافة بطاقة ${merchant.name} مباشرة`}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSessionActive(false);
+                    setName("");
+                    setPhone("");
+                    setError(null);
+                  }}
+                  className="w-full min-h-[44px] py-2 text-xs font-bold text-[#161514]/60 hover:text-[#161514] transition"
+                >
+                  {locale === "fr"
+                    ? "Utiliser un autre numéro"
+                    : locale === "es"
+                      ? "Usar otro número"
+                      : "أو التسجيل برقم هاتف آخر"}
+                </button>
+              </div>
+            ) : (
+              <>
             {isCustomerQrMode && (
               <div className="p-3.5 rounded-2xl bg-[#EFEAE4]/70 border border-[#161514]/10 flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-[#F85B04]/15 text-[#DA5004] flex items-center justify-center shrink-0">
@@ -1167,6 +1386,8 @@ export default function JoinFormClient({
                 )}
               </button>
             </form>
+              </>
+            )}
           </>
         )}
       </div>

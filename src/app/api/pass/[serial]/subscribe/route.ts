@@ -52,7 +52,7 @@ export async function POST(
 
     const customer = await prisma.customer.findUnique({
       where: { passSerial: serial },
-      select: { id: true, walletType: true, pushSubscription: true },
+      select: { id: true, phone: true, walletType: true, pushSubscription: true },
     });
 
     if (!customer) {
@@ -115,6 +115,28 @@ export async function POST(
         pushSubscription: true,
       },
     });
+
+    // Propagate active Web Push subscription across all store cards sharing this phone
+    if (updateData.pushSubscription) {
+      if (updateData.pushSubscription === "browser-active") {
+        await prisma.customer.updateMany({
+          where: {
+            phone: customer.phone,
+            id: { not: customer.id },
+            pushSubscription: null,
+          },
+          data: { pushSubscription: "browser-active" },
+        });
+      } else {
+        await prisma.customer.updateMany({
+          where: {
+            phone: customer.phone,
+            id: { not: customer.id },
+          },
+          data: { pushSubscription: updateData.pushSubscription },
+        });
+      }
+    }
 
     return NextResponse.json({
       success: true,

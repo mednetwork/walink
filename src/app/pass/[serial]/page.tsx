@@ -3,7 +3,11 @@ import { Metadata } from "next";
 import { AlertCircle } from "lucide-react";
 import prisma from "@/lib/prisma";
 import { normalizeStampMethod } from "@/lib/daily-stamp-code";
-import CustomerPassHubClient from "@/components/CustomerPassHubClient";
+import {
+  loadCustomerWalletPayload,
+  readCustomerSessionFromCookies,
+} from "@/lib/customer-session";
+import MultiStoreWalletShell from "@/components/MultiStoreWalletShell";
 
 interface PassPageProps {
   params: {
@@ -186,13 +190,68 @@ export default async function CustomerPassPage({ params }: PassPageProps) {
     createdAt: n.createdAt.toISOString(),
   }));
 
+  const [session, wallet] = await Promise.all([
+    readCustomerSessionFromCookies(),
+    loadCustomerWalletPayload(customer.phone, { ensureForExistingCards: true }),
+  ]);
+
+  const mergedCards = (wallet?.cards ?? []).map((entry) =>
+    entry.customer.passSerial === serial
+      ? {
+          ...entry,
+          merchant: {
+            ...entry.merchant,
+            stampMethod: normalizeStampMethod(entry.merchant.stampMethod),
+          },
+          transactions: serializedTransactions,
+          latestCampaign: serializedCampaign,
+          notifications: serializedNotifications,
+        }
+      : {
+          ...entry,
+          merchant: {
+            ...entry.merchant,
+            stampMethod: normalizeStampMethod(entry.merchant.stampMethod),
+          },
+        }
+  );
+
+  // Preserve reference to serializedCustomer & serializedMerchant fallback if wallet array empty
+  const finalCards =
+    mergedCards.length > 0
+      ? mergedCards
+      : [
+          {
+            customer: {
+              ...serializedCustomer,
+              isVip: customer.isVip ?? false,
+              failedPinAttempts: customer.failedPinAttempts ?? 0,
+              pinLockedUntil: customer.pinLockedUntil
+                ? customer.pinLockedUntil.toISOString()
+                : null,
+            },
+            merchant: {
+              ...serializedMerchant,
+              phone: customer.merchant.phone ?? null,
+              radarZones: customer.merchant.radarZones ?? "[]",
+              menuUrl: customer.merchant.menuUrl ?? null,
+              instagramUrl: customer.merchant.instagramUrl ?? null,
+              termsText: customer.merchant.termsText ?? "",
+            },
+            transactions: serializedTransactions,
+            latestCampaign: serializedCampaign,
+            notifications: serializedNotifications,
+          },
+        ];
+
   return (
-    <CustomerPassHubClient
-      initialCustomer={serializedCustomer}
-      initialMerchant={serializedMerchant}
-      initialTransactions={serializedTransactions}
-      initialCampaign={serializedCampaign}
-      initialNotifications={serializedNotifications}
+    <MultiStoreWalletShell
+      initialIdentity={wallet?.identity ?? null}
+      initialCards={finalCards}
+      initialActiveSerial={serial}
+      needsUnlock={false}
+      needsBootstrap={!session || session.phone !== customer.phone}
+      bootstrapPassSerial={serial}
     />
   );
 }

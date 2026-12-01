@@ -103,6 +103,56 @@ export function getPassUrl(serial: string, lang?: string | null): string {
 }
 
 /**
+ * Returns the unified multi-store customer wallet URL (wclient.walink.ma/wallet)
+ */
+export function getWalletUrl(
+  lang?: string | null,
+  params?: Record<string, string | null | undefined>
+): string {
+  const sp = new URLSearchParams();
+  if (lang && (lang === "ar" || lang === "fr" || lang === "es")) {
+    sp.set("lang", lang);
+  }
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== "") {
+        sp.set(k, v);
+      }
+    }
+  }
+  const qs = sp.toString();
+  const suffix = qs ? `?${qs}` : "";
+
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname.toLowerCase();
+    if (host.includes("walink.ma")) {
+      return `https://wclient.walink.ma/wallet${suffix}`;
+    }
+    return `/wallet${suffix}`;
+  }
+  return isProduction()
+    ? `https://wclient.walink.ma/wallet${suffix}`
+    : `/wallet${suffix}`;
+}
+
+/**
+ * Returns the universal stealth referral invite URL (wjoin.walink.ma/invite/CODE)
+ */
+export function getInviteUrl(code: string): string {
+  const cleanCode = encodeURIComponent(code.trim().toUpperCase());
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname.toLowerCase();
+    if (host.includes("walink.ma")) {
+      return `https://wjoin.walink.ma/invite/${cleanCode}`;
+    }
+    return `${window.location.origin}/invite/${cleanCode}`;
+  }
+  return isProduction()
+    ? `https://wjoin.walink.ma/invite/${cleanCode}`
+    : `/invite/${cleanCode}`;
+}
+
+/**
  * Returns the Super Admin portal URL
  */
 export function getAdminUrl(path: string = ""): string {
