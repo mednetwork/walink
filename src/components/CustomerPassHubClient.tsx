@@ -36,7 +36,7 @@ import CustomerQrScannerModal, {
   WalletCardSummary,
 } from "@/components/CustomerQrScannerModal";
 import type { CustomerWalletPayload, WalletCardEntry } from "@/lib/customer-session";
-import { formatTimeAgoArabic, formatStamps } from "@/lib/utils";
+import { formatTimeAgo, formatStamps } from "@/lib/utils";
 import {
   formatCashbackBalance,
   formatCashbackRateDisplay,
@@ -150,6 +150,8 @@ export interface CustomerWalletContext {
   cards: WalletCardEntry[];
   defaultPassSerial: string | null;
   pinningDefault: boolean;
+  locale?: Locale;
+  onLocaleChange?: (nextLocale: Locale) => void;
   onSelectCard: (passSerial: string) => void;
   onPinDefault: (passSerial: string) => void;
   onWalletCardAdded: (card: WalletCardEntry) => void;
@@ -509,10 +511,23 @@ export default function CustomerPassHubClient({
   const [latestCampaign, setLatestCampaign] =
     useState<CampaignData | null>(initialCampaign);
 
-  // Mode B: Detect language from URL search param > localStorage > phone OS
-  const [locale, setLocale] = useState<Locale>("ar");
+  // Mode B: Detect language from walletContext > URL search param > localStorage > phone OS
+  const [locale, setLocale] = useState<Locale>(walletContext?.locale || "ar");
 
   useEffect(() => {
+    if (walletContext?.locale && walletContext.locale !== locale) {
+      setLocale(walletContext.locale);
+    }
+  }, [walletContext?.locale, locale]);
+
+  useEffect(() => {
+    if (walletContext?.locale) {
+      if (typeof document !== "undefined") {
+        document.documentElement.lang = walletContext.locale;
+        document.documentElement.dir = walletContext.locale === "ar" ? "rtl" : "ltr";
+      }
+      return;
+    }
     let initialLocale: Locale = "ar";
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
@@ -532,15 +547,20 @@ export default function CustomerPassHubClient({
       } catch (err) {
         console.warn("localStorage locale error:", err);
       }
+      document.documentElement.lang = initialLocale;
+      document.documentElement.dir = initialLocale === "ar" ? "rtl" : "ltr";
     }
     setLocale(initialLocale);
-  }, []);
+  }, [walletContext?.locale]);
 
   const changeLocale = (newLocale: Locale) => {
     setLocale(newLocale);
+    walletContext?.onLocaleChange?.(newLocale);
     if (typeof window !== "undefined") {
       try {
         localStorage.setItem("walink_customer_locale", newLocale);
+        document.documentElement.lang = newLocale;
+        document.documentElement.dir = newLocale === "ar" ? "rtl" : "ltr";
         const url = new URL(window.location.href);
         url.searchParams.set("lang", newLocale);
         window.history.replaceState({}, "", url.toString());
@@ -1508,7 +1528,13 @@ export default function CustomerPassHubClient({
       }
     } catch (err) {
       console.error("Error generating Google Wallet link:", err);
-      alert("تعذر الاتصال بخادم Google Wallet، يرجى المحاولة لاحقاً");
+      alert(
+        locale === "fr"
+          ? "Impossible de joindre le serveur Google Wallet, veuillez réessayer."
+          : locale === "es"
+            ? "No se pudo conectar con Google Wallet, inténtalo más tarde."
+            : "تعذر الاتصال بخادم Google Wallet، يرجى المحاولة لاحقاً"
+      );
     } finally {
       setIsGoogleWalletLoading(false);
     }
@@ -1726,7 +1752,7 @@ export default function CustomerPassHubClient({
                 type="button"
                 onClick={() => setShowStandalonePushPrompt(false)}
                 className="w-11 h-11 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/10 text-[#161514]/65 hover:text-[#161514] flex items-center justify-center transition"
-                aria-label="إغلاق"
+                aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1749,7 +1775,12 @@ export default function CustomerPassHubClient({
             <div>
               <h1 className="font-bold text-sm text-[#161514]">{merchant.name}</h1>
               <span className="text-[11px] text-[#DA5004] font-semibold">
-                {merchant.customerPrefix} {customer.name} 👋
+                {locale === "fr"
+                  ? `Bonjour ${customer.name}`
+                  : locale === "es"
+                    ? `Hola ${customer.name}`
+                    : `${merchant.customerPrefix} ${customer.name}`}{" "}
+                👋
               </span>
             </div>
           </div>
@@ -2240,7 +2271,11 @@ export default function CustomerPassHubClient({
                   : locale === "es"
                     ? `¡Únete a mi cartera de fidelidad Walink y disfruta de ventajas en todas las tiendas asociadas! ${referralShareUrl}`
                     : `تفضل بإنشاء محفظة بطاقات الوفاء الخاصة بك والاستفادة من الهدايا في كل المتاجر المشتركة! سجل من هنا: ${referralShareUrl}`
-                : `${merchant.name}: تفضل بطاقة ولاء رقمية مجانية واحصل على هدية ترحيبية فورية! سجل عبر هذا الرابط: ${referralShareUrl}`;
+                : locale === "fr"
+                  ? `${merchant.name} : Rejoins ma carte fidélité gratuite et reçois un cadeau de bienvenue ! ${referralShareUrl}`
+                  : locale === "es"
+                    ? `${merchant.name}: ¡Obtén tu tarjeta digital gratis y llévate un regalo de bienvenida! ${referralShareUrl}`
+                    : `${merchant.name}: تفضل بطاقة ولاء رقمية مجانية واحصل على هدية ترحيبية فورية! سجل عبر هذا الرابط: ${referralShareUrl}`;
 
               return (
                 <>
@@ -2435,7 +2470,13 @@ export default function CustomerPassHubClient({
                 </div>
                 <div className="p-3 rounded-xl bg-[#EFEAE4] border border-[#161514]/10">
                   <span className="text-[10px] text-[#161514]/65 block">
-                    {t.pass.totalEarned}
+                    {normalizeCashbackType(merchant.cashbackType) === "POINTS"
+                      ? locale === "fr"
+                        ? "Total points gagnés :"
+                        : locale === "es"
+                          ? "Total puntos ganados:"
+                          : "إجمالي النقاط المكتسبة:"
+                      : t.pass.totalEarned}
                   </span>
                   <span className="font-mono font-bold text-[#DA5004] tabular-nums block">
                     {formatCashbackBalance(
@@ -2454,13 +2495,24 @@ export default function CustomerPassHubClient({
                     {t.pass.lastVisitLabel}:
                   </span>
                   <span className="font-semibold text-[#161514]">
-                    {formatTimeAgoArabic(customer.lastVisitAt)}
+                    {formatTimeAgo(customer.lastVisitAt, locale)}
                   </span>
                 </div>
                 <div className="p-3 rounded-xl bg-[#EFEAE4] border border-[#161514]/10">
-                  <span className="text-[10px] text-[#161514]/65 block">المكافآت المستفاد منها:</span>
+                  <span className="text-[10px] text-[#161514]/65 block">
+                    {locale === "fr"
+                      ? "Récompenses obtenues :"
+                      : locale === "es"
+                        ? "Recompensas canjeadas:"
+                        : "المكافآت المستفاد منها:"}
+                  </span>
                   <span className="font-mono font-bold text-amber-600">
-                    {customer.rewardsRedeemed} مكافأة
+                    {customer.rewardsRedeemed}{" "}
+                    {locale === "fr"
+                      ? "récompense(s)"
+                      : locale === "es"
+                        ? "recompensa(s)"
+                        : "مكافأة"}
                   </span>
                 </div>
               </>
@@ -2470,47 +2522,121 @@ export default function CustomerPassHubClient({
           {/* Transactions List */}
           <div className="space-y-2 pt-1">
             <span className="text-[11px] font-semibold text-[#161514] block">
-              العمليات الأخيرة:
+              {locale === "fr"
+                ? "Activité récente :"
+                : locale === "es"
+                  ? "Actividad reciente:"
+                  : "العمليات الأخيرة:"}
             </span>
 
             {transactions.length === 0 ? (
-              <p className="text-[11px] text-[#161514]/65">لا توجد عمليات سابقة</p>
+              <p className="text-[11px] text-[#161514]/65">
+                {locale === "fr"
+                  ? "Aucune opération pour le moment"
+                  : locale === "es"
+                    ? "Sin movimientos recientes"
+                    : "لا توجد عمليات سابقة"}
+              </p>
             ) : (
-              transactions.map((tx) => (
-                <div
-                  key={tx.id}
-                  className="p-2.5 rounded-xl bg-[#EFEAE4] border border-[#161514]/10 flex items-center justify-between text-xs"
-                >
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-                    <div>
-                      <span className="font-medium text-[#161514] block">
-                        {tx.note || tx.type}
-                      </span>
-                      <span className="text-[10px] text-[#161514]/65">
-                        {formatTimeAgoArabic(tx.createdAt)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <span
-                    className={`font-mono font-bold text-xs tabular-nums ${(tx.cashbackDelta && tx.cashbackDelta > 0) ||
-                      tx.stampsDelta > 0
-                      ? "text-[#DA5004]"
-                      : "text-amber-600"
-                      }`}
+              transactions.map((tx) => {
+                const isPtsMode = normalizeCashbackType(merchant.cashbackType) === "POINTS";
+                const txTitle = (() => {
+                  if (locale === "ar") return tx.note || tx.type;
+                  if (tx.type === "CARD_CREATED") {
+                    return tx.cashbackDelta
+                      ? locale === "fr"
+                        ? "Activation de carte + bonus de bienvenue"
+                        : "Activación de tarjeta + bono de bienvenida"
+                      : locale === "fr"
+                        ? "Activation de carte + 1er tampon offert 🎁"
+                        : "Activación de tarjeta + 1er sello de regalo 🎁";
+                  }
+                  if (tx.type === "STAMP_ADDED") {
+                    return locale === "fr"
+                      ? "Tampon fidélité ajouté"
+                      : "Sello de fidelidad añadido";
+                  }
+                  if (tx.type === "STAMP_ADJUSTED") {
+                    return tx.stampsDelta < 0
+                      ? locale === "fr"
+                        ? "Ajustement de tampon"
+                        : "Ajuste de sello"
+                      : locale === "fr"
+                        ? "Tampons ajoutés"
+                        : "Sellos añadidos";
+                  }
+                  if (tx.type === "REWARD_REDEEMED") {
+                    return locale === "fr"
+                      ? "Récompense remise 🎁"
+                      : "Recompensa entregada 🎁";
+                  }
+                  if (tx.type === "CASHBACK_EARNED") {
+                    return isPtsMode
+                      ? locale === "fr"
+                        ? "Points fidélité crédités"
+                        : "Puntos de fidelidad añadidos"
+                      : locale === "fr"
+                        ? "Cashback crédité"
+                        : "Cashback añadido";
+                  }
+                  if (tx.type === "CASHBACK_REDEEMED") {
+                    return isPtsMode
+                      ? locale === "fr"
+                        ? "Points fidélité utilisés"
+                        : "Puntos de fidelidad canjeados"
+                      : locale === "fr"
+                        ? "Cashback utilisé"
+                        : "Cashback canjeado";
+                  }
+                  if (tx.type === "REVIEW_REWARD") {
+                    return locale === "fr"
+                      ? "Bonus avis Google Maps ⭐"
+                      : "Bono reseña Google Maps ⭐";
+                  }
+                  return tx.type;
+                })();
+                const stampUnit =
+                  locale === "fr"
+                    ? "tampon"
+                    : locale === "es"
+                      ? "sello"
+                      : "ختم";
+                return (
+                  <div
+                    key={tx.id}
+                    className="p-2.5 rounded-xl bg-[#EFEAE4] border border-[#161514]/10 flex items-center justify-between text-xs"
                   >
-                    {tx.cashbackDelta
-                      ? `${tx.cashbackDelta > 0 ? "+" : "-"}${formatCashbackBalance(
-                        Math.abs(tx.cashbackDelta),
-                        merchant.cashbackType,
-                        currency,
-                        locale
-                      )}`
-                      : `${tx.stampsDelta > 0 ? "+" : ""}${formatStamps(tx.stampsDelta)} ختم`}
-                  </span>
-                </div>
-              ))
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
+                      <div>
+                        <span className="font-medium text-[#161514] block">
+                          {txTitle}
+                        </span>
+                        <span className="text-[10px] text-[#161514]/65">
+                          {formatTimeAgo(tx.createdAt, locale)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`font-mono font-bold text-xs tabular-nums ${(tx.cashbackDelta && tx.cashbackDelta > 0) ||
+                        tx.stampsDelta > 0
+                        ? "text-[#DA5004]"
+                        : "text-amber-600"
+                        }`}
+                    >
+                      {tx.cashbackDelta
+                        ? `${tx.cashbackDelta > 0 ? "+" : "-"}${formatCashbackBalance(
+                          Math.abs(tx.cashbackDelta),
+                          merchant.cashbackType,
+                          currency,
+                          locale
+                        )}`
+                        : `${tx.stampsDelta > 0 ? "+" : ""}${formatStamps(tx.stampsDelta)} ${stampUnit}`}
+                    </span>
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
@@ -2520,25 +2646,45 @@ export default function CustomerPassHubClient({
       <footer className="py-6 text-center space-y-2 text-[11px] text-[#161514]/65 font-medium">
         <div className="flex items-center justify-center gap-2">
           <Lock className="w-3.5 h-3.5 text-[#DA5004]" />
-          <span>Apple Wallet &amp; Google Wallet • مشفّرة 100%</span>
+          <span>
+            {locale === "fr"
+              ? "Apple Wallet & Google Wallet • 100% Chiffré"
+              : locale === "es"
+                ? "Apple Wallet & Google Wallet • 100% Cifrado"
+                : "Apple Wallet & Google Wallet • مشفّرة 100%"}
+          </span>
         </div>
         <p className="text-[11px] font-medium text-[#161514]/65">
-          البطاقة الرقمية الرسمية لـ {merchant.name}
+          {locale === "fr"
+            ? `Carte digitale officielle de ${merchant.name}`
+            : locale === "es"
+              ? `Tarjeta digital oficial de ${merchant.name}`
+              : `البطاقة الرقمية الرسمية لـ ${merchant.name}`}
         </p>
       </footer>
 
       {/* Add to Wallet Modal & Spec Inspector */}
       {isWalletModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div
+          dir={isRTL ? "rtl" : "ltr"}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+        >
           <div className="relative w-full max-w-sm bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-6 text-[#161514] space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[#161514]/10">
               <div className="flex items-center gap-2">
                 <Smartphone className="w-5 h-5 text-[#DA5004]" />
-                <h3 className="font-bold text-base text-[#161514]">حفظ البطاقة في الهاتف</h3>
+                <h3 className="font-bold text-base text-[#161514]">
+                  {locale === "fr"
+                    ? "Enregistrer la carte"
+                    : locale === "es"
+                      ? "Guardar tarjeta en tu móvil"
+                      : "حفظ البطاقة في الهاتف"}
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsWalletModalOpen(false)}
+                aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
                 className="p-1.5 rounded-xl hover:bg-[#EFEAE4] text-[#161514]/65"
               >
                 <X className="w-4 h-4" />
@@ -2549,20 +2695,56 @@ export default function CustomerPassHubClient({
             <div className={`space-y-3 ${isRTL ? "text-right" : "text-left"}`}>
               <div className="p-3.5 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 space-y-2">
                 <span className="font-bold text-xs text-[#DA5004] block">
-                  🍎 على هواتف iPhone (Safari):
+                  {locale === "fr"
+                    ? "🍎 Sur iPhone (Safari) :"
+                    : locale === "es"
+                      ? "🍎 En iPhone (Safari):"
+                      : "🍎 على هواتف iPhone (Safari):"}
                 </span>
                 <p className="text-xs text-[#161514]/65 leading-relaxed">
-                  اضغط على زر المشاركة <strong>(Share ⎋)</strong> أسفل الشاشة، ثم اختر{" "}
-                  <strong>&quot;إضافة إلى الشاشة الرئيسية&quot; (Add to Home Screen)</strong>.
+                  {locale === "fr" ? (
+                    <>
+                      Appuyez sur le bouton Partager <strong>(Share ⎋)</strong> en bas, puis sélectionnez{" "}
+                      <strong>&quot;Sur l&apos;écran d&apos;accueil&quot; (Add to Home Screen)</strong>.
+                    </>
+                  ) : locale === "es" ? (
+                    <>
+                      Pulsa el botón Compartir <strong>(Share ⎋)</strong> abajo y selecciona{" "}
+                      <strong>&quot;Añadir a pantalla de inicio&quot; (Add to Home Screen)</strong>.
+                    </>
+                  ) : (
+                    <>
+                      اضغط على زر المشاركة <strong>(Share ⎋)</strong> أسفل الشاشة، ثم اختر{" "}
+                      <strong>&quot;إضافة إلى الشاشة الرئيسية&quot; (Add to Home Screen)</strong>.
+                    </>
+                  )}
                 </p>
               </div>
 
               <div className="p-3.5 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 space-y-2">
                 <span className="font-bold text-xs text-[#DA5004] block">
-                  🤖 على هواتف Android (Chrome):
+                  {locale === "fr"
+                    ? "🤖 Sur Android (Chrome) :"
+                    : locale === "es"
+                      ? "🤖 En Android (Chrome):"
+                      : "🤖 على هواتف Android (Chrome):"}
                 </span>
                 <p className="text-xs text-[#161514]/65 leading-relaxed">
-                  اضغط على القائمة (⋮) أعلى اليمين، ثم اختر <strong>&quot;تثبيت التطبيق&quot; (Install App)</strong> أو إضافة إلى الشاشة.
+                  {locale === "fr" ? (
+                    <>
+                      Appuyez sur le menu (⋮) en haut à droite, puis choisissez{" "}
+                      <strong>&quot;Installer l&apos;application&quot;</strong> ou Ajouter à l&apos;écran d&apos;accueil.
+                    </>
+                  ) : locale === "es" ? (
+                    <>
+                      Pulsa el menú (⋮) arriba a la derecha y selecciona{" "}
+                      <strong>&quot;Instalar aplicación&quot;</strong> o Añadir a pantalla de inicio.
+                    </>
+                  ) : (
+                    <>
+                      اضغط على القائمة (⋮) أعلى اليمين، ثم اختر <strong>&quot;تثبيت التطبيق&quot; (Install App)</strong> أو إضافة إلى الشاشة.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -2576,7 +2758,13 @@ export default function CustomerPassHubClient({
               >
                 <span className="flex items-center gap-1.5">
                   <Code className="w-3.5 h-3.5 text-amber-600" />
-                  <span>معاينة كود Apple Wallet (pass.json)</span>
+                  <span>
+                    {locale === "fr"
+                      ? "Aperçu Apple Wallet (pass.json)"
+                      : locale === "es"
+                        ? "Vista Apple Wallet (pass.json)"
+                        : "معاينة كود Apple Wallet (pass.json)"}
+                  </span>
                 </span>
                 <ChevronDown
                   className={`w-4 h-4 transition-transform ${showJsonInspector ? "rotate-180" : ""
@@ -2596,7 +2784,7 @@ export default function CustomerPassHubClient({
               onClick={() => setIsWalletModalOpen(false)}
               className="w-full py-3 rounded-xl bg-gradient-to-r from-[#F9742A] to-[#F85B04] text-white font-bold text-xs shadow-md transition"
             >
-              فهمت، شكراً
+              {locale === "fr" ? "Compris, merci" : locale === "es" ? "Entendido, gracias" : "فهمت، شكراً"}
             </button>
           </div>
         </div>
@@ -2604,7 +2792,10 @@ export default function CustomerPassHubClient({
 
       {/* Google Wallet Modal (Diagnostic & Direct Save Link) */}
       {googleWalletModal.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div
+          dir={isRTL ? "rtl" : "ltr"}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+        >
           <div className="relative w-full max-w-sm bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-6 text-[#161514] space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[#161514]/10">
               <div className="flex items-center gap-2">
@@ -2614,6 +2805,7 @@ export default function CustomerPassHubClient({
               <button
                 type="button"
                 onClick={() => setGoogleWalletModal((prev) => ({ ...prev, isOpen: false }))}
+                aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
                 className="p-1.5 rounded-xl hover:bg-[#EFEAE4] text-[#161514]/65"
               >
                 <X className="w-4 h-4" />
@@ -2624,10 +2816,20 @@ export default function CustomerPassHubClient({
               <div className={`space-y-3 ${isRTL ? "text-right" : "text-left"}`}>
                 <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                  <span>Google Wallet متصل ومفعل في الإنتاج بنجاح!</span>
+                  <span>
+                    {locale === "fr"
+                      ? "Google Wallet est connecté et actif !"
+                      : locale === "es"
+                        ? "¡Google Wallet está conectado y activo!"
+                        : "Google Wallet متصل ومفعل في الإنتاج بنجاح!"}
+                  </span>
                 </div>
                 <p className="text-xs text-[#161514]/65 leading-relaxed">
-                  اضغط أدناه لفتح الرابط وإضافة البطاقة مباشرة إلى تطبيق Google Wallet على هاتفك:
+                  {locale === "fr"
+                    ? "Appuyez ci-dessous pour ajouter la carte directement à l'application Google Wallet sur votre téléphone :"
+                    : locale === "es"
+                      ? "Pulsa abajo para abrir el enlace y añadir la tarjeta directamente a Google Wallet:"
+                      : "اضغط أدناه لفتح الرابط وإضافة البطاقة مباشرة إلى تطبيق Google Wallet على هاتفك:"}
                 </p>
                 <a
                   href={googleWalletModal.saveUrl}
@@ -2644,10 +2846,20 @@ export default function CustomerPassHubClient({
               <div className={`space-y-3 ${isRTL ? "text-right" : "text-left"}`}>
                 <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-amber-600 flex-shrink-0" />
-                  <span>Google Wallet جاهز برمجياً ومربوط بـ Walink API</span>
+                  <span>
+                    {locale === "fr"
+                      ? "Carte Google Wallet prête via Walink API"
+                      : locale === "es"
+                        ? "Tarjeta Google Wallet lista vía Walink API"
+                        : "Google Wallet جاهز برمجياً ومربوط بـ Walink API"}
+                  </span>
                 </div>
                 <p className="text-xs text-[#161514]/65 leading-relaxed">
-                  تم توليد معمارية البطاقة (LoyaltyClass &amp; LoyaltyObject) بنجاح مع دعم الأختام والكاش باك والتنبيهات المباشرة.
+                  {locale === "fr"
+                    ? "Structure de carte (LoyaltyClass & LoyaltyObject) prête avec tampons, points et notifications en direct."
+                    : locale === "es"
+                      ? "Estructura de tarjeta (LoyaltyClass y LoyaltyObject) lista con sellos, puntos y notificaciones en vivo."
+                      : "تم توليد معمارية البطاقة (LoyaltyClass & LoyaltyObject) بنجاح مع دعم الأختام والكاش باك والتنبيهات المباشرة."}
                 </p>
 
                 {/* Developer Payload Inspector */}
@@ -2659,7 +2871,13 @@ export default function CustomerPassHubClient({
                   >
                     <span className="flex items-center gap-1.5">
                       <Code className="w-3.5 h-3.5 text-[#DA5004]" />
-                      <span>معاينة حزمة Google Wallet Payload</span>
+                      <span>
+                        {locale === "fr"
+                          ? "Aperçu Google Wallet Payload"
+                          : locale === "es"
+                            ? "Vista previa Google Wallet Payload"
+                            : "معاينة حزمة Google Wallet Payload"}
+                      </span>
                     </span>
                     <ChevronDown
                       className={`w-4 h-4 transition-transform ${showGoogleJsonInspector ? "rotate-180" : ""
@@ -2688,12 +2906,24 @@ export default function CustomerPassHubClient({
                         {copiedGooglePayload ? (
                           <>
                             <Check className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>تم نسخ البيانات!</span>
+                            <span>
+                              {locale === "fr"
+                                ? "Données copiées !"
+                                : locale === "es"
+                                  ? "¡Datos copiados!"
+                                  : "تم نسخ البيانات!"}
+                            </span>
                           </>
                         ) : (
                           <>
                             <Copy className="w-3.5 h-3.5" />
-                            <span>نسخ كود JSON</span>
+                            <span>
+                              {locale === "fr"
+                                ? "Copier le JSON"
+                                : locale === "es"
+                                  ? "Copiar JSON"
+                                  : "نسخ كود JSON"}
+                            </span>
                           </>
                         )}
                       </button>
@@ -2708,7 +2938,7 @@ export default function CustomerPassHubClient({
               onClick={() => setGoogleWalletModal((prev) => ({ ...prev, isOpen: false }))}
               className="w-full py-2.5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] text-[#161514] font-semibold text-xs transition"
             >
-              إغلاق
+              {locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
             </button>
           </div>
         </div>
@@ -2742,7 +2972,7 @@ export default function CustomerPassHubClient({
               <button
                 type="button"
                 onClick={() => setIsAndroidInstallModalOpen(false)}
-                aria-label="إغلاق"
+                aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
                 className="w-11 h-11 rounded-xl hover:bg-[#EFEAE4] text-[#161514]/65 flex items-center justify-center transition"
               >
                 <X className="w-4 h-4" />

@@ -38,7 +38,11 @@ export async function POST(req: NextRequest) {
       phone?: string;
       pin?: string;
       dailyCode?: string;
+      lang?: string;
     };
+
+    const lang: "ar" | "fr" | "es" =
+      body.lang === "fr" || body.lang === "es" ? body.lang : "ar";
 
     const hostHeader = req.headers.get("host");
 
@@ -46,7 +50,17 @@ export async function POST(req: NextRequest) {
     if (body.mode === "bootstrap") {
       const serial = typeof body.passSerial === "string" ? body.passSerial.trim() : "";
       if (!serial || serial.length < 6 || serial.length > 64) {
-        return NextResponse.json({ error: "رمز البطاقة غير صالح" }, { status: 400 });
+        return NextResponse.json(
+          {
+            error:
+              lang === "fr"
+                ? "Code de carte invalide"
+                : lang === "es"
+                  ? "Código de tarjeta no válido"
+                  : "رمز البطاقة غير صالح",
+          },
+          { status: 400 },
+        );
       }
 
       const customer = await prisma.customer.findUnique({
@@ -55,7 +69,17 @@ export async function POST(req: NextRequest) {
       });
 
       if (!customer) {
-        return NextResponse.json({ error: "البطاقة غير موجودة" }, { status: 404 });
+        return NextResponse.json(
+          {
+            error:
+              lang === "fr"
+                ? "Carte introuvable"
+                : lang === "es"
+                  ? "Tarjeta no encontrada"
+                  : "البطاقة غير موجودة",
+          },
+          { status: 404 },
+        );
       }
 
       const identity = await ensureCustomerIdentity({
@@ -79,7 +103,12 @@ export async function POST(req: NextRequest) {
     if (!rateLimit.allowed) {
       return NextResponse.json(
         {
-          error: `تم إجراء محاولات كثيرة. يرجى الانتظار ${rateLimit.retryAfterMinutes} دقيقة.`,
+          error:
+            lang === "fr"
+              ? `Trop de tentatives. Veuillez patienter ${rateLimit.retryAfterMinutes} minute(s).`
+              : lang === "es"
+                ? `Demasiados intentos. Por favor, espera ${rateLimit.retryAfterMinutes} minuto(s).`
+                : `تم إجراء محاولات كثيرة. يرجى الانتظار ${rateLimit.retryAfterMinutes} دقيقة.`,
           locked: true,
           minutesLeft: rateLimit.retryAfterMinutes,
         },
@@ -92,14 +121,28 @@ export async function POST(req: NextRequest) {
 
     if (!isValidMoroccanPhone(normalizedPhone)) {
       return NextResponse.json(
-        { error: "يرجى إدخال رقم هاتف مغربي صحيح" },
+        {
+          error:
+            lang === "fr"
+              ? "Veuillez saisir un numéro de téléphone marocain valide"
+              : lang === "es"
+                ? "Por favor, introduce un número de teléfono marroquí válido"
+                : "يرجى إدخال رقم هاتف مغربي صحيح",
+        },
         { status: 400 }
       );
     }
 
     if (!/^\d{4}$/.test(cleanCode)) {
       return NextResponse.json(
-        { error: "يرجى إدخال كود اليوم المكون من 4 أرقام من الكاشير" },
+        {
+          error:
+            lang === "fr"
+              ? "Veuillez saisir le code du jour à 4 chiffres remis par la caisse"
+              : lang === "es"
+                ? "Por favor, introduce el código del día de 4 dígitos de la caja"
+                : "يرجى إدخال كود اليوم المكون من 4 أرقام من الكاشير",
+        },
         { status: 400 }
       );
     }
@@ -123,7 +166,14 @@ export async function POST(req: NextRequest) {
 
     if (customerStores.length === 0) {
       return NextResponse.json(
-        { error: "لا توجد بطاقة مسجلة بهذا الرقم" },
+        {
+          error:
+            lang === "fr"
+              ? "Aucune carte n'est enregistrée avec ce numéro"
+              : lang === "es"
+                ? "No hay ninguna tarjeta registrada con este número"
+                : "لا توجد بطاقة مسجلة بهذا الرقم",
+        },
         { status: 404 }
       );
     }
@@ -222,7 +272,14 @@ export async function POST(req: NextRequest) {
 
     if (lockResult.status === "not_found") {
       return NextResponse.json(
-        { error: "لا توجد بطاقة مسجلة بهذا الرقم" },
+        {
+          error:
+            lang === "fr"
+              ? "Aucune carte n'est enregistrée avec ce numéro"
+              : lang === "es"
+                ? "No hay ninguna tarjeta registrada con este número"
+                : "لا توجد بطاقة مسجلة بهذا الرقم",
+        },
         { status: 404 }
       );
     }
@@ -230,7 +287,12 @@ export async function POST(req: NextRequest) {
     if (lockResult.status === "locked" || lockResult.status === "newly_locked") {
       return NextResponse.json(
         {
-          error: `تم قفل محاولات الاسترجاع مؤقتاً لمدة ${lockResult.minutesLeft} دقيقة. يرجى طلب مساعدة الكاشير في المتجر.`,
+          error:
+            lang === "fr"
+              ? `Tentatives de récupération bloquées temporairement pendant ${lockResult.minutesLeft} minute(s). Demandez l'aide du caissier en magasin.`
+              : lang === "es"
+                ? `Intentos de recuperación bloqueados temporalmente durante ${lockResult.minutesLeft} minuto(s). Pide ayuda al cajero en la tienda.`
+                : `تم قفل محاولات الاسترجاع مؤقتاً لمدة ${lockResult.minutesLeft} دقيقة. يرجى طلب مساعدة الكاشير في المتجر.`,
           locked: true,
           minutesLeft: lockResult.minutesLeft,
         },
@@ -241,7 +303,12 @@ export async function POST(req: NextRequest) {
     if (lockResult.status === "wrong_pin") {
       return NextResponse.json(
         {
-          error: `كود اليوم غير صحيح (تبقى ${lockResult.attemptsRemaining} محاولات). اطلب الكود الصحيح من الكاشير في المتجر.`,
+          error:
+            lang === "fr"
+              ? `Code du jour incorrect (${lockResult.attemptsRemaining} essai(s) restant(s)). Demandez le bon code en caisse.`
+              : lang === "es"
+                ? `Código del día incorrecto (quedan ${lockResult.attemptsRemaining} intento(s)). Solicita el código correcto en caja.`
+                : `كود اليوم غير صحيح (تبقى ${lockResult.attemptsRemaining} محاولات). اطلب الكود الصحيح من الكاشير في المتجر.`,
           attemptsRemaining: lockResult.attemptsRemaining,
         },
         { status: 401 }
@@ -263,7 +330,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error("Wallet session POST error:", error);
     return NextResponse.json(
-      { error: "تعذر فتح جلسة المحفظة" },
+      { error: "Failed to open wallet session" },
       { status: 500 }
     );
   }

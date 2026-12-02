@@ -77,7 +77,29 @@ export default function MultiStoreWalletShell({
   const [pinningDefault, setPinningDefault] = useState(false);
 
   // Unlock state
-  const [locale, setLocale] = useState<Locale>("ar");
+  const [locale, setLocaleState] = useState<Locale>("ar");
+
+  const handleLocaleChange = (nextLocale: Locale): void => {
+    setLocaleState(nextLocale);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("walink_customer_locale", nextLocale);
+      const url = new URL(window.location.href);
+      url.searchParams.set("lang", nextLocale);
+      window.history.replaceState({}, "", url.toString());
+    }
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = nextLocale;
+      document.documentElement.dir = nextLocale === "ar" ? "rtl" : "ltr";
+    }
+  };
+
+  const setLocale = handleLocaleChange;
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.lang = locale;
+    document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
+  }, [locale]);
   const [unlockPhone, setUnlockPhone] = useState("");
   const [unlockPin, setUnlockPin] = useState("");
   const [unlockError, setUnlockError] = useState<string | null>(null);
@@ -96,13 +118,13 @@ export default function MultiStoreWalletShell({
     const params = new URLSearchParams(window.location.search);
     const urlLang = params.get("lang") as Locale | null;
     if (urlLang === "ar" || urlLang === "fr" || urlLang === "es") {
-      setLocale(urlLang);
+      setLocaleState(urlLang);
     } else {
       const stored = localStorage.getItem("walink_customer_locale") as Locale | null;
       if (stored === "ar" || stored === "fr" || stored === "es") {
-        setLocale(stored);
+        setLocaleState(stored);
       } else {
-        setLocale(detectPhoneLocale("fr"));
+        setLocaleState(detectPhoneLocale("fr"));
       }
     }
 
@@ -276,6 +298,7 @@ export default function MultiStoreWalletShell({
           mode: "unlock",
           phone: normalized,
           dailyCode: cleanPin,
+          lang: locale,
         }),
       });
       const data = (await res.json()) as {
@@ -286,7 +309,14 @@ export default function MultiStoreWalletShell({
       };
 
       if (!res.ok || !data.success) {
-        setUnlockError(data.error || "بيانات الدخول غير صحيحة");
+        setUnlockError(
+          data.error ||
+            (locale === "fr"
+              ? "Identifiants incorrects"
+              : locale === "es"
+                ? "Credenciales incorrectas"
+                : "بيانات الدخول غير صحيحة"),
+        );
         setUnlockLoading(false);
         return;
       }
@@ -299,7 +329,13 @@ export default function MultiStoreWalletShell({
       );
       setLocked(false);
     } catch {
-      setUnlockError("تعذر الاتصال بالخادم، يرجى المحاولة مجدداً");
+      setUnlockError(
+        locale === "fr"
+          ? "Impossible de contacter le serveur, veuillez réessayer"
+          : locale === "es"
+            ? "No se pudo conectar con el servidor, inténtalo de nuevo"
+            : "تعذر الاتصال بالخادم، يرجى المحاولة مجدداً",
+      );
     } finally {
       setUnlockLoading(false);
     }
@@ -477,7 +513,13 @@ export default function MultiStoreWalletShell({
             <div className="inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs font-bold shadow-sm border border-[#161514]/10">
               <Sparkles className="h-4 w-4 text-[#F85B04]" />
               <span>
-                {identity?.name ? `${identity.name} • بطاقاتي` : "بطاقاتي • Walink"}
+                {identity?.name
+  ? `${identity.name} • ${locale === "fr" ? "Mes cartes" : locale === "es" ? "Mis tarjetas" : "بطاقاتي"}`
+  : locale === "fr"
+    ? "Mes cartes • Walink"
+    : locale === "es"
+      ? "Mis tarjetas • Walink"
+      : "بطاقاتي • Walink"}
               </span>
             </div>
 
@@ -606,12 +648,12 @@ export default function MultiStoreWalletShell({
                   {copiedInvite ? (
                     <>
                       <Check className="w-4 h-4 text-emerald-600" />
-                      <span>تم النسخ!</span>
+                      <span>{locale === "fr" ? "Copié !" : locale === "es" ? "¡Copiado!" : "تم النسخ!"}</span>
                     </>
                   ) : (
                     <>
                       <Copy className="w-4 h-4" />
-                      <span>نسخ رابط الدعوة</span>
+                      <span>{locale === "fr" ? "Copier le lien d'invitation" : locale === "es" ? "Copiar enlace de invitación" : "نسخ رابط الدعوة"}</span>
                     </>
                   )}
                 </button>
@@ -621,7 +663,7 @@ export default function MultiStoreWalletShell({
         </div>
 
         <nav
-          aria-label="شريط التنقل السريع"
+          aria-label={locale === "fr" ? "Barre de navigation rapide" : locale === "es" ? "Barra de navegación rápida" : "شريط التنقل السريع"}
           className="fixed bottom-0 left-0 right-0 z-40 max-w-[430px] mx-auto bg-white/95 backdrop-blur-md border-t border-[#161514]/10 px-4 py-2"
           style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 8px)" }}
         >
@@ -632,7 +674,7 @@ export default function MultiStoreWalletShell({
               className="min-h-[48px] px-6 rounded-full bg-gradient-to-r from-[#F9742A] to-[#F85B04] text-white text-xs font-extrabold shadow-md flex items-center gap-2 cursor-pointer"
             >
               <Camera className="w-5 h-5" />
-              <span>مسح QR لإضافة بطاقة</span>
+              <span>{locale === "fr" ? "Scanner un QR pour ajouter une carte" : locale === "es" ? "Escanear QR para añadir tarjeta" : "مسح QR لإضافة بطاقة"}</span>
             </button>
           </div>
         </nav>
@@ -667,6 +709,8 @@ export default function MultiStoreWalletShell({
         cards,
         defaultPassSerial: identity?.defaultPassSerial ?? null,
         pinningDefault,
+        locale,
+        onLocaleChange: handleLocaleChange,
         onSelectCard: handleSelectCard,
         onPinDefault: handlePinDefault,
         onWalletCardAdded: handleWalletCardAdded,

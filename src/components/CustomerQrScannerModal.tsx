@@ -308,7 +308,12 @@ export default function CustomerQrScannerModal({
         soundEngine.playAlert();
         setOutcome({
           kind: "ERROR",
-          message: "استجابة غير متوقعة من الخادم.",
+          message:
+  locale === "fr"
+    ? "Réponse inattendue du serveur."
+    : locale === "es"
+      ? "Respuesta inesperada del servidor."
+      : "استجابة غير متوقعة من الخادم.",
         });
         setPhase("RESULT");
       } catch {
@@ -578,7 +583,13 @@ export default function CustomerQrScannerModal({
 
     if (!activeStream) {
       setCameraState("error");
-      setCameraErrorMessage("تعذر استلام بث الكاميرا");
+      setCameraErrorMessage(
+  locale === "fr"
+    ? "Impossible de recevoir le flux de la caméra"
+    : locale === "es"
+      ? "No se pudo recibir la transmisión de la cámara"
+      : "تعذر استلام بث الكاميرا",
+);
       return;
     }
 
@@ -674,7 +685,13 @@ export default function CustomerQrScannerModal({
 
     const activeSerial = targetCard?.passSerial || customer?.passSerial;
     if (!activeSerial) {
-      setScanError("يرجى مسح QR المتجر أولاً");
+      setScanError(
+  locale === "fr"
+    ? "Veuillez d'abord scanner le QR du commerce"
+    : locale === "es"
+      ? "Por favor, escanea primero el QR del comercio"
+      : "يرجى مسح QR المتجر أولاً",
+);
       return;
     }
 
@@ -712,7 +729,13 @@ export default function CustomerQrScannerModal({
         const successPayload: SelfStampSuccessPayload = {
           isRewardUnlocked: Boolean(data.isRewardUnlocked),
           isFirstActivation: Boolean(data.isFirstActivation),
-          message: data.message || "تمت إضافة الطابع بنجاح!",
+          message:
+  data.message ||
+  (locale === "fr"
+    ? "Tampon ajouté avec succès !"
+    : locale === "es"
+      ? "¡Sello añadido con éxito!"
+      : "تمت إضافة الطابع بنجاح!"),
           customer: data.customer,
           transaction: data.transaction,
         };
@@ -736,7 +759,11 @@ export default function CustomerQrScannerModal({
           message:
             data.error ||
             data.message ||
-            "هذا الـ QR لا يخص هذا المتجر.",
+            locale === "fr"
+  ? "Ce QR code n'appartient pas à ce commerce."
+  : locale === "es"
+    ? "Este código QR no pertenece a este comercio."
+    : "هذا الـ QR لا يخص هذا المتجر.",
         });
         setPhase("RESULT");
         return;
@@ -750,7 +777,14 @@ export default function CustomerQrScannerModal({
         soundEngine.playAlert();
         setOutcome({
           kind: "WARNING",
-          message: data.message || data.error || "يرجى مراجعة الكاشير.",
+          message:
+  data.message ||
+  data.error ||
+  (locale === "fr"
+    ? "Veuillez consulter la caisse."
+    : locale === "es"
+      ? "Por favor, consulta con el cajero."
+      : "يرجى مراجعة الكاشير."),
           stamps: data.customer?.stamps,
           stampsRequired: data.customer?.stampsRequired,
         });
@@ -983,7 +1017,11 @@ export default function CustomerQrScannerModal({
                             ? "Permiso de cámara denegado. Usa los botones debajo."
                             : "تم رفض صلاحية الكاميرا. يمكنك التقاط صورة أو إدخال الكود مباشرة بالأسفل."
                         : cameraErrorMessage ||
-                          "تعذر تشغيل البث المباشر للكاميرا."}
+                          (locale === "fr"
+                            ? "Impossible de démarrer le flux direct de la caméra."
+                            : locale === "es"
+                              ? "No se pudo iniciar la transmisión en vivo de la cámara."
+                              : "تعذر تشغيل البث المباشر للكاميرا.")}
                     </p>
                     <button
                       type="button"

@@ -9,6 +9,9 @@ export async function GET(
 ) {
   try {
     const { serial } = params;
+    const langParam = req.nextUrl.searchParams.get("lang");
+    const lang: Locale =
+      langParam === "fr" || langParam === "es" ? langParam : "ar";
 
     const customer = await prisma.customer.findUnique({
       where: { passSerial: serial },
@@ -55,7 +58,14 @@ export async function GET(
 
     if (!customer) {
       return NextResponse.json(
-        { error: "بطاقة الوفاء غير موجودة" },
+        {
+          error:
+            lang === "fr"
+              ? "Carte de fidélité introuvable"
+              : lang === "es"
+                ? "Tarjeta de fidelidad no encontrada"
+                : "بطاقة الوفاء غير موجودة",
+        },
         { status: 404 }
       );
     }
@@ -82,9 +92,6 @@ export async function GET(
       }),
     ]);
 
-    const langParam = req.nextUrl.searchParams.get("lang");
-    const lang: Locale =
-      langParam === "fr" || langParam === "es" ? langParam : "ar";
     const localizedReward = getLocalizedRewardName(
       customer.merchant.rewardName,
       lang
@@ -139,19 +146,36 @@ export async function GET(
             ? `Plus qu'un seul tampon pour obtenir ${localizedReward} chez ${customer.merchant.name} !`
             : `¡Solo te falta un sello para conseguir ${localizedReward} en ${customer.merchant.name}!`;
       } else if (n.type === "CASHBACK") {
+        const isPointsMode = customer.merchant.cashbackType === "POINTS";
         title =
           lang === "fr"
-            ? "Mise à jour du Cashback ! 💰"
-            : "¡Actualización de Cashback! 💰";
-        body = n.body;
+            ? isPointsMode
+              ? "Mise à jour de vos points ! 🪙"
+              : "Mise à jour du Cashback ! 💰"
+            : isPointsMode
+              ? "¡Actualización de tus puntos! 🪙"
+              : "¡Actualización de Cashback! 💰";
+        body =
+          /[\u0600-\u06FF]/.test(n.body)
+            ? lang === "fr"
+              ? isPointsMode
+                ? "Votre solde de points a été mis à jour."
+                : "Votre solde de cashback a été mis à jour."
+              : isPointsMode
+                ? "Tu saldo de puntos ha sido actualizado."
+                : "Tu saldo de cashback ha sido actualizado."
+            : n.body;
       } else if (n.type === "RADAR") {
         title = customer.merchant.name;
+        const customRadar =
+          customer.merchant.radarMessage &&
+          !/[\u0600-\u06FF]/.test(customer.merchant.radarMessage)
+            ? customer.merchant.radarMessage
+            : null;
         body =
           lang === "fr"
-            ? customer.merchant.radarMessage ||
-              "Vous êtes à proximité ! Passez nous rendre visite."
-            : customer.merchant.radarMessage ||
-              "¡Estás cerca! Ven a visitarnos.";
+            ? customRadar || "Vous êtes à proximité ! Passez nous rendre visite."
+            : customRadar || "¡Estás cerca! Ven a visitarnos.";
       }
 
       return {
@@ -189,7 +213,7 @@ export async function GET(
     });
   } catch (error: unknown) {
     console.error("Error fetching pass data:", error);
-    const msg = error instanceof Error ? error.message : "تعذر جلب بيانات البطاقة";
+    const msg = error instanceof Error ? error.message : "Failed to fetch pass data";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

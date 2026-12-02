@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { formatStamps, roundStamps } from "@/lib/utils";
+import { getLocalizedRewardName } from "@/lib/i18n/rewards";
 import {
   formatCashbackRateDisplay,
   formatCleanNumber,
@@ -401,7 +402,7 @@ export default function WalletPassPreview({
               {labels.collectReward}
             </span>
             <span className="text-xs font-bold text-amber-300 bg-amber-400/20 px-2 py-0.5 rounded-lg border border-amber-300/30">
-              {rewardName}
+              {getLocalizedRewardName(rewardName, locale)}
             </span>
           </div>
 
