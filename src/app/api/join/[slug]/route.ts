@@ -3,7 +3,11 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { normalizeMoroccanPhone, isValidMoroccanPhone } from "@/lib/utils";
 import { getCachedMerchantPublicBySlug } from "@/lib/cache";
-import { checkJoinLookupRateLimit } from "@/lib/daily-stamp-code";
+import {
+  checkJoinLookupRateLimit,
+  ensureMerchantDailySalt,
+  verifyDailyStampCode,
+} from "@/lib/daily-stamp-code";
 import { formatCashbackWithEquivalent } from "@/lib/cashback";
 import {
   ensureCustomerIdentity,
@@ -51,6 +55,7 @@ export async function POST(
       phone,
       loyaltyType: requestedLoyaltyType,
       securityPin,
+      dailyCode,
       lang: rawLang,
     } = body;
     const lang = rawLang === "fr" || rawLang === "es" ? rawLang : "ar";
@@ -184,11 +189,41 @@ export async function POST(
         return res;
       }
 
-      const providedPin =
-        typeof securityPin === "string" ? securityPin.trim() : "";
+      const providedCode =
+        typeof dailyCode === "string" && dailyCode.trim()
+          ? dailyCode.trim()
+          : typeof securityPin === "string"
+            ? securityPin.trim()
+            : "";
 
-      if (providedPin.length > 0) {
-        // Atomic row-locked PIN check prevents parallel brute-force bypasses (Write Skew)
+      if (providedCode.length > 0) {
+        const recoverRate = checkJoinLookupRateLimit(
+          getJoinClientIp(req),
+          `${slug}:recover`
+        );
+        if (!recoverRate.allowed) {
+          return NextResponse.json(
+            {
+              existing: true,
+              locked: true,
+              minsRemaining: recoverRate.retryAfterMinutes,
+              error: `تم إجراء محاولات كثيرة. يرجى الانتظار ${recoverRate.retryAfterMinutes} دقيقة.`,
+            },
+            { status: 423 }
+          );
+        }
+
+        const merchantSaltRow = await prisma.merchant.findUnique({
+          where: { id: merchant.id },
+          select: { selfStampDailySalt: true },
+        });
+        const dailySalt = await ensureMerchantDailySalt(
+          merchant.id,
+          merchantSaltRow?.selfStampDailySalt,
+          merchant.slug
+        );
+
+        // Atomic row-locked Daily Cashier Code check prevents parallel brute-force bypasses (Write Skew)
         const pinResult = await prisma.$transaction(async (tx) => {
           await tx.$queryRaw`SELECT id FROM \`Customer\` WHERE id = ${existingCustomer.id} FOR UPDATE`;
 
@@ -196,8 +231,6 @@ export async function POST(
             where: { id: existingCustomer.id },
             select: {
               id: true,
-              securityPin: true,
-              memberCode: true,
               failedPinAttempts: true,
               pinLockedUntil: true,
               passSerial: true,
@@ -217,8 +250,7 @@ export async function POST(
             };
           }
 
-          const isMatch =
-            providedPin === locked.securityPin || providedPin === locked.memberCode;
+          const isMatch = verifyDailyStampCode(providedCode, merchant.id, dailySalt);
 
           if (isMatch) {
             await tx.customer.update({
@@ -274,7 +306,7 @@ export async function POST(
           const res = NextResponse.json({
             existing: true,
             passSerial: pinResult.passSerial,
-            message: "مرحباً بعودتك! تم تأكيد هويتك واسترجاع بطاقتك بنجاح.",
+            message: "مرحباً بعودتك! تم تأكيد الكود اليومي واسترجاع بطاقتك بنجاح.",
           });
           await setCustomerSessionCookie(
             res,
@@ -293,7 +325,7 @@ export async function POST(
               pinLockedUntil: pinResult.pinLockedUntil,
               minsRemaining: 15,
               error:
-                "تم إدخال رمز الأمان 5 مرات بشكل خاطئ. تم قفل الحساب مؤقتاً لمدة 15 دقيقة لحمايته. يمكنك طلب المساعدة من الكاشير في المحل.",
+                "تم إدخال كود اليوم 5 مرات بشكل خاطئ. تم قفل الاسترجاع مؤقتاً لمدة 15 دقيقة لحماية الحساب. يمكنك طلب المساعدة من الكاشير في المحل.",
             },
             { status: 423 }
           );
@@ -305,14 +337,14 @@ export async function POST(
               existing: true,
               requiresPin: true,
               attemptsRemaining: pinResult.attemptsRemaining,
-              error: `رمز الأمان غير صحيح. تبقى لك ${pinResult.attemptsRemaining} محاولات قبل القفل المؤقت.`,
+              error: `كود اليوم غير صحيح (تبقى لك ${pinResult.attemptsRemaining} محاولات). اطلب كود اليوم الصحيح من الكاشير.`,
             },
             { status: 401 }
           );
         }
       }
 
-      // Check lock status for empty-PIN preflight
+      // Check lock status for empty-code preflight
       if (
         existingCustomer.pinLockedUntil &&
         new Date(existingCustomer.pinLockedUntil) > new Date()
@@ -332,7 +364,7 @@ export async function POST(
         );
       }
 
-      // 3. If caller did not provide securityPin, prompt for it with privacy masking
+      // 3. If caller did not provide daily code, prompt for the store cashier daily code
       return NextResponse.json({
         existing: true,
         requiresPin: true,
@@ -343,7 +375,7 @@ export async function POST(
           5 - (existingCustomer.failedPinAttempts || 0)
         ),
         message:
-          "هذا الرقم مسجل مسبقاً. يرجى إدخال رمز الأمان (PIN) لتأكيد هويتك واسترجاع البطاقة.",
+          "هذا الرقم مسجل مسبقاً. يرجى إدخال كود اليوم (4 أرقام) من الكاشير داخل المتجر لاسترجاع البطاقة.",
       });
     }
 

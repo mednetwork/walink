@@ -238,10 +238,10 @@ export default function MultiStoreWalletShell({
     if (cleanPin.length !== 4) {
       setUnlockError(
         locale === "fr"
-          ? "Le code PIN doit contenir 4 chiffres"
+          ? "Le code du jour doit contenir 4 chiffres"
           : locale === "es"
-            ? "El código PIN debe tener 4 dígitos"
-            : "رمز الأمان يجب أن يتكون من 4 أرقام"
+            ? "El código del día debe tener 4 dígitos"
+            : "كود اليوم يجب أن يتكون من 4 أرقام"
       );
       return;
     }
@@ -255,7 +255,7 @@ export default function MultiStoreWalletShell({
         body: JSON.stringify({
           mode: "unlock",
           phone: normalized,
-          pin: cleanPin,
+          dailyCode: cleanPin,
         }),
       });
       const data = (await res.json()) as {
@@ -334,17 +334,17 @@ export default function MultiStoreWalletShell({
               </div>
               <h1 className="text-xl font-extrabold text-[#161514]">
                 {locale === "fr"
-                  ? "Accéder à vos cartes"
+                  ? "Récupérer vos cartes en boutique"
                   : locale === "es"
-                    ? "Accede a tus tarjetas"
+                    ? "Recuperar tus tarjetas en tienda"
                     : "استرجاع محفظة بطاقاتك"}
               </h1>
               <p className="text-xs text-[#161514]/70 leading-relaxed">
                 {locale === "fr"
-                  ? "Saisissez votre numéro de téléphone et votre code PIN à 4 chiffres pour afficher toutes vos cartes."
+                  ? "Saisissez votre téléphone puis demandez le code du jour (4 chiffres) au caissier d'un de vos magasins pour ouvrir toutes vos cartes."
                   : locale === "es"
-                    ? "Introduce tu teléfono y tu PIN de 4 dígitos para abrir todas tus tarjetas."
-                    : "أدخل رقم هاتفك ورمز الأمان المكون من 4 أرقام لعرض جميع بطاقاتك فوراً."}
+                    ? "Introduce tu teléfono y pide el código del día (4 dígitos) al cajero de cualquiera de tus tiendas para abrir todas tus tarjetas."
+                    : "أدخل رقم هاتفك ثم اطلب كود اليوم (4 أرقام) من الكاشير داخل أي متجر مشترك لفتح جميع بطاقاتك فوراً."}
               </p>
             </div>
 
@@ -383,15 +383,16 @@ export default function MultiStoreWalletShell({
                   className="block text-xs font-bold text-[#161514]"
                 >
                   {locale === "fr"
-                    ? "Code PIN (4 chiffres)"
+                    ? "Code du jour du caissier (4 chiffres)"
                     : locale === "es"
-                      ? "Código PIN (4 dígitos)"
-                      : "رمز الأمان (4 أرقام)"}
+                      ? "Código del día en caja (4 dígitos)"
+                      : "كود اليوم من الكاشير (4 أرقام)"}
                 </label>
                 <input
                   id="wallet-unlock-pin"
-                  type="password"
+                  type="text"
                   inputMode="numeric"
+                  autoComplete="one-time-code"
                   dir="ltr"
                   required
                   maxLength={4}
@@ -401,7 +402,7 @@ export default function MultiStoreWalletShell({
                     if (unlockError) setUnlockError(null);
                   }}
                   placeholder="••••"
-                  className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-center tracking-[0.5em] text-base font-mono text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-center tracking-[0.5em] text-base font-mono text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none tabular-nums"
                 />
               </div>
 

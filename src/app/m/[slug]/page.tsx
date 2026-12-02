@@ -15,6 +15,7 @@ import {
 import { formatBillingMonth } from "@/lib/pricing";
 import {
   computeDailyStampCode,
+  ensureMerchantDailySalt,
   formatMoroccoDateLabel,
   getMoroccoDateKey,
   getUpcomingDailyCodes,
@@ -187,33 +188,38 @@ export default async function MerchantDashboardPage({ params }: MerchantPageProp
   const monthlyPointsUsed = pointUsageAgg?._sum.points ?? 0;
 
   const resolvedStampMethod = normalizeStampMethod(merchant.stampMethod);
-  const canSeeDailyCode =
+  const ensuredDailySalt = isSessionValid
+    ? await ensureMerchantDailySalt(
+        merchant.id,
+        merchant.selfStampDailySalt,
+        merchant.slug
+      )
+    : null;
+  const canSeeSelfStampQr =
     isSessionValid &&
     resolvedStampMethod === "CUSTOMER_QR" &&
-    Boolean(merchant.selfStampToken) &&
-    Boolean(merchant.selfStampDailySalt);
+    Boolean(merchant.selfStampToken);
 
-  const todayDailyCode =
-    canSeeDailyCode && merchant.selfStampDailySalt
-      ? computeDailyStampCode(
-          merchant.id,
-          merchant.selfStampDailySalt,
-          getMoroccoDateKey(now)
-        )
-      : null;
+  const todayDailyCode = ensuredDailySalt
+    ? computeDailyStampCode(
+        merchant.id,
+        ensuredDailySalt,
+        getMoroccoDateKey(now)
+      )
+    : null;
 
-  const todayDateLabel = canSeeDailyCode
+  const todayDateLabel = ensuredDailySalt
     ? formatMoroccoDateLabel(getMoroccoDateKey(now))
     : null;
 
   const selfStampUrl =
-    canSeeDailyCode && sessionRole === "OWNER" && merchant.selfStampToken
+    canSeeSelfStampQr && sessionRole === "OWNER" && merchant.selfStampToken
       ? getSelfStampUrl(merchant.slug, merchant.selfStampToken)
       : null;
 
   const weekDailyCodes =
-    canSeeDailyCode && sessionRole === "OWNER" && merchant.selfStampDailySalt
-      ? getUpcomingDailyCodes(merchant.id, merchant.selfStampDailySalt, 7, now)
+    ensuredDailySalt && sessionRole === "OWNER"
+      ? getUpcomingDailyCodes(merchant.id, ensuredDailySalt, 7, now)
       : [];
 
   // Serialize dates for Client Component (never send raw owner PIN, daily salt, or unauthorized data)

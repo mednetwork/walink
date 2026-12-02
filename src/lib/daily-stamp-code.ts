@@ -1,4 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import prisma from "@/lib/prisma";
+import { invalidateMerchantCache } from "@/lib/cache";
 
 export const MOROCCO_TIMEZONE = "Africa/Casablanca";
 export const VALID_STAMP_METHODS = ["MERCHANT_SCAN", "CUSTOMER_QR"] as const;
@@ -29,6 +31,37 @@ function getDailyCodeMasterSecret(): string {
  */
 export function generateSelfStampSecret(byteLength = 8): string {
   return randomBytes(byteLength).toString("hex");
+}
+
+/**
+ * Race-free helper to guarantee every store has an immutable daily salt for cashier recovery codes.
+ * Returns immediately with 0 DB queries when existingSalt is already populated.
+ */
+export async function ensureMerchantDailySalt(
+  merchantId: string,
+  existingSalt?: string | null,
+  slug?: string | null
+): Promise<string> {
+  if (typeof existingSalt === "string" && existingSalt.trim().length > 0) {
+    return existingSalt.trim();
+  }
+
+  const generated = generateSelfStampSecret(8);
+  await prisma.merchant.updateMany({
+    where: {
+      id: merchantId,
+      OR: [{ selfStampDailySalt: null }, { selfStampDailySalt: "" }],
+    },
+    data: { selfStampDailySalt: generated },
+  });
+
+  const persisted = await prisma.merchant.findUnique({
+    where: { id: merchantId },
+    select: { selfStampDailySalt: true },
+  });
+
+  invalidateMerchantCache(slug);
+  return persisted?.selfStampDailySalt?.trim() || generated;
 }
 
 /**

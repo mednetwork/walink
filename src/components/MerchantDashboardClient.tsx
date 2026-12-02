@@ -337,7 +337,6 @@ export default function MerchantDashboardClient({
   const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
   const [newCustName, setNewCustName] = useState("");
   const [newCustPhone, setNewCustPhone] = useState("");
-  const [newCustPin, setNewCustPin] = useState("");
   const [newCustLoyaltyType, setNewCustLoyaltyType] = useState<"STAMPS" | "CASHBACK">(
     merchant.loyaltyMode === "CASHBACK" ? "CASHBACK" : "STAMPS"
   );
@@ -629,7 +628,6 @@ export default function MerchantDashboardClient({
           name: newCustName.trim(),
           phone: newCustPhone.trim(),
           loyaltyType: newCustLoyaltyType,
-          securityPin: newCustPin.trim() || undefined,
         }),
       });
 
@@ -654,7 +652,6 @@ export default function MerchantDashboardClient({
         rewardsRedeemed: 0,
         lastVisitAt: new Date(),
         isActivated: true,
-        securityPin: newCustPin.trim() || undefined,
       };
 
       setCustomers((prev) => [createdCustomer, ...prev]);
@@ -680,7 +677,6 @@ export default function MerchantDashboardClient({
       setIsAddCustomerOpen(false);
       setNewCustName("");
       setNewCustPhone("");
-      setNewCustPin("");
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "حدث خطأ أثناء إضافة الزبون";
       setAddCustomerError(msg);
@@ -706,100 +702,6 @@ export default function MerchantDashboardClient({
   // Tab 2 (CRM) Search & Filter
   const [crmSearch, setCrmSearch] = useState("");
   const [crmFilter, setCrmFilter] = useState<"ALL" | "VIP" | "ACTIVE" | "QUIET">("ALL");
-
-  // Cashier PIN Reset & Account Security Modal State
-  const [pinResetModal, setPinResetModal] = useState<{
-    isOpen: boolean;
-    customer: CustomerData | null;
-    newPin: string;
-    isSubmitting: boolean;
-    error: string | null;
-    success: string | null;
-  }>({
-    isOpen: false,
-    customer: null,
-    newPin: "",
-    isSubmitting: false,
-    error: null,
-    success: null,
-  });
-
-  const handleOpenPinReset = (cust: CustomerData) => {
-    setPinResetModal({
-      isOpen: true,
-      customer: cust,
-      newPin: "",
-      isSubmitting: false,
-      error: null,
-      success: null,
-    });
-  };
-
-  const handleResetPinSubmit = async () => {
-    if (!pinResetModal.customer) return;
-    if (!/^\d{4}$/.test(pinResetModal.newPin.trim())) {
-      setPinResetModal((prev) => ({
-        ...prev,
-        error:
-          locale === "ar"
-            ? "رمز PIN يجب أن يتكون من 4 أرقام حصراً (مثال: 1234)"
-            : locale === "fr"
-              ? "Le PIN doit être composé de 4 chiffres (ex: 1234)"
-              : "El PIN debe tener 4 dígitos (ej: 1234)",
-      }));
-      return;
-    }
-    setPinResetModal((prev) => ({ ...prev, isSubmitting: true, error: null }));
-    try {
-      const res = await fetch(`/api/m/${merchant.slug}/customers/security`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customerId: pinResetModal.customer.id,
-          action: "RESET_PIN",
-          newPin: pinResetModal.newPin.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to reset PIN");
-      }
-      setCustomers((prev) =>
-        prev.map((c) =>
-          c.id === pinResetModal.customer?.id
-            ? {
-              ...c,
-              securityPin: data.customer.securityPin,
-              failedPinAttempts: 0,
-              pinLockedUntil: null,
-            }
-            : c
-        )
-      );
-      setPinResetModal((prev) => ({
-        ...prev,
-        isSubmitting: false,
-        success:
-          data.message ||
-          (locale === "ar"
-            ? "تم تعيين رمز PIN بنجاح!"
-            : "Code PIN mis à jour avec succès !"),
-      }));
-      setTimeout(() => {
-        setPinResetModal({
-          isOpen: false,
-          customer: null,
-          newPin: "",
-          isSubmitting: false,
-          error: null,
-          success: null,
-        });
-      }, 1500);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "حدث خطأ";
-      setPinResetModal((prev) => ({ ...prev, isSubmitting: false, error: msg }));
-    }
-  };
 
   const handleUnlockCustomer = async (cust: CustomerData) => {
     try {
@@ -2978,28 +2880,43 @@ export default function MerchantDashboardClient({
               </div>
             </div>
 
-            {/* Daily 4-Digit Self-Stamp Code Card (CUSTOMER_QR mode, unlocked session only) */}
-            {merchant.stampMethod === "CUSTOMER_QR" && merchant.todayDailyCode && (
+            {/* Daily 4-Digit Cashier Code Card (All stores after PIN login) */}
+            {merchant.todayDailyCode && (
               <div className="p-4 rounded-2xl bg-[#161514] text-white border border-[#161514] shadow-md space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-1.5">
                       <KeyRound className="w-4 h-4 text-[#FA7F3B]" />
                       <span className="text-xs font-extrabold text-white">
-                        {locale === "fr"
-                          ? "Code du jour pour ajouter un tampon"
-                          : locale === "es"
-                            ? "Código del día para añadir sello"
-                            : "كود اليوم لإضافة الطوابع"}
+                        {merchant.stampMethod === "CUSTOMER_QR"
+                          ? locale === "fr"
+                            ? "Code du jour (tampons & récupération)"
+                            : locale === "es"
+                              ? "Código del día (sellos y recuperación)"
+                              : "كود اليوم (للطوابع واسترجاع البطاقات)"
+                          : locale === "fr"
+                            ? "Code du jour pour récupérer une carte"
+                            : locale === "es"
+                              ? "Código del día para recuperar tarjeta"
+                              : "كود اليوم لاسترجاع بطاقات الزبائن"}
                       </span>
                     </div>
                     <span className="text-[11px] text-white/65 block mt-0.5 tabular-nums">
-                      {merchant.todayDateLabel || ""} •{" "}
-                      {locale === "fr"
-                        ? `Verrouillage ${merchant.selfStampCooldownHours || 12}h`
-                        : locale === "es"
-                          ? `Bloqueo ${merchant.selfStampCooldownHours || 12}h`
-                          : `قفل التكرار كل ${merchant.selfStampCooldownHours || 12} ساعة`}
+                      {merchant.stampMethod === "CUSTOMER_QR"
+                        ? `${merchant.todayDateLabel || ""} • ${
+                            locale === "fr"
+                              ? `Verrouillage ${merchant.selfStampCooldownHours || 12}h`
+                              : locale === "es"
+                                ? `Bloqueo ${merchant.selfStampCooldownHours || 12}h`
+                                : `قفل التكرار كل ${merchant.selfStampCooldownHours || 12} ساعة`
+                          }`
+                        : `${merchant.todayDateLabel || ""} • ${
+                            locale === "fr"
+                              ? "À communiquer au client en boutique pour récupérer sa carte"
+                              : locale === "es"
+                                ? "Comparte este código en tienda si el cliente perdió su tarjeta"
+                                : "اعطِ هذا الكود للزبون داخل المتجر عند استرجاع بطاقته"
+                          }`}
                     </span>
                   </div>
 
@@ -3057,20 +2974,22 @@ export default function MerchantDashboardClient({
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadStoreSelfStampQr()}
-                      className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-[#EFEAE4] text-[#161514] text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5 text-[#DA5004]" />
-                      <span>
-                        {locale === "fr"
-                          ? "Télécharger QR Unifié"
-                          : locale === "es"
-                            ? "Descargar QR Unificado"
-                            : "تنزيل QR الكاونتر الموحّد"}
-                      </span>
-                    </button>
+                    {merchant.stampMethod === "CUSTOMER_QR" && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadStoreSelfStampQr()}
+                        className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-[#EFEAE4] text-[#161514] text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#DA5004]" />
+                        <span>
+                          {locale === "fr"
+                            ? "Télécharger QR Unifié"
+                            : locale === "es"
+                              ? "Descargar QR Unificado"
+                              : "تنزيل QR الكاونتر الموحّد"}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -3372,27 +3291,22 @@ export default function MerchantDashboardClient({
                       {/* Quick Cashier Actions Row */}
                       <div className="flex items-center justify-between pt-2 border-t border-[#FAF7F2] gap-2 flex-wrap">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          {/* Security PIN Badge & Cashier Reset Action */}
-                          <button
-                            type="button"
-                            onClick={() => handleOpenPinReset(c)}
-                            className="px-2.5 py-1 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/15 text-[#161514] text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer"
-                            title="إدارة أو تغيير رمز PIN"
-                          >
-                            <KeyRound className="w-3.5 h-3.5 text-[#DA5004]" />
-                            <span>PIN: <strong className="font-mono">{c.securityPin || c.memberCode}</strong></span>
-                          </button>
-
-                          {/* Instant Account Unlock Action */}
+                          {/* Instant Account Unlock Action (shown only while customer recovery is locked) */}
                           {isLocked && (
                             <button
                               type="button"
                               onClick={() => handleUnlockCustomer(c)}
-                              className="px-2.5 py-1 rounded-xl bg-red-100 hover:bg-red-200 border border-red-300 text-red-800 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
-                              title="إلغاء قفل الحساب فوراً"
+                              className="min-h-[44px] px-3 py-1 rounded-xl bg-red-100 hover:bg-red-200 border border-red-300 text-red-800 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                              title="إلغاء قفل استرجاع الحساب فوراً"
                             >
                               <Unlock className="w-3.5 h-3.5 text-red-600" />
-                              <span>{locale === "ar" ? "فك القفل" : "Débloquer"}</span>
+                              <span>
+                                {locale === "fr"
+                                  ? "Débloquer"
+                                  : locale === "es"
+                                    ? "Desbloquear"
+                                    : "🔓 فك القفل"}
+                              </span>
                             </button>
                           )}
                         </div>
@@ -5656,155 +5570,6 @@ export default function MerchantDashboardClient({
         </div>
       )}
 
-      {/* Cashier PIN Reset Modal */}
-      {pinResetModal.isOpen && pinResetModal.customer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div
-            dir={isRTL ? "rtl" : "ltr"}
-            className="relative w-full max-w-sm bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-6 text-[#161514] space-y-4"
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-[#161514]/10">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-[#F85B04]/10 text-[#DA5004] flex items-center justify-center">
-                  <KeyRound className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-sm text-[#161514]">
-                    {locale === "ar"
-                      ? "إدارة رمز الأمان (PIN) للزبون"
-                      : "Gestion du code PIN client"}
-                  </h3>
-                  <span className="text-[10px] text-[#161514]/65 block">
-                    {pinResetModal.customer.name} (#{pinResetModal.customer.memberCode})
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setPinResetModal({
-                    isOpen: false,
-                    customer: null,
-                    newPin: "",
-                    isSubmitting: false,
-                    error: null,
-                    success: null,
-                  })
-                }
-                className="p-1.5 rounded-xl hover:bg-[#EFEAE4] text-[#161514]/65"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {pinResetModal.error && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
-                {pinResetModal.error}
-              </div>
-            )}
-
-            {pinResetModal.success && (
-              <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-700 text-xs font-semibold flex items-center gap-1.5">
-                <Check className="w-4 h-4 text-green-600" />
-                <span>{pinResetModal.success}</span>
-              </div>
-            )}
-
-            <div className="p-3 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 space-y-1.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-[#161514]/65">
-                  {locale === "ar" ? "الرمز الحالي المسجل:" : "Code PIN actuel :"}
-                </span>
-                <span className="font-mono font-bold text-sm bg-white px-2 py-0.5 rounded border border-[#161514]/15">
-                  {pinResetModal.customer.securityPin || pinResetModal.customer.memberCode}
-                </span>
-              </div>
-              <span className="text-[10px] text-[#161514]/65 block">
-                {locale === "ar"
-                  ? "يستخدم الزبون هذا الرمز لاسترجاع بطاقته إذا غير هاتفه أو حذفها."
-                  : "Le client utilise ce code pour récupérer son pass en cas de perte."}
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-[#161514] flex items-center justify-between">
-                <span>
-                  {locale === "ar"
-                    ? "تعيين رمز PIN جديد (4 أرقام):"
-                    : "Nouveau PIN (4 chiffres) :"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const rnd = Math.floor(1000 + Math.random() * 9000).toString();
-                    setPinResetModal((prev) => ({ ...prev, newPin: rnd }));
-                  }}
-                  className="text-[10px] text-[#DA5004] font-bold hover:underline cursor-pointer"
-                >
-                  {locale === "ar" ? "توليد عشوائي 🎲" : "Générer aléatoire 🎲"}
-                </button>
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={4}
-                value={pinResetModal.newPin}
-                onChange={(e) =>
-                  setPinResetModal((prev) => ({
-                    ...prev,
-                    newPin: e.target.value.replace(/\D/g, "").slice(0, 4),
-                  }))
-                }
-                placeholder="••••"
-                className="w-full px-4 py-2.5 rounded-xl bg-white border-2 border-[#161514]/15 focus:border-[#F85B04] text-center text-xl font-mono font-bold tracking-widest text-[#161514]"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() =>
-                  setPinResetModal({
-                    isOpen: false,
-                    customer: null,
-                    newPin: "",
-                    isSubmitting: false,
-                    error: null,
-                    success: null,
-                  })
-                }
-                className="flex-1 py-2.5 px-4 rounded-xl border border-[#161514]/15 text-xs font-bold text-[#161514]/65 hover:bg-[#EFEAE4] transition"
-              >
-                {locale === "ar" ? "إلغاء" : "Annuler"}
-              </button>
-              <button
-                type="button"
-                onClick={handleResetPinSubmit}
-                disabled={
-                  pinResetModal.isSubmitting ||
-                  pinResetModal.newPin.length !== 4
-                }
-                className="flex-2 py-2.5 px-4 rounded-xl bg-[#F85B04] hover:bg-[#E25102] text-white text-xs font-bold shadow-sm transition flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                {pinResetModal.isSubmitting ? (
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <>
-                    <span>
-                      {locale === "ar"
-                        ? "حفظ رمز PIN الجديد"
-                        : "Enregistrer PIN"}
-                    </span>
-                    <Check className="w-4 h-4" />
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* iOS Safari Home Screen Visual Guide Modal */}
       {showIOSInstallGuide && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
@@ -6180,21 +5945,6 @@ export default function MerchantDashboardClient({
                     <span>{locale === "ar" ? "كاش باك" : "Cashback"}</span>
                   </button>
                 </div>
-              </div>
-
-              {/* Optional PIN */}
-              <div>
-                <label className="block text-xs font-bold text-[#161514] mb-1">
-                  {locale === "ar" ? "رمز PIN (اختياري 4 أرقام)" : "Code PIN (optionnel 4 chiffres)"}
-                </label>
-                <input
-                  type="password"
-                  maxLength={4}
-                  value={newCustPin}
-                  onChange={(e) => setNewCustPin(e.target.value.replace(/\D/g, ""))}
-                  placeholder="••••"
-                  className="w-full bg-[#EFEAE4] border-2 border-[#161514]/10 focus:border-[#F85B04] rounded-xl px-3.5 py-2 text-center text-sm font-mono tracking-widest text-[#161514] outline-none transition"
-                />
               </div>
 
               {/* Error Message */}

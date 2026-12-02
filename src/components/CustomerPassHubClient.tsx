@@ -23,7 +23,6 @@ import {
   Coins,
   Copy,
   ShieldCheck,
-  KeyRound,
   Lock,
   Camera,
   CreditCard,
@@ -602,89 +601,6 @@ export default function CustomerPassHubClient({
     "Notification" in window &&
     Notification.permission === "granted"
   );
-
-  // Card Security & Recovery State
-  const [isPinChangeModalOpen, setIsPinChangeModalOpen] = useState(false);
-  const [oldPinInput, setOldPinInput] = useState("");
-  const [newPinInput, setNewPinInput] = useState("");
-  const [confirmPinInput, setConfirmPinInput] = useState("");
-  const [pinChangeError, setPinChangeError] = useState<string | null>(null);
-  const [pinChangeSuccess, setPinChangeSuccess] = useState<string | null>(null);
-  const [isSavingPin, setIsSavingPin] = useState(false);
-  const [currentSecurityPin, setCurrentSecurityPin] = useState(
-    customer.securityPin || customer.memberCode
-  );
-
-  const handleSavePin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPinChangeError(null);
-    setPinChangeSuccess(null);
-
-    if (!newPinInput || !/^\d{4}$/.test(newPinInput.trim())) {
-      setPinChangeError(
-        locale === "ar"
-          ? "رمز PIN الجديد يجب أن يتكون من 4 أرقام حصراً (مثال: 1234)"
-          : locale === "fr"
-            ? "Le nouveau PIN doit comporter 4 chiffres (ex: 1234)"
-            : "El nuevo PIN debe tener 4 dígitos (ej: 1234)"
-      );
-      return;
-    }
-
-    if (newPinInput.trim() !== confirmPinInput.trim()) {
-      setPinChangeError(
-        locale === "ar"
-          ? "تأكيد الرمز غير متطابق"
-          : locale === "fr"
-            ? "Les codes PIN ne correspondent pas"
-            : "Los códigos PIN no coinciden"
-      );
-      return;
-    }
-
-    setIsSavingPin(true);
-
-    try {
-      const res = await fetch(`/api/pass/${customer.passSerial}/pin`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          oldPin: oldPinInput.trim() || undefined,
-          newPin: newPinInput.trim(),
-        }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.error || "فشل تغيير الرمز");
-      }
-
-      const updatedPin = data.securityPin || newPinInput.trim();
-      setCurrentSecurityPin(updatedPin);
-      setCustomer((prev) => ({ ...prev, securityPin: updatedPin }));
-      setPinChangeSuccess(
-        data.message ||
-        (locale === "ar"
-          ? "تم تحديث رمز PIN بنجاح!"
-          : locale === "fr"
-            ? "Code PIN mis à jour avec succès !"
-            : "¡PIN actualizado con éxito!")
-      );
-      setTimeout(() => {
-        setIsPinChangeModalOpen(false);
-        setOldPinInput("");
-        setNewPinInput("");
-        setConfirmPinInput("");
-        setPinChangeSuccess(null);
-      }, 1500);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "حدث خطأ أثناء حفظ الرمز";
-      setPinChangeError(msg);
-    } finally {
-      setIsSavingPin(false);
-    }
-  };
 
   // Home Screen PWA Installation State (iPhone & Android)
   const [isAndroid, setIsAndroid] = useState(false);
@@ -2321,83 +2237,47 @@ export default function CustomerPassHubClient({
           </div>
 
           <div className="p-3 rounded-xl bg-[#EFEAE4] border border-[#161514]/10 space-y-2 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-[#161514]/65 text-[11px]">
-                {locale === "ar"
-                  ? "رمز استرجاع البطاقة (PIN):"
-                  : locale === "fr"
-                    ? "Code PIN de récupération :"
-                    : "Código PIN de recuperación:"}
-              </span>
-              <span className="font-mono font-bold text-[#161514] tracking-widest text-sm bg-white px-2.5 py-0.5 rounded-lg border border-[#161514]/10">
-                {currentSecurityPin}
-              </span>
-            </div>
-            <p className="text-[11px] text-[#161514]/65 leading-snug">
-              {currentSecurityPin === customer.memberCode
-                ? locale === "ar"
-                  ? `💡 رمز الأمان الافتراضي هو كود عضويتك (#${customer.memberCode}). يُستخدم لاسترجاع بطاقتك فوراً في حال تغيير هاتفك أو مسح البطاقة.`
-                  : locale === "fr"
-                    ? `💡 Votre code PIN par défaut est votre code membre (#${customer.memberCode}). Il sert à récupérer votre pass à tout moment.`
-                    : `💡 Tu código PIN por defecto es tu código de socio (#${customer.memberCode}).`
-                : locale === "ar"
-                  ? "🔐 تم تفعيل رمز أمان PIN مخصص لحماية رصيدك وبطاقتك من أي محاولة استرجاع غير مصرح بها."
-                  : locale === "fr"
-                    ? "🔐 Votre pass est protégé par un code PIN personnalisé."
-                    : "🔐 Tu tarjeta está protegida con un código PIN personalizado."}
+            <p className="text-[11px] text-[#161514]/80 leading-relaxed">
+              {locale === "fr"
+                ? "💡 Si vous changez de téléphone ou supprimez votre carte, passez simplement en boutique et demandez le code du jour au caissier pour tout récupérer."
+                : locale === "es"
+                  ? "💡 Si cambias de teléfono o pierdes tu tarjeta, acude a cualquier tienda asociada y pide el código del día en caja para recuperarla al instante."
+                  : "💡 إذا غيرت هاتفك أو حذفت البطاقة، يكفي زيارة المتجر وإدخال رقم هاتفك مع كود اليوم من الكاشير لاسترجاع جميع بطاقاتك فوراً."}
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+          <div className="pt-1">
             {/* WhatsApp 1-tap personal backup button */}
             <a
               href={`https://wa.me/?text=${encodeURIComponent(
-                locale === "ar"
-                  ? `🔐 رابط بطاقة الولاء الخاصة بي في ${merchant.name}:\n${typeof window !== "undefined"
+                locale === "fr"
+                  ? `🔐 Lien de mon pass fidélité chez ${merchant.name} :\n${typeof window !== "undefined"
                     ? window.location.href
                     : `https://wclient.walink.ma/pass/${customer.passSerial}`
-                  }\n\n💡 رمز الاسترجاع (PIN): ${currentSecurityPin}`
-                  : `🔐 Lien de mon pass fidélité chez ${merchant.name} :\n${typeof window !== "undefined"
-                    ? window.location.href
-                    : `https://wclient.walink.ma/pass/${customer.passSerial}`
-                  }\n\n💡 Code PIN de récupération : ${currentSecurityPin}`
+                  }`
+                  : locale === "es"
+                    ? `🔐 Enlace de mi tarjeta de fidelidad en ${merchant.name}:\n${typeof window !== "undefined"
+                      ? window.location.href
+                      : `https://wclient.walink.ma/pass/${customer.passSerial}`
+                    }`
+                    : `🔐 رابط بطاقة الولاء الخاصة بي في ${merchant.name}:\n${typeof window !== "undefined"
+                      ? window.location.href
+                      : `https://wclient.walink.ma/pass/${customer.passSerial}`
+                    }`
               )}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full py-2.5 px-3 rounded-xl bg-[#25D366]/10 hover:bg-[#25D366]/20 border border-[#25D366]/30 text-[#075E54] text-xs font-bold flex items-center justify-center gap-2 transition"
+              className="w-full min-h-[44px] py-2.5 px-3 rounded-xl bg-[#25D366]/10 hover:bg-[#25D366]/20 border border-[#25D366]/30 text-[#075E54] text-xs font-bold flex items-center justify-center gap-2 transition"
             >
               <Smartphone className="w-3.5 h-3.5" />
               <span>
-                {locale === "ar"
-                  ? "📲 حفظ الرابط في واتسابي"
-                  : locale === "fr"
-                    ? "📲 Sauvegarder sur WhatsApp"
-                    : "📲 Guardar en WhatsApp"}
+                {locale === "fr"
+                  ? "📲 Sauvegarder le lien sur WhatsApp"
+                  : locale === "es"
+                    ? "📲 Guardar enlace en WhatsApp"
+                    : "📲 حفظ رابط بطاقتي في واتسابي"}
               </span>
             </a>
-
-            {/* Change PIN button */}
-            <button
-              type="button"
-              onClick={() => {
-                setOldPinInput("");
-                setNewPinInput("");
-                setConfirmPinInput("");
-                setPinChangeError(null);
-                setPinChangeSuccess(null);
-                setIsPinChangeModalOpen(true);
-              }}
-              className="w-full py-2.5 px-3 rounded-xl bg-[#F85B04]/10 hover:bg-[#F85B04]/20 border border-[#F85B04]/30 text-[#DA5004] text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>
-                {locale === "ar"
-                  ? "تغيير رمز PIN"
-                  : locale === "fr"
-                    ? "Modifier le code PIN"
-                    : "Cambiar código PIN"}
-              </span>
-            </button>
           </div>
         </div>
 
@@ -2706,144 +2586,6 @@ export default function CustomerPassHubClient({
             >
               إغلاق
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* Change PIN Modal */}
-      {isPinChangeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div
-            dir={isRTL ? "rtl" : "ltr"}
-            className="relative w-full max-w-sm bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-6 text-[#161514] space-y-4"
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-[#161514]/10">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-[#F85B04]/10 text-[#DA5004] flex items-center justify-center">
-                  <KeyRound className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-sm text-[#161514]">
-                    {locale === "ar"
-                      ? "تغيير رمز أمان البطاقة (PIN)"
-                      : locale === "fr"
-                        ? "Modifier le code PIN"
-                        : "Cambiar código PIN"}
-                  </h3>
-                  <span className="text-[10px] text-[#161514]/65 block">
-                    {merchant.name} • Walink Security
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsPinChangeModalOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-[#EFEAE4] text-[#161514]/65"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {pinChangeError && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
-                {pinChangeError}
-              </div>
-            )}
-
-            {pinChangeSuccess && (
-              <div className="p-3 rounded-xl bg-green-50 border border-green-200 text-green-700 text-xs font-semibold flex items-center gap-1.5">
-                <Check className="w-4 h-4 text-green-600" />
-                <span>{pinChangeSuccess}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSavePin} className="space-y-3.5">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-[#161514] block">
-                  {locale === "ar"
-                    ? "رمز الأمان الحالي (أو كود العضوية):"
-                    : "Code PIN actuel (ou code membre) :"}
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  maxLength={4}
-                  value={oldPinInput}
-                  onChange={(e) => setOldPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                  placeholder={`الافتراضي: ${customer.memberCode}`}
-                  className="w-full px-4 py-2.5 rounded-xl bg-[#EFEAE4] border border-[#161514]/15 text-[#161514] placeholder-[#161514]/45 focus:bg-white focus:outline-none focus:border-[#F85B04] text-base font-mono tracking-widest min-h-[44px]"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-[#161514] block">
-                  {locale === "ar"
-                    ? "رمز الأمان الجديد (4 أرقام):"
-                    : "Nouveau code PIN (4 chiffres) :"}
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  maxLength={4}
-                  required
-                  value={newPinInput}
-                  onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                  placeholder="••••"
-                  className="w-full px-4 py-2.5 rounded-xl bg-white border border-[#161514]/15 text-[#161514] placeholder-[#161514]/45 focus:outline-none focus:border-[#F85B04] text-base font-mono tracking-widest min-h-[44px] text-center text-lg font-bold"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-[#161514] block">
-                  {locale === "ar"
-                    ? "تأكيد الرمز الجديد:"
-                    : "Confirmer le nouveau code PIN :"}
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  maxLength={4}
-                  required
-                  value={confirmPinInput}
-                  onChange={(e) => setConfirmPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                  placeholder="••••"
-                  className="w-full px-4 py-2.5 rounded-xl bg-white border border-[#161514]/15 text-[#161514] placeholder-[#161514]/45 focus:outline-none focus:border-[#F85B04] text-base font-mono tracking-widest min-h-[44px] text-center text-lg font-bold"
-                />
-              </div>
-
-              <p className="text-[10px] text-[#161514]/65 leading-snug">
-                {locale === "ar"
-                  ? "احفظ هذا الرمز جيداً. ستطلبه المنصة عند استرجاع بطاقتك على أي هاتف جديد لحماية رصيد مكافآتك."
-                  : "Gardez ce code précieusement. Il vous sera demandé pour récupérer votre carte."}
-              </p>
-
-              <div className="flex items-center gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsPinChangeModalOpen(false)}
-                  className="flex-1 py-2.5 px-4 rounded-xl border border-[#161514]/15 text-xs font-bold text-[#161514]/65 hover:bg-[#EFEAE4] transition"
-                >
-                  {locale === "ar" ? "إلغاء" : "Annuler"}
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingPin || newPinInput.length !== 4}
-                  className="flex-2 py-2.5 px-4 rounded-xl bg-[#F85B04] hover:bg-[#E25102] text-white text-xs font-bold shadow-sm transition flex items-center justify-center gap-1.5 disabled:opacity-50"
-                >
-                  {isSavingPin ? (
-                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  ) : (
-                    <>
-                      <span>{locale === "ar" ? "حفظ رمز PIN" : "Enregistrer"}</span>
-                      <Check className="w-4 h-4" />
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

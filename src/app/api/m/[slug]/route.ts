@@ -12,6 +12,7 @@ import {
 import { formatBillingMonth } from "@/lib/pricing";
 import {
   computeDailyStampCode,
+  ensureMerchantDailySalt,
   formatMoroccoDateLabel,
   getMoroccoDateKey,
   getUpcomingDailyCodes,
@@ -125,32 +126,30 @@ export async function GET(
     const monthlyPointsUsed = pointAgg?._sum.points ?? 0;
 
     const resolvedStampMethod = normalizeStampMethod(merchant.stampMethod);
-    const canSeeDailyCode =
-      resolvedStampMethod === "CUSTOMER_QR" &&
-      Boolean(merchant.selfStampToken) &&
-      Boolean(merchant.selfStampDailySalt);
+    const ensuredDailySalt = await ensureMerchantDailySalt(
+      merchant.id,
+      merchant.selfStampDailySalt,
+      merchant.slug
+    );
+    const canSeeSelfStampQr =
+      resolvedStampMethod === "CUSTOMER_QR" && Boolean(merchant.selfStampToken);
 
-    const todayDailyCode =
-      canSeeDailyCode && merchant.selfStampDailySalt
-        ? computeDailyStampCode(
-            merchant.id,
-            merchant.selfStampDailySalt,
-            getMoroccoDateKey(now)
-          )
-        : null;
+    const todayDailyCode = computeDailyStampCode(
+      merchant.id,
+      ensuredDailySalt,
+      getMoroccoDateKey(now)
+    );
 
-    const todayDateLabel = canSeeDailyCode
-      ? formatMoroccoDateLabel(getMoroccoDateKey(now))
-      : null;
+    const todayDateLabel = formatMoroccoDateLabel(getMoroccoDateKey(now));
 
     const selfStampUrl =
-      canSeeDailyCode && session.role === "OWNER" && merchant.selfStampToken
+      canSeeSelfStampQr && session.role === "OWNER" && merchant.selfStampToken
         ? getSelfStampUrl(merchant.slug, merchant.selfStampToken)
         : null;
 
     const weekDailyCodes =
-      canSeeDailyCode && session.role === "OWNER" && merchant.selfStampDailySalt
-        ? getUpcomingDailyCodes(merchant.id, merchant.selfStampDailySalt, 7, now)
+      session.role === "OWNER"
+        ? getUpcomingDailyCodes(merchant.id, ensuredDailySalt, 7, now)
         : [];
 
     return NextResponse.json({

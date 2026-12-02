@@ -157,8 +157,7 @@ export async function POST(req: NextRequest) {
     );
     const generatedSelfStampToken =
       resolvedStampMethod === "CUSTOMER_QR" ? generateSelfStampSecret(8) : null;
-    const generatedSelfStampSalt =
-      resolvedStampMethod === "CUSTOMER_QR" ? generateSelfStampSecret(8) : null;
+    const generatedSelfStampSalt = generateSelfStampSecret(8);
 
     const { merchant, assignedStand } = await prisma.$transaction(async (tx) => {
       // Check slug collision inside transaction

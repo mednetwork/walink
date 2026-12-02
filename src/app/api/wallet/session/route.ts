@@ -1,4 +1,3 @@
-import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import {
@@ -8,24 +7,27 @@ import {
   loadCustomerWalletPayload,
   setCustomerSessionCookie,
 } from "@/lib/customer-session";
+import {
+  checkJoinLookupRateLimit,
+  ensureMerchantDailySalt,
+  verifyDailyStampCode,
+} from "@/lib/daily-stamp-code";
 import { isValidMoroccanPhone, normalizeMoroccanPhone } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
 interface LockedCustomerPinRow {
   id: string;
-  securityPin: string;
   failedPinAttempts: number;
   pinLockedUntil: Date | string | null;
 }
 
-function timingSafePinMatch(expected: string, provided: string): boolean {
-  const a = Buffer.from(expected, "utf8");
-  const b = Buffer.from(provided, "utf8");
-  if (a.length !== b.length) {
-    return false;
+function getClientIp(req: NextRequest): string {
+  const fwd = req.headers.get("x-forwarded-for");
+  if (fwd) {
+    return fwd.split(",")[0]?.trim() || "unknown";
   }
-  return crypto.timingSafeEqual(a, b);
+  return req.headers.get("x-real-ip")?.trim() || "unknown";
 }
 
 export async function POST(req: NextRequest) {
@@ -35,6 +37,7 @@ export async function POST(req: NextRequest) {
       passSerial?: string;
       phone?: string;
       pin?: string;
+      dailyCode?: string;
     };
 
     const hostHeader = req.headers.get("host");
@@ -71,9 +74,21 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
-    // 2. Phone + 4-digit PIN Unlock Mode on /wallet
+    // 2. Phone + Store Cashier Daily Code Unlock Mode on /wallet
+    const rateLimit = checkJoinLookupRateLimit(getClientIp(req), "wallet-unlock");
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: `تم إجراء محاولات كثيرة. يرجى الانتظار ${rateLimit.retryAfterMinutes} دقيقة.`,
+          locked: true,
+          minutesLeft: rateLimit.retryAfterMinutes,
+        },
+        { status: 423 }
+      );
+    }
+
     const normalizedPhone = normalizeMoroccanPhone(String(body.phone || ""));
-    const cleanPin = String(body.pin || "").trim();
+    const cleanCode = String(body.dailyCode || body.pin || "").trim();
 
     if (!isValidMoroccanPhone(normalizedPhone)) {
       return NextResponse.json(
@@ -82,16 +97,57 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!/^\d{4}$/.test(cleanPin)) {
+    if (!/^\d{4}$/.test(cleanCode)) {
       return NextResponse.json(
-        { error: "رمز الأمان يجب أن يتكون من 4 أرقام" },
+        { error: "يرجى إدخال كود اليوم المكون من 4 أرقام من الكاشير" },
         { status: 400 }
       );
     }
 
+    const customerStores = await prisma.customer.findMany({
+      where: {
+        phone: normalizedPhone,
+        merchant: { isActive: true },
+      },
+      select: {
+        merchantId: true,
+        merchant: {
+          select: {
+            id: true,
+            slug: true,
+            selfStampDailySalt: true,
+          },
+        },
+      },
+    });
+
+    if (customerStores.length === 0) {
+      return NextResponse.json(
+        { error: "لا توجد بطاقة مسجلة بهذا الرقم" },
+        { status: 404 }
+      );
+    }
+
+    const uniqueMerchants = new Map<
+      string,
+      { id: string; slug: string; selfStampDailySalt: string | null }
+    >();
+    for (const row of customerStores) {
+      if (!uniqueMerchants.has(row.merchant.id)) {
+        uniqueMerchants.set(row.merchant.id, row.merchant);
+      }
+    }
+
+    const merchantSalts = await Promise.all(
+      Array.from(uniqueMerchants.values()).map(async (m) => ({
+        merchantId: m.id,
+        salt: await ensureMerchantDailySalt(m.id, m.selfStampDailySalt, m.slug),
+      }))
+    );
+
     const lockResult = await prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<LockedCustomerPinRow[]>`
-        SELECT id, securityPin, failedPinAttempts, pinLockedUntil
+        SELECT id, failedPinAttempts, pinLockedUntil
         FROM Customer
         WHERE phone = ${normalizedPhone}
         FOR UPDATE
@@ -125,8 +181,8 @@ export async function POST(req: NextRequest) {
         return { status: "locked" as const, minutesLeft };
       }
 
-      const matched = rows.some((row) =>
-        timingSafePinMatch(String(row.securityPin || ""), cleanPin)
+      const matched = merchantSalts.some(({ merchantId, salt }) =>
+        verifyDailyStampCode(cleanCode, merchantId, salt)
       );
 
       if (!matched) {
@@ -174,18 +230,18 @@ export async function POST(req: NextRequest) {
     if (lockResult.status === "locked" || lockResult.status === "newly_locked") {
       return NextResponse.json(
         {
-          error: `تم قفل الدخول مؤقتاً بسبب محاولات خاطئة. حاول بعد ${lockResult.minutesLeft} دقيقة.`,
+          error: `تم قفل محاولات الاسترجاع مؤقتاً لمدة ${lockResult.minutesLeft} دقيقة. يرجى طلب مساعدة الكاشير في المتجر.`,
           locked: true,
           minutesLeft: lockResult.minutesLeft,
         },
-        { status: 429 }
+        { status: 423 }
       );
     }
 
     if (lockResult.status === "wrong_pin") {
       return NextResponse.json(
         {
-          error: `رمز الأمان غير صحيح (تبقى ${lockResult.attemptsRemaining} محاولات)`,
+          error: `كود اليوم غير صحيح (تبقى ${lockResult.attemptsRemaining} محاولات). اطلب الكود الصحيح من الكاشير في المتجر.`,
           attemptsRemaining: lockResult.attemptsRemaining,
         },
         { status: 401 }

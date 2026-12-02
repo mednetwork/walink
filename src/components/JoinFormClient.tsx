@@ -128,8 +128,6 @@ export default function JoinFormClient({
     useState<"STAMPS" | "CASHBACK">(defaultType);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [customPin, setCustomPin] = useState("");
-  const [showPinInput, setShowPinInput] = useState(false);
   const [refCode, setRefCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -509,9 +507,10 @@ export default function JoinFormClient({
       const res = await fetch(`/api/join/${merchant.slug}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(8000),
         body: JSON.stringify({
           phone: normalizedPhone,
-          securityPin: pinCode.trim(),
+          dailyCode: pinCode.trim(),
           lang: locale,
         }),
       });
@@ -526,9 +525,11 @@ export default function JoinFormClient({
           minsRemaining: data.minsRemaining || 15,
           errorMsg:
             data.error ||
-            (locale === "ar"
-              ? "تم قفل محاولات الاسترجاع مؤقتاً لمدة 15 دقيقة لحماية الحساب."
-              : "Compte verrouillé temporairement pendant 15 minutes."),
+            (locale === "fr"
+              ? "Compte verrouillé temporairement pendant 15 minutes."
+              : locale === "es"
+                ? "Cuenta bloqueada temporalmente durante 15 minutos."
+                : "تم قفل محاولات الاسترجاع مؤقتاً لمدة 15 دقيقة لحماية الحساب."),
         }));
         setVerifyingPin(false);
         return;
@@ -543,7 +544,11 @@ export default function JoinFormClient({
               : Math.max(0, prev.attemptsRemaining - 1),
           errorMsg:
             data.error ||
-            (locale === "ar" ? "رمز الأمان غير صحيح" : "Code PIN incorrect"),
+            (locale === "fr"
+              ? "Code du jour incorrect"
+              : locale === "es"
+                ? "Código del día incorrecto"
+                : "كود اليوم غير صحيح"),
         }));
         setVerifyingPin(false);
         return;
@@ -672,7 +677,6 @@ export default function JoinFormClient({
           loyaltyType: selectedLoyaltyType,
           ref: refCode || undefined,
           refCode: refCode || undefined,
-          securityPin: customPin.trim() || undefined,
           lang: locale,
         }),
       });
@@ -1301,52 +1305,6 @@ export default function JoinFormClient({
                 </div>
               </div>
 
-              {/* Optional Security PIN Creation for New Pass */}
-              <div className="space-y-1.5 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => setShowPinInput(!showPinInput)}
-                  className="text-[11px] font-bold text-[#DA5004] hover:underline flex items-center gap-1.5 cursor-pointer"
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  <span>
-                    {showPinInput
-                      ? (locale === "ar" ? "إخفاء رمز الأمان (PIN)" : locale === "fr" ? "Masquer code PIN" : "Ocultar PIN")
-                      : (locale === "ar" ? "+ تعيين رمز أمان مخصص للبطاقة (PIN اختياري)" : locale === "fr" ? "+ Définir un code PIN personnalisé (optionnel)" : "+ Definir PIN personalizado (opcional)")}
-                  </span>
-                </button>
-
-                {showPinInput && (
-                  <div className="p-3 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 space-y-1.5 animate-in fade-in duration-150">
-                    <label htmlFor="join-custom-pin" className="text-[11px] font-bold text-[#161514] flex items-center justify-between">
-                      <span>{locale === "ar" ? "رمز أمان البطاقة (4 أرقام):" : locale === "fr" ? "Code PIN de sécurité (4 chiffres):" : "Código PIN de seguridad (4 dígitos):"}</span>
-                      <span className="text-[10px] text-[#161514]/65 font-normal">{locale === "ar" ? "اختياري" : "Optionnel"}</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        id="join-custom-pin"
-                        type="password"
-                        inputMode="numeric"
-                        maxLength={4}
-                        pattern="[0-9]*"
-                        value={customPin}
-                        onChange={(e) => setCustomPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                        placeholder={locale === "ar" ? "مثال: 1234 (الافتراضي كود العضوية)" : "Ex: 1234"}
-                        className="w-full px-4 py-2.5 rounded-xl bg-white border-2 border-[#161514]/10 hover:border-[#161514]/15 text-[#161514] placeholder-[#161514]/45 focus:outline-none focus:border-[#F85B04] focus:ring-1 focus:ring-[#F85B04] text-base font-mono tracking-widest"
-                      />
-                      <Lock className={`w-3.5 h-3.5 text-[#8696A0] absolute ${isRTL ? "left-3" : "right-3"} top-1/2 -translate-y-1/2 pointer-events-none`} />
-                    </div>
-                    <p className="text-[10px] text-[#161514]/65 leading-snug">
-                      {locale === "ar"
-                        ? "يُستخدم هذا الرمز لحماية رصيدك واسترجاع بطاقتك إذا قمت بحذفها أو غيرت هاتفك. في حال عدم إدخاله، سيكون رمزك هو كود عضويتك."
-                        : locale === "fr"
-                        ? "Utilisé pour protéger vos récompenses et récupérer votre pass. Par défaut, votre code sera votre numéro d'adhérent."
-                        : "Usado para proteger tus puntos y recuperar tu tarjeta. Por defecto, será tu código de socio."}
-                    </p>
-                  </div>
-                )}
-              </div>
-
               <button
                 type="submit"
                 disabled={loading || checkingPhone}
@@ -1416,11 +1374,11 @@ export default function JoinFormClient({
                 </div>
                 <div>
                   <h3 className="font-bold text-sm text-[#161514]">
-                    {locale === "ar"
-                      ? "استرجاع البطاقة وتأكيد الهوية"
-                      : locale === "fr"
-                      ? "Récupération sécurisée du pass"
-                      : "Recuperación segura de tarjeta"}
+                    {locale === "fr"
+                      ? "Récupération du pass en boutique"
+                      : locale === "es"
+                        ? "Recuperar tarjeta en tienda"
+                        : "استرجاع البطاقة عبر الكاشير"}
                   </h3>
                   <span className="text-[10px] text-[#161514]/65 block">
                     {merchant.name}
@@ -1429,6 +1387,7 @@ export default function JoinFormClient({
               </div>
               <button
                 type="button"
+                aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
                 onClick={() =>
                   setPinModal({
                     isOpen: false,
@@ -1436,7 +1395,7 @@ export default function JoinFormClient({
                     errorMsg: null,
                   })
                 }
-                className="p-1.5 rounded-xl hover:bg-[#EFEAE4] text-[#161514]/65"
+                className="min-h-[44px] min-w-[44px] p-1.5 rounded-xl hover:bg-[#EFEAE4] text-[#161514]/65 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1448,18 +1407,22 @@ export default function JoinFormClient({
                 <div className="flex items-center gap-2 font-bold text-red-900">
                   <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
                   <span>
-                    {locale === "ar"
-                      ? "تم قفل محاولات الاسترجاع مؤقتاً"
-                      : "Compte temporairement verrouillé"}
+                    {locale === "fr"
+                      ? "Récupération temporairement verrouillée"
+                      : locale === "es"
+                        ? "Recuperación bloqueada temporalmente"
+                        : "تم قفل محاولات الاسترجاع مؤقتاً"}
                   </span>
                 </div>
                 <p className="text-[11px] text-red-700 leading-relaxed">
                   {pinModal.errorMsg ||
-                    (locale === "ar"
-                      ? `لحماية رصيدك من محاولات التخمين، تم قفل الحساب لمدة ${
-                          pinModal.minsRemaining || 15
-                        } دقيقة. يمكنك مراجعة الكاشير في المتجر لإلغاء القفل فوراً.`
-                      : "Compte verrouillé pour 15 min. Contactez le caissier pour débloquer immédiatement.")}
+                    (locale === "fr"
+                      ? "Verrouillé pour 15 min par sécurité. Demandez au caissier de débloquer."
+                      : locale === "es"
+                        ? "Bloqueado por 15 min por seguridad. Pide ayuda en caja."
+                        : `لحماية رصيدك، تم قفل المحاولات لمدة ${
+                            pinModal.minsRemaining || 15
+                          } دقيقة. يمكنك مراجعة الكاشير في المتجر لإلغاء القفل فوراً.`)}
                 </p>
                 <button
                   type="button"
@@ -1470,9 +1433,9 @@ export default function JoinFormClient({
                       errorMsg: null,
                     })
                   }
-                  className="w-full mt-2 py-2.5 rounded-xl bg-red-600 text-white font-bold text-xs hover:bg-red-700 transition"
+                  className="w-full min-h-[44px] mt-2 py-2.5 rounded-xl bg-red-600 text-white font-bold text-xs hover:bg-red-700 transition"
                 >
-                  {locale === "ar" ? "حسناً، فهمت" : "Compris"}
+                  {locale === "fr" ? "Compris" : locale === "es" ? "Entendido" : "حسناً، فهمت"}
                 </button>
               </div>
             ) : (
@@ -1480,13 +1443,16 @@ export default function JoinFormClient({
                 {/* Masked Customer Identity */}
                 <div className="p-3.5 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 space-y-2">
                   <span className="text-[11px] text-[#161514]/65 block">
-                    {locale === "ar"
-                      ? "تم العثور على بطاقة مسجلة بهذا الرقم:"
-                      : "Un pass existe déjà pour ce numéro :"}
+                    {locale === "fr"
+                      ? "Un pass existe déjà pour ce numéro :"
+                      : locale === "es"
+                        ? "Ya existe una tarjeta con este número:"
+                        : "تم العثور على بطاقة مسجلة بهذا الرقم:"}
                   </span>
                   <div className="flex items-center justify-between text-xs font-bold text-[#161514]">
                     <span>
-                      {locale === "ar" ? "الاسم:" : "Nom :"} {pinModal.maskedName || "••••"}
+                      {locale === "fr" ? "Nom :" : locale === "es" ? "Nombre:" : "الاسم:"}{" "}
+                      {pinModal.maskedName || "••••"}
                     </span>
                     <span className="font-mono text-[#DA5004]">
                       {pinModal.maskedPhone || phone}
@@ -1502,23 +1468,32 @@ export default function JoinFormClient({
                   </div>
                 )}
 
-                {/* PIN Input */}
+                {/* Cashier Daily Code Input */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#161514] flex items-center justify-between">
+                  <label
+                    htmlFor="join-recovery-daily-code"
+                    className="text-xs font-bold text-[#161514] flex items-center justify-between"
+                  >
                     <span>
-                      {locale === "ar"
-                        ? "أدخل رمز الأمان (PIN من 4 أرقام):"
-                        : "Entrez votre code PIN (4 chiffres) :"}
+                      {locale === "fr"
+                        ? "Code du jour du caissier (4 chiffres) :"
+                        : locale === "es"
+                          ? "Código del día en caja (4 dígitos):"
+                          : "أدخل كود اليوم من الكاشير (4 أرقام):"}
                     </span>
-                    <span className="text-[10px] font-bold text-amber-600">
-                      {locale === "ar"
-                        ? `متبقي ${pinModal.attemptsRemaining} محاولات`
-                        : `${pinModal.attemptsRemaining} essais restants`}
+                    <span className="text-[10px] font-bold text-amber-600 tabular-nums">
+                      {locale === "fr"
+                        ? `${pinModal.attemptsRemaining} essais`
+                        : locale === "es"
+                          ? `${pinModal.attemptsRemaining} intentos`
+                          : `متبقي ${pinModal.attemptsRemaining} محاولات`}
                     </span>
                   </label>
                   <input
-                    type="password"
+                    id="join-recovery-daily-code"
+                    type="text"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     maxLength={4}
                     pattern="[0-9]*"
                     autoFocus
@@ -1528,15 +1503,17 @@ export default function JoinFormClient({
                       setPinCode(e.target.value.replace(/\D/g, "").slice(0, 4))
                     }
                     placeholder="••••"
-                    className="w-full text-center tracking-[0.5em] text-2xl font-mono py-3 rounded-2xl bg-white border-2 border-[#161514]/10 hover:border-[#161514]/15 focus:border-[#F85B04] focus:outline-none transition font-bold"
+                    className="w-full text-center tracking-[0.5em] text-2xl font-mono py-3 rounded-2xl bg-white border-2 border-[#161514]/10 hover:border-[#161514]/15 focus:border-[#F85B04] focus:outline-none transition font-bold tabular-nums"
                   />
                 </div>
 
-                {/* Helpful Hint */}
-                <p className="text-[11px] text-[#161514]/65 leading-snug">
-                  {locale === "ar"
-                    ? "💡 رمز الأمان الافتراضي هو كود عضويتك المكون من 4 أرقام (#xxxx) الموجود على بطاقتك السابقة أو إشعار المتجر، أو الرمز المخصص الذي اخترته."
-                    : "💡 Le code PIN par défaut est votre code membre (#xxxx) à 4 chiffres."}
+                {/* Helpful Store Visit Hint */}
+                <p className="text-[11px] text-[#161514]/70 leading-snug">
+                  {locale === "fr"
+                    ? "💡 Pour récupérer votre carte, rendez-vous en boutique et demandez le code du jour (4 chiffres) au caissier."
+                    : locale === "es"
+                      ? "💡 Para recuperar tu tarjeta, acude a la tienda y pide al cajero el código del día (4 dígitos)."
+                      : "💡 لاسترجاع بطاقتك بسهولة، تفضّل بزيارة المتجر واطلب كود اليوم (4 أرقام) من الكاشير."}
                 </p>
 
                 {/* Buttons */}
@@ -1550,23 +1527,25 @@ export default function JoinFormClient({
                         errorMsg: null,
                       })
                     }
-                    className="flex-1 py-3 px-4 rounded-xl border border-[#161514]/15 text-xs font-bold text-[#161514]/65 hover:bg-[#EFEAE4] transition"
+                    className="min-h-[44px] flex-1 py-3 px-4 rounded-xl border border-[#161514]/15 text-xs font-bold text-[#161514]/65 hover:bg-[#EFEAE4] transition"
                   >
-                    {locale === "ar" ? "إلغاء" : "Annuler"}
+                    {locale === "fr" ? "Annuler" : locale === "es" ? "Cancelar" : "إلغاء"}
                   </button>
                   <button
                     type="submit"
                     disabled={verifyingPin || pinCode.length !== 4}
-                    className="flex-2 py-3 px-5 rounded-xl bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] hover:to-[#E25102] text-white text-xs font-bold shadow-md shadow-[#F85B04]/20 transition flex items-center justify-center gap-2 disabled:opacity-50"
+                    className="min-h-[44px] flex-2 py-3 px-5 rounded-xl bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] hover:to-[#E25102] text-white text-xs font-bold shadow-md shadow-[#F85B04]/20 transition flex items-center justify-center gap-2 disabled:opacity-50"
                   >
                     {verifyingPin ? (
                       <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                     ) : (
                       <>
                         <span>
-                          {locale === "ar"
-                            ? "تأكيد واسترجاع البطاقة"
-                            : "Vérifier & Récupérer"}
+                          {locale === "fr"
+                            ? "Vérifier & Ouvrir"
+                            : locale === "es"
+                              ? "Verificar y abrir"
+                              : "تأكيد واسترجاع البطاقة"}
                         </span>
                         <CheckCircle2 className="w-4 h-4" />
                       </>
