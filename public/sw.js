@@ -1,5 +1,5 @@
 // Walink PWA Service Worker (walink.ma & wclient.walink.ma)
-const CACHE_NAME = "walink-v4";
+const CACHE_NAME = "walink-v5";
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -18,14 +18,14 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// Handle Background Web Push Notifications (WhatsApp / Native App style on lock screen)
+// Handle Background Web Push Notifications (Android WebAPK + iOS WebClip lock screen)
 self.addEventListener("push", (event) => {
   let data = {
     title: "Walink • والينك",
     body: "لديك عرض أو تحديث جديد على بطاقة الوفاء الخاصة بك",
     icon: "/icon-192.png?v=2",
-    badge: "/icon-192.png?v=2",
-    tag: "walink-promo",
+    badge: "/badge-96.png?v=2",
+    tag: "",
     renotify: true,
     dir: "rtl",
     lang: "ar",
@@ -44,74 +44,76 @@ self.addEventListener("push", (event) => {
     }
   }
 
+  const uniqueTag =
+    typeof data.tag === "string" && data.tag.trim()
+      ? data.tag.trim()
+      : `walink-${Date.now()}`;
+
   const options = {
     body: data.body,
     icon: data.icon || "/icon-192.png?v=2",
-    badge: data.badge || "/icon-192.png?v=2",
-    tag: data.tag || "walink-promo",
-    renotify: data.renotify !== false,
+    badge: data.badge || "/badge-96.png?v=2",
+    tag: uniqueTag,
+    renotify: true,
     dir: data.dir || "rtl",
     lang: data.lang || "ar",
-    vibrate: [120, 60, 120],
+    vibrate: [200, 100, 200],
     data: {
-      url: data.url && data.url !== "/" ? data.url : "",
+      url: data.url && data.url !== "/" ? data.url : "/wallet",
     },
   };
 
   event.waitUntil(self.registration.showNotification(data.title, options));
 });
 
-// Open exact customer pass URL (/pass/[serial]) cleanly — never "/" (Stealth 404 on wclient)
+// Open or focus exact store card URL inside unified installed Android/iOS PWA (/wallet?store=...)
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const rawUrl = event.notification.data?.url;
 
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
-      let targetUrl = "";
-      if (typeof rawUrl === "string" && rawUrl && rawUrl !== "/") {
-        try {
-          targetUrl = new URL(rawUrl, self.location.origin).href;
-        } catch {
-          targetUrl = "";
-        }
-      }
-
-      if (targetUrl) {
-        for (const client of clientList) {
-          if (client.url === targetUrl && "focus" in client) {
-            return client.focus();
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then(async (clientList) => {
+        let targetUrl = `${self.location.origin}/wallet`;
+        if (typeof rawUrl === "string" && rawUrl && rawUrl !== "/") {
+          try {
+            targetUrl = new URL(rawUrl, self.location.origin).href;
+          } catch {
+            targetUrl = `${self.location.origin}/wallet`;
           }
         }
-        const targetPath = new URL(targetUrl).pathname;
+
+        // Prefer already-open /wallet or /pass/ window and navigate it to exact store card
         for (const client of clientList) {
           try {
-            if (new URL(client.url).pathname === targetPath && "focus" in client) {
-              return client.focus();
+            const clientParsed = new URL(client.url);
+            if (
+              clientParsed.origin === self.location.origin &&
+              (clientParsed.pathname.startsWith("/wallet") ||
+                clientParsed.pathname.startsWith("/pass/"))
+            ) {
+              if (client.url !== targetUrl && "navigate" in client) {
+                try {
+                  await client.navigate(targetUrl);
+                } catch (navErr) {
+                  console.warn("[SW] Client navigate fallback:", navErr);
+                }
+              }
+              if ("focus" in client) {
+                return client.focus();
+              }
             }
           } catch (urlErr) {
             console.warn("[SW] Ignored unparseable client URL:", urlErr);
           }
         }
+
         if (self.clients.openWindow) {
           return self.clients.openWindow(targetUrl);
         }
-      }
-
-      // Fallback if URL omitted: focus any open /wallet or /pass/ tab rather than opening "/"
-      for (const client of clientList) {
-        if (
-          (client.url.includes("/wallet") || client.url.includes("/pass/")) &&
-          "focus" in client
-        ) {
-          return client.focus();
-        }
-      }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow("/wallet");
-      }
-      return undefined;
-    })
+        return undefined;
+      })
   );
 });
 
@@ -121,15 +123,17 @@ self.addEventListener("message", (event) => {
     const { title, body, icon, url, dir, lang, tag } = event.data;
     const options = {
       body: body || "",
-      icon: icon || "/icon-192.png",
-      badge: "/icon-192.png",
+      icon: icon || "/icon-192.png?v=2",
+      badge: "/badge-96.png?v=2",
       dir: dir || (lang === "ar" ? "rtl" : "ltr"),
       lang: lang || "ar",
-      tag: tag || "walink-pass-alert",
+      tag: tag || `walink-alert-${Date.now()}`,
       renotify: true,
-      data: { url: url && url !== "/" ? url : "" },
+      vibrate: [200, 100, 200],
+      data: { url: url && url !== "/" ? url : "/wallet" },
     };
-
-    self.registration.showNotification(title || "Walink", options);
+    event.waitUntil(
+      self.registration.showNotification(title || "Walink", options)
+    );
   }
 });

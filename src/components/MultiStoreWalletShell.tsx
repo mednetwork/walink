@@ -118,6 +118,14 @@ export default function MultiStoreWalletShell({
       setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
     };
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
+    }
+
     return () => {
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
     };
@@ -214,6 +222,18 @@ export default function MultiStoreWalletShell({
           transactions: [payload.transaction, ...dedupedTx].slice(0, 25),
         };
       })
+    );
+  }, []);
+
+  const handlePushSynced = useCallback((subscriptionJson: string) => {
+    setCards((prev) =>
+      prev.map((entry) => ({
+        ...entry,
+        customer: {
+          ...entry.customer,
+          pushSubscription: subscriptionJson,
+        },
+      }))
     );
   }, []);
 
@@ -651,6 +671,7 @@ export default function MultiStoreWalletShell({
         onPinDefault: handlePinDefault,
         onWalletCardAdded: handleWalletCardAdded,
         onCardStamped: handleCardStamped,
+        onPushSynced: handlePushSynced,
       }}
     />
   );

@@ -155,6 +155,7 @@ export interface CustomerWalletContext {
   onPinDefault: (passSerial: string) => void;
   onWalletCardAdded: (card: WalletCardEntry) => void;
   onCardStamped: (payload: SelfStampSuccessPayload) => void;
+  onPushSynced?: (subscriptionJson: string) => void;
 }
 
 interface CustomerPassHubClientProps {
@@ -443,6 +444,14 @@ function extractPushEndpoint(raw: string | null | undefined): string | null {
   }
 }
 
+function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 function OfficialGoogleWalletIcon({ className = "w-10 h-8" }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 50 36" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -595,12 +604,16 @@ export default function CustomerPassHubClient({
     return () => clearInterval(timer);
   }, []);
 
-  // Push notifications state
-  const [notificationsEnabled, setNotificationsEnabled] = useState(
-    typeof window !== "undefined" &&
-    "Notification" in window &&
-    Notification.permission === "granted"
+  // Push notifications state (requires BOTH OS grant AND verified PushManager subscription)
+  const [pushPermission, setPushPermission] = useState<
+    "default" | "granted" | "denied" | "unsupported"
+  >("default");
+  const [hasVerifiedWebPush, setHasVerifiedWebPush] = useState<boolean>(() =>
+    Boolean(extractPushEndpoint(initialCustomer.pushSubscription))
   );
+  const [isSubscribingPush, setIsSubscribingPush] = useState(false);
+  const notificationsEnabled = pushPermission === "granted" && hasVerifiedWebPush;
+  const pushPermissionDenied = pushPermission === "denied";
 
   // Home Screen PWA Installation State (iPhone & Android)
   const [isAndroid, setIsAndroid] = useState(false);
@@ -682,26 +695,36 @@ export default function CustomerPassHubClient({
 
       // Detect standalone display mode across iOS WebClips and Android/Desktop PWAs
       const isStandaloneMode =
-        window.matchMedia("(display-mode: standalone)").matches ||
+        Boolean(window.matchMedia?.("(display-mode: standalone)")?.matches) ||
         (isStandaloneNavigator(navigator) && navigator.standalone === true);
       setIsStandalone(isStandaloneMode);
-      if (isStandaloneMode) {
-        setIsInstalled(true);
-        if ("Notification" in window && Notification.permission === "default") {
+
+      if ("Notification" in window) {
+        const perm = Notification.permission;
+        setPushPermission(perm);
+        if (isStandaloneMode && perm === "default") {
           setShowStandalonePushPrompt(true);
         }
+      } else {
+        setPushPermission("unsupported");
       }
 
-      // Ensure dynamic per-pass manifest link is injected in document head
-      const existingLink = document.querySelector<HTMLLinkElement>("link[rel='manifest']");
-      const manifestUrl = `/api/pass/${customer.passSerial}/manifest`;
-      if (existingLink) {
-        existingLink.href = manifestUrl;
-      } else {
-        const link = document.createElement("link");
-        link.rel = "manifest";
-        link.href = manifestUrl;
-        document.head.appendChild(link);
+      if (isStandaloneMode) {
+        setIsInstalled(true);
+      }
+
+      // Preserve unified /api/wallet/manifest when running inside /wallet; inject per-pass manifest only on /pass/[serial]
+      if (window.location.pathname !== "/wallet") {
+        const existingLink = document.querySelector<HTMLLinkElement>("link[rel='manifest']");
+        const manifestUrl = `/api/pass/${customer.passSerial}/manifest`;
+        if (existingLink) {
+          existingLink.href = manifestUrl;
+        } else {
+          const link = document.createElement("link");
+          link.rel = "manifest";
+          link.href = manifestUrl;
+          document.head.appendChild(link);
+        }
       }
 
       const handleBeforeInstallPrompt = (e: Event) => {
@@ -773,30 +796,63 @@ export default function CustomerPassHubClient({
       !("serviceWorker" in navigator) ||
       !("PushManager" in window)
     ) {
+      setHasVerifiedWebPush(false);
       return false;
     }
 
     try {
+      const keyRes = await fetch(
+        `/api/pass/${encodeURIComponent(customer.passSerial)}/subscribe`,
+        { signal: createAbortSignalTimeout(8000) }
+      );
+      if (!keyRes.ok) {
+        setHasVerifiedWebPush(false);
+        return false;
+      }
+      const keyData = (await keyRes.json()) as { vapidPublicKey?: string };
+      if (!keyData.vapidPublicKey) {
+        setHasVerifiedWebPush(false);
+        return false;
+      }
+
+      const expectedKeyBytes = new Uint8Array(
+        urlBase64ToUint8Array(keyData.vapidPublicKey)
+      );
+
       const reg = await navigator.serviceWorker.ready;
-      if (!reg?.pushManager) return false;
+      if (!reg?.pushManager) {
+        setHasVerifiedWebPush(false);
+        return false;
+      }
 
       let subscription = await reg.pushManager.getSubscription();
-      if (!subscription) {
-        const keyRes = await fetch(
-          `/api/pass/${encodeURIComponent(customer.passSerial)}/subscribe`,
-          { signal: createAbortSignalTimeout(8000) }
+      if (subscription && subscription.options?.applicationServerKey) {
+        const existingKeyBytes = new Uint8Array(
+          subscription.options.applicationServerKey
         );
-        if (!keyRes.ok) return false;
-        const keyData = (await keyRes.json()) as { vapidPublicKey?: string };
-        if (!keyData.vapidPublicKey) return false;
+        if (!uint8ArraysEqual(existingKeyBytes, expectedKeyBytes)) {
+          await subscription.unsubscribe().catch(() => false);
+          subscription = null;
+        }
+      }
 
+      if (!subscription) {
         subscription = await reg.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(keyData.vapidPublicKey),
+          applicationServerKey: expectedKeyBytes.buffer,
         });
       }
 
-      if (!subscription) return false;
+      if (!subscription) {
+        setHasVerifiedWebPush(false);
+        return false;
+      }
+
+      const storedEndpoint = extractPushEndpoint(customerRef.current.pushSubscription);
+      if (storedEndpoint && storedEndpoint === subscription.endpoint) {
+        setHasVerifiedWebPush(true);
+        return true;
+      }
 
       const subRes = await fetch(
         `/api/pass/${encodeURIComponent(customer.passSerial)}/subscribe`,
@@ -816,31 +872,44 @@ export default function CustomerPassHubClient({
 
       if (subRes.ok) {
         const subJson = JSON.stringify(subscription.toJSON());
+        setHasVerifiedWebPush(true);
         setCustomer((prev) => ({ ...prev, pushSubscription: subJson }));
+        walletContext?.onPushSynced?.(subJson);
+        return true;
       }
 
-      return subRes.ok;
+      setHasVerifiedWebPush(false);
+      return false;
     } catch (err) {
       console.warn("Web Push subscription setup skipped:", err);
+      setHasVerifiedWebPush(false);
       return false;
     }
-  }, [customer.passSerial, customer.walletType, urlBase64ToUint8Array]);
+  }, [
+    customer.passSerial,
+    customer.walletType,
+    urlBase64ToUint8Array,
+    walletContext,
+  ]);
 
-  // Register PWA Service Worker & sync Web Push subscription if missing or endpoint changed
+  // Register PWA Service Worker (no-cache) & verify/heal Web Push subscription
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
       navigator.serviceWorker
-        .register("/sw.js")
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
         .then(async (reg) => {
-          console.log("Service Worker registered successfully:", reg.scope);
-          if ("Notification" in window && Notification.permission === "granted") {
-            const readyReg = await navigator.serviceWorker.ready;
-            const activeSub = readyReg?.pushManager
-              ? await readyReg.pushManager.getSubscription().catch(() => null)
-              : null;
-            const storedEndpoint = extractPushEndpoint(customer.pushSubscription);
-            if (!activeSub || activeSub.endpoint !== storedEndpoint) {
-              void subscribeToCryptographicWebPush();
+          void reg.update().catch(() => {});
+          if ("Notification" in window) {
+            const perm = Notification.permission;
+            setPushPermission(perm);
+            if (perm === "granted") {
+              const readyReg = await navigator.serviceWorker.ready;
+              if (readyReg?.pushManager) {
+                const ok = await subscribeToCryptographicWebPush();
+                if (!ok) {
+                  setShowStandalonePushPrompt(true);
+                }
+              }
             }
           }
         })
@@ -848,7 +917,7 @@ export default function CustomerPassHubClient({
           console.warn("Service Worker registration warning:", err);
         });
     }
-  }, [customer.pushSubscription, subscribeToCryptographicWebPush]);
+  }, [subscribeToCryptographicWebPush]);
 
   // Trigger floating iOS 18 glass notification banner + Native OS notification sync (Background only)
   const showBanner = useCallback(
@@ -903,10 +972,14 @@ export default function CustomerPassHubClient({
     [locale, merchant, t]
   );
 
-  // Handle Push Permission (Explicit Click Flow + iOS Home Screen Rescue)
+  // Handle Push Permission (Explicit Click Flow + iOS/Android Standalone Support)
   const handleEnablePush = useCallback(async (opts?: { silent?: boolean } | React.MouseEvent) => {
     const silent = Boolean(opts && typeof opts === "object" && "silent" in opts && opts.silent === true);
-    if (typeof window === "undefined" || !("Notification" in window)) {
+    if (
+      typeof window === "undefined" ||
+      !("Notification" in window) ||
+      !("PushManager" in window)
+    ) {
       if (isIos && !isStandalone) {
         setIsAndroidInstallModalOpen(true);
         return;
@@ -915,47 +988,62 @@ export default function CustomerPassHubClient({
       return;
     }
 
+    if (Notification.permission === "denied") {
+      setPushPermission("denied");
+      if (!silent) {
+        alert(
+          locale === "fr"
+            ? "Les notifications sont bloquées sur cet appareil. Ouvrez les paramètres de l'application ou de Chrome > Notifications > Autoriser."
+            : locale === "es"
+              ? "Las notificaciones están bloqueadas. Ve a Ajustes de la app o Chrome > Notificaciones > Permitir."
+              : "الإشعارات محظورة على هذا الجهاز. افتح إعدادات التطبيق أو المتصفح > الإشعارات > سماح."
+        );
+      }
+      return;
+    }
+
     try {
       const permission = await Notification.requestPermission();
+      setPushPermission(permission);
+
       if (permission === "granted") {
-        setNotificationsEnabled(true);
-        setShowStandalonePushPrompt(false);
-
+        setIsSubscribingPush(true);
         const upgraded = await subscribeToCryptographicWebPush();
-        if (!upgraded) {
-          await fetch(`/api/pass/${encodeURIComponent(customer.passSerial)}/subscribe`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: createAbortSignalTimeout(8000),
-            body: JSON.stringify({
-              pushSubscription: "browser-active",
-              walletType:
-                customer.walletType === "APPLE" || customer.walletType === "GOOGLE"
-                  ? customer.walletType
-                  : "WEBPASS",
-            }),
-          });
-        }
+        setIsSubscribingPush(false);
 
-        if (!silent) {
-          showBanner({
-            id: "push-granted",
-            title: t.pass.pushGrantedTitle,
-            message: t.pass.pushGrantedBody,
-            time: t.pass.timeNow,
-            icon: "stamp",
-            meta: { kind: "push_granted" },
-          });
+        if (upgraded) {
+          setShowStandalonePushPrompt(false);
+          if (!silent) {
+            showBanner({
+              id: "push-granted",
+              title: t.pass.pushGrantedTitle,
+              message: t.pass.pushGrantedBody,
+              time: t.pass.timeNow,
+              icon: "stamp",
+              meta: { kind: "push_granted" },
+            });
+          }
+        } else {
+          setShowStandalonePushPrompt(true);
+          if (!silent) {
+            alert(
+              locale === "fr"
+                ? "Impossible de finaliser l'abonnement aux notifications. Réessayez dans l'application installée."
+                : locale === "es"
+                  ? "No se pudo completar el registro de notificaciones. Inténtalo de nuevo desde la app instalada."
+                  : "تعذر إكمال ربط إشعارات الشاشة الآن. افتح التطبيق من الشاشة الرئيسية واضغط تفعيل مجدداً."
+            );
+          }
         }
       }
     } catch (err) {
+      setIsSubscribingPush(false);
       console.error("Notification permission error:", err);
     }
   }, [
-    customer.passSerial,
-    customer.walletType,
     isIos,
     isStandalone,
+    locale,
     showBanner,
     subscribeToCryptographicWebPush,
     t,
@@ -964,7 +1052,12 @@ export default function CustomerPassHubClient({
   // Handle Direct Home Screen Installation across iPhone & Android with Smart Push Chaining
   const handleInstallHomeScreen = useCallback(async () => {
     if (isInstalled) {
-      if (isStandalone && typeof window !== "undefined" && "Notification" in window && Notification.permission === "default") {
+      if (
+        isStandalone &&
+        typeof window !== "undefined" &&
+        "Notification" in window &&
+        (Notification.permission === "default" || !hasVerifiedWebPush)
+      ) {
         setShowStandalonePushPrompt(true);
       }
       showBanner({
@@ -995,18 +1088,15 @@ export default function CustomerPassHubClient({
             meta: { kind: "pwa_installed" },
           });
 
-          if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "default") {
-            try {
-              const res = await Notification.requestPermission();
-              if (res === "granted") {
-                setNotificationsEnabled(true);
-                setShowStandalonePushPrompt(false);
-                await subscribeToCryptographicWebPush();
-              } else if (res === "default") {
+          if (typeof window !== "undefined" && "Notification" in window) {
+            setPushPermission(Notification.permission);
+            if (Notification.permission === "granted") {
+              const synced = await subscribeToCryptographicWebPush();
+              if (!synced) {
                 setShowStandalonePushPrompt(true);
               }
-            } catch (pErr) {
-              console.warn("Notification request after install caught:", pErr);
+            } else if (Notification.permission === "default") {
+              // Show explicit tap-to-enable banner instead of losing user gesture during WebAPK install
               setShowStandalonePushPrompt(true);
             }
           }
@@ -1021,6 +1111,7 @@ export default function CustomerPassHubClient({
     }
   }, [
     deferredInstallPrompt,
+    hasVerifiedWebPush,
     isInstalled,
     isStandalone,
     showBanner,
@@ -1599,7 +1690,7 @@ export default function CustomerPassHubClient({
       })()}
 
       {/* Standalone Home Screen Push Notification Prompt Banner */}
-      {showStandalonePushPrompt && !notificationsEnabled && (
+      {showStandalonePushPrompt && !notificationsEnabled && !pushPermissionDenied && (
         <div className="fixed top-3 left-0 right-0 z-50 px-4 max-w-[430px] mx-auto animate-in slide-in-from-top-4 duration-300">
           <div className="p-3.5 rounded-3xl border border-[#F85B04]/30 bg-white/95 text-[#161514] shadow-xl backdrop-blur-md flex items-center justify-between gap-3">
             <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-[#F9742A] to-[#F85B04] flex items-center justify-center flex-shrink-0 shadow-md">
@@ -2013,6 +2104,7 @@ export default function CustomerPassHubClient({
           {/* Browser / Lock-Screen Notifications Pill */}
           <button
             type="button"
+            disabled={isSubscribingPush}
             onClick={handleEnablePush}
             aria-label={
               locale === "fr"
@@ -2021,10 +2113,13 @@ export default function CustomerPassHubClient({
                   ? "Activar notificaciones en pantalla bloqueada"
                   : "تفعيل إشعارات الشاشة والقرب"
             }
-            className={`w-full min-h-[44px] py-2.5 px-3.5 rounded-2xl border font-semibold text-xs flex items-center justify-center gap-2 transition shadow-sm ${notificationsEnabled
-              ? "bg-[#F85B04]/10 border-[#F85B04]/30 text-[#DA5004]"
-              : "bg-white border-[#161514]/10 text-[#161514] hover:bg-[#EFEAE4]"
-              }`}
+            className={`w-full min-h-[44px] py-2.5 px-3.5 rounded-2xl border font-semibold text-xs flex items-center justify-center gap-2 transition shadow-sm ${
+              notificationsEnabled
+                ? "bg-[#F85B04]/10 border-[#F85B04]/30 text-[#DA5004]"
+                : pushPermissionDenied
+                  ? "bg-red-50 border-red-200 text-red-700"
+                  : "bg-white border-[#161514]/10 text-[#161514] hover:bg-[#EFEAE4]"
+            }`}
           >
             {notificationsEnabled ? (
               <>
@@ -2035,6 +2130,17 @@ export default function CustomerPassHubClient({
                     : locale === "es"
                       ? "Notificaciones instantáneas activadas en este dispositivo"
                       : "الإشعارات الفورية مفعّلة على هذا الجهاز"}
+                </span>
+              </>
+            ) : pushPermissionDenied ? (
+              <>
+                <Bell className="w-4 h-4 text-red-600 shrink-0" />
+                <span>
+                  {locale === "fr"
+                    ? "Notifications bloquées — Autorisez-les dans Paramètres > Notifications"
+                    : locale === "es"
+                      ? "Notificaciones bloqueadas — Actívalas en Ajustes > Notificaciones"
+                      : "الإشعارات محظورة — فعّلها من إعدادات التطبيق > الإشعارات"}
                 </span>
               </>
             ) : isIos && !isStandalone ? (
@@ -2048,15 +2154,38 @@ export default function CustomerPassHubClient({
                       : "تفعيل الإشعارات (أضف البطاقة للشاشة الرئيسية أولاً)"}
                 </span>
               </>
+            ) : pushPermission === "granted" && !hasVerifiedWebPush ? (
+              <>
+                <Bell className="w-4 h-4 text-[#F85B04] shrink-0" />
+                <span>
+                  {isSubscribingPush
+                    ? locale === "fr"
+                      ? "Connexion en cours..."
+                      : locale === "es"
+                        ? "Conectando..."
+                        : "جاري ربط الإشعارات..."
+                    : locale === "fr"
+                      ? "Appuyez pour finaliser la connexion Push 🔔"
+                      : locale === "es"
+                        ? "Pulsa para completar la conexión Push 🔔"
+                        : "اضغط لإكمال ربط إشعارات التطبيق 🔔"}
+                </span>
+              </>
             ) : (
               <>
                 <Bell className="w-4 h-4 text-amber-500 shrink-0" />
                 <span>
-                  {locale === "fr"
-                    ? "Activer les notifications d'écran verrouillé (Push)"
-                    : locale === "es"
-                      ? "Activar notificaciones en pantalla (Push)"
-                      : "تفعيل إشعارات الشاشة والقرب (Push Notifications)"}
+                  {isSubscribingPush
+                    ? locale === "fr"
+                      ? "Activation..."
+                      : locale === "es"
+                        ? "Activando..."
+                        : "جاري التفعيل..."
+                    : locale === "fr"
+                      ? "Activer les notifications d'écran verrouillé (Push)"
+                      : locale === "es"
+                        ? "Activar notificaciones en pantalla (Push)"
+                        : "تفعيل إشعارات الشاشة والقرب (Push Notifications)"}
                 </span>
               </>
             )}
@@ -2804,7 +2933,30 @@ export default function CustomerPassHubClient({
                         ? `L'icône ${merchant.name} apparaîtra sur votre écran d'accueil !`
                         : locale === "es"
                           ? `¡El icono de ${merchant.name} aparecerá en tu pantalla de inicio!`
-                          : `ستظهر أيقونة ${merchant.name} في شاشتك وتفتح بطاقتك مباشرة!`}
+                          : `ستظهر أيقونة التطبيق في شاشتك وتفتح بطاقتك مباشرة!`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Step 3 Android */}
+                <div className="p-3 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 flex items-start gap-3">
+                  <div className="w-6 h-6 rounded-full bg-[#F85B04] text-white flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">
+                    3
+                  </div>
+                  <div className="space-y-0.5">
+                    <span className="font-bold text-[#161514] block">
+                      {locale === "fr"
+                        ? "Ouvrez l'application et activez les notifications 🔔"
+                        : locale === "es"
+                          ? "Abre la aplicación y activa las notificaciones 🔔"
+                          : "افتح التطبيق من الشاشة الرئيسية وفعّل الإشعارات 🔔"}
+                    </span>
+                    <span className="text-[11px] text-[#161514]/65 block">
+                      {locale === "fr"
+                        ? "Appuyez sur Activer dès l'ouverture pour recevoir vos alertes."
+                        : locale === "es"
+                          ? "Pulsa Activar al abrirla para recibir tus alertas."
+                          : "اضغط زر التفعيل داخل التطبيق المثبت لضمان وصول كل الإشعارات."}
                     </span>
                   </div>
                 </div>

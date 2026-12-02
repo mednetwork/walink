@@ -5,7 +5,7 @@ import {
 } from "@/lib/google-wallet";
 import { sendApplePassUpdate } from "@/lib/apple-wallet";
 import { sendWebPushToCustomer } from "@/lib/web-push";
-import { getPassUrl } from "@/lib/urls";
+import { getWalletUrl } from "@/lib/urls";
 import { runWithBoundedConcurrency } from "@/lib/utils";
 
 export interface PushDispatchCustomer extends CustomerPassModel {
@@ -45,7 +45,7 @@ export async function dispatchCustomerLockScreenPush(
         pushSubscription: customer.pushSubscription,
         title,
         body,
-        url: getPassUrl(customer.passSerial),
+        url: getWalletUrl(locale, { store: customer.passSerial }),
         tag,
       })
     );

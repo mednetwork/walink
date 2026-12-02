@@ -208,8 +208,8 @@ export async function sendWebPushToCustomer(
     const payload = JSON.stringify({
       title: input.title,
       body: input.body,
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      icon: "/icon-192.png?v=2",
+      badge: "/badge-96.png?v=2",
       url: input.url,
       tag: input.tag || `walink-${Date.now()}`,
       renotify: true,
@@ -230,16 +230,64 @@ export async function sendWebPushToCustomer(
         ? (error as { statusCode: number }).statusCode
         : null;
 
-    if (statusCode === 404 || statusCode === 410) {
-      // Subscription revoked or expired — clear cleanly so future sends skip it
-      await prisma.customer
-        .update({
-          where: { id: input.customerId },
-          data: { pushSubscription: null },
-        })
-        .catch(() => {});
+    const responseBody =
+      error &&
+      typeof error === "object" &&
+      "body" in error &&
+      typeof (error as { body?: unknown }).body === "string"
+        ? (error as { body: string }).body
+        : "";
+
+    if (
+      statusCode === 401 ||
+      statusCode === 403 ||
+      statusCode === 404 ||
+      statusCode === 410
+    ) {
+      console.warn(
+        `[WebPush] Clearing rejected subscription (status=${statusCode}) for customer=${input.customerId}:`,
+        responseBody || "Endpoint/VAPID rejected"
+      );
+      const deadSubscriptionRaw =
+        typeof input.pushSubscription === "string"
+          ? input.pushSubscription
+          : null;
+
+      if (deadSubscriptionRaw) {
+        const owner = await prisma.customer
+          .findUnique({
+            where: { id: input.customerId },
+            select: { phone: true },
+          })
+          .catch(() => null);
+
+        if (owner?.phone) {
+          await prisma.customer
+            .updateMany({
+              where: {
+                phone: owner.phone,
+                pushSubscription: deadSubscriptionRaw,
+              },
+              data: { pushSubscription: null },
+            })
+            .catch(() => {});
+        } else {
+          await prisma.customer
+            .updateMany({
+              where: {
+                id: input.customerId,
+                pushSubscription: deadSubscriptionRaw,
+              },
+              data: { pushSubscription: null },
+            })
+            .catch(() => {});
+        }
+      }
     } else {
-      console.warn("[WebPush] Notification delivery warning:", error);
+      console.warn(
+        `[WebPush] Notification delivery warning (status=${statusCode ?? "unknown"}):`,
+        responseBody || error
+      );
     }
 
     return false;
