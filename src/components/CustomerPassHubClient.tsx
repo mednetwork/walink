@@ -39,7 +39,6 @@ import type { CustomerWalletPayload, WalletCardEntry } from "@/lib/customer-sess
 import { formatTimeAgo, formatStamps } from "@/lib/utils";
 import {
   formatCashbackBalance,
-  formatCashbackRateDisplay,
   formatCleanNumber,
   getPointsUnitLabel,
   normalizeCashbackType,
@@ -96,6 +95,7 @@ interface MerchantData {
   loyaltyMode?: string;
   cashbackType?: string;
   cashbackRate?: number;
+  minCashbackRedeem?: number;
   pointsConversionPoints?: number;
   pointsConversionAmount?: number;
   currency?: string;
@@ -1253,7 +1253,6 @@ export default function CustomerPassHubClient({
               const rawGained = Number((newCashback - oldCashback).toFixed(2));
               const gainedStr = formatCashbackBalance(rawGained, merchant.cashbackType, currency, locale);
               const newBalStr = formatCashbackBalance(newCashback, merchant.cashbackType, currency, locale);
-              const rateStr = formatCashbackRateDisplay(cashbackRate, merchant.cashbackType, currency, locale);
               showBanner({
                 id: `cashback-earned-${Date.now()}`,
                 title: isPoints
@@ -1265,10 +1264,10 @@ export default function CustomerPassHubClient({
                   : t.pass.cashbackEarnedTitle,
                 message: isPoints
                   ? locale === "fr"
-                    ? `+${gainedStr} ajoutés (${rateStr}). Nouveau solde : ${newBalStr}.`
+                    ? `+${gainedStr} ajoutés. Nouveau solde : ${newBalStr}.`
                     : locale === "es"
-                      ? `+${gainedStr} añadidos (${rateStr}). Nuevo saldo: ${newBalStr}.`
-                      : `تمت إضافة +${gainedStr} (${rateStr}). رصيدك الحالي: ${newBalStr}.`
+                      ? `+${gainedStr} añadidos. Nuevo saldo: ${newBalStr}.`
+                      : `تمت إضافة +${gainedStr}. رصيدك الحالي: ${newBalStr}.`
                   : t.pass.cashbackEarnedBody
                     .replace("{amount}", rawGained.toFixed(2))
                     .replace("{rate}", String(cashbackRate))
@@ -1928,6 +1927,7 @@ export default function CustomerPassHubClient({
             cashbackRate={cashbackRate}
             cashbackBalance={customer.cashbackBalance || 0}
             totalCashbackEarned={customer.totalCashbackEarned || 0}
+            minCashbackRedeem={merchant.minCashbackRedeem}
             pointsConversionPoints={merchant.pointsConversionPoints}
             pointsConversionAmount={merchant.pointsConversionAmount}
             currency={currency}

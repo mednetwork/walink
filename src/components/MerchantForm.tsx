@@ -2499,6 +2499,7 @@ export default function MerchantForm({
                 cashbackType={formData.cashbackType}
                 cashbackRate={formData.cashbackRate}
                 cashbackBalance={formData.welcomeCashback}
+                minCashbackRedeem={formData.minCashbackRedeem}
                 pointsConversionPoints={formData.pointsConversionPoints}
                 pointsConversionAmount={formData.pointsConversionAmount}
                 vipCashbackBonus={formData.vipCashbackBonus}

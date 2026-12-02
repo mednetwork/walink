@@ -943,18 +943,23 @@ export default function CustomerQrScannerModal({
                     <Coins className="w-5 h-5 text-[#D97706]" />
                     <div>
                       <p className="text-sm font-bold text-[#161514]">
-                        {locale === "fr"
-                          ? "Programme Cashback"
-                          : locale === "es"
-                            ? "Programa Cashback"
-                            : "رصيد الكاش باك / النقاط"}
-                      </p>
-                      <p className="text-[11px] text-[#161514]/65">
-                        {pendingChoice.merchant.cashbackRate}{" "}
                         {pendingChoice.merchant.cashbackType === "POINTS"
-                          ? "pts"
-                          : "%"}
+                          ? locale === "fr"
+                            ? "Programme Points"
+                            : locale === "es"
+                              ? "Programa Puntos"
+                              : "برنامج النقاط"
+                          : locale === "fr"
+                            ? "Programme Cashback"
+                            : locale === "es"
+                              ? "Programa Cashback"
+                              : "رصيد الكاش باك"}
                       </p>
+                      {pendingChoice.merchant.cashbackType !== "POINTS" && (
+                        <p className="text-[11px] text-[#161514]/65">
+                          {pendingChoice.merchant.cashbackRate}%
+                        </p>
+                      )}
                     </div>
                   </div>
                 </button>

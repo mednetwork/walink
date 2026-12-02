@@ -64,6 +64,7 @@ export interface MerchantPassData {
   loyaltyMode?: string | null;
   cashbackType?: string | null;
   cashbackRate?: number | null;
+  minCashbackRedeem?: number | null;
   vipVisitsThreshold?: number | null;
   vipCashbackBonus?: number | null;
   pointsConversionPoints?: number | null;
@@ -287,6 +288,16 @@ export async function generateApplePass(
   const baseAssets = getPassAssets();
   const isCashback = customer.loyaltyType === "CASHBACK";
   const currency = merchant.currency || "DH";
+  const isPointsMode = normalizeCashbackType(merchant.cashbackType) === "POINTS";
+  const safeMinRedeem = Math.max(0, Number(merchant.minCashbackRedeem || 0));
+  const minRedeemDisplay =
+    safeMinRedeem > 0
+      ? formatCashbackBalance(safeMinRedeem, "POINTS", currency, locale)
+      : locale === "fr"
+        ? "Sans minimum"
+        : locale === "es"
+          ? "Sin mínimo"
+          : "بدون حد أدنى";
   const bgColor = hexToRgb(merchant.primaryColor || "#5b3519");
 
   // Visual Stamp Progress & Status Calculations (supports 0.5 half-stamps with ◐)
@@ -349,7 +360,14 @@ export async function generateApplePass(
       ? "TAMPONS"
       : "SELLOS",
     headerValue: isCashback
-      ? `${Number(customer.cashbackBalance || 0).toFixed(2)} ${currency}`
+      ? isPointsMode
+        ? formatCashbackBalance(
+            Number(customer.cashbackBalance || 0),
+            "POINTS",
+            currency,
+            locale
+          )
+        : `${Number(customer.cashbackBalance || 0).toFixed(2)} ${currency}`
       : `${formattedStamps} / ${stampsRequired}`,
     primaryLabel: isUnactivated
       ? locale === "ar"
@@ -438,18 +456,17 @@ export async function generateApplePass(
       : locale === "fr"
       ? `Reste ${formattedRemaining} tampons`
       : `Quedan ${formattedRemaining} sellos`,
-    cashbackRateLabel:
-      normalizeCashbackType(merchant.cashbackType) === "POINTS"
-        ? locale === "ar"
-          ? "معدل النقاط"
-          : locale === "fr"
-            ? "TAUX POINTS"
-            : "TASA PUNTOS"
-        : locale === "ar"
-          ? "نسبة الكاش باك"
-          : locale === "fr"
-            ? "TAUX CASHBACK"
-            : "TASA CASHBACK",
+    cashbackRateLabel: isPointsMode
+      ? locale === "ar"
+        ? "الحد الأدنى للصرف"
+        : locale === "fr"
+          ? "MIN. ÉCHANGE"
+          : "MÍN. CANJE"
+      : locale === "ar"
+        ? "نسبة الكاش باك"
+        : locale === "fr"
+          ? "TAUX CASHBACK"
+          : "TASA CASHBACK",
     totalSavedLabel:
       normalizeCashbackType(merchant.cashbackType) === "POINTS"
         ? locale === "ar"
@@ -494,12 +511,18 @@ export async function generateApplePass(
         ? "Détails de l'offre"
         : "Detalles de la oferta",
     offerValue: isCashback
-      ? normalizeCashbackType(merchant.cashbackType) === "POINTS"
-        ? locale === "ar"
-          ? `اجمع ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "ar")} على كل فاتورة.`
-          : locale === "fr"
-            ? `Gagnez ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "fr")} sur chaque achat.`
-            : `Gana ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "es")} en cada compra.`
+      ? isPointsMode
+        ? safeMinRedeem > 0
+          ? locale === "ar"
+            ? `اجمع النقاط على كل فاتورة. الحد الأدنى للاستبدال: ${minRedeemDisplay}.`
+            : locale === "fr"
+              ? `Cumulez des points à chaque visite. Seuil d'échange : ${minRedeemDisplay}.`
+              : `Acumula puntos en cada compra. Mínimo de canje: ${minRedeemDisplay}.`
+          : locale === "ar"
+            ? "اجمع النقاط على كل فاتورة واستبدلها في أي وقت (بدون حد أدنى)."
+            : locale === "fr"
+              ? "Cumulez des points à chaque visite et échangez-les librement (sans minimum)."
+              : "Acumula puntos en cada compra y canjéalos libremente (sin mínimo)."
         : locale === "ar"
           ? `استرجع ${merchant.cashbackRate || 10}% من قيمة كل فاتورة كرصيد متاح للاستخدام في مشترياتك القادمة.`
           : locale === "fr"
@@ -600,7 +623,6 @@ export async function generateApplePass(
 
   // 3. Secondary Fields (3 Clean High-Contrast Columns Guaranteed Visible Above Barcode)
   if (isCashback) {
-    const isPointsMode = normalizeCashbackType(merchant.cashbackType) === "POINTS";
     const effectiveRate = getEffectiveCashbackRate(merchant, Boolean(customer.isVip));
     const rateDisplay = formatCashbackRateDisplay(
       effectiveRate,
@@ -629,7 +651,9 @@ export async function generateApplePass(
     pass.secondaryFields.push({
       key: "cashback_rate",
       label: passStrings.cashbackRateLabel,
-      value: `${rateDisplay}${customer.isVip ? " 👑" : ""}`,
+      value: isPointsMode
+        ? minRedeemDisplay
+        : `${rateDisplay}${customer.isVip ? " 👑" : ""}`,
       textAlignment: "PKTextAlignmentCenter",
     });
 

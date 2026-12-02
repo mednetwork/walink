@@ -5,6 +5,7 @@ import QRCode from "qrcode";
 import { formatStamps, roundStamps } from "@/lib/utils";
 import { getLocalizedRewardName } from "@/lib/i18n/rewards";
 import {
+  formatCashbackBalance,
   formatCashbackRateDisplay,
   formatCleanNumber,
   getEffectiveCashbackRate,
@@ -157,6 +158,7 @@ export interface WalletPassPreviewProps {
   cashbackRate?: number;
   cashbackBalance?: number;
   totalCashbackEarned?: number;
+  minCashbackRedeem?: number;
   pointsConversionPoints?: number;
   pointsConversionAmount?: number;
   currency?: string;
@@ -184,6 +186,7 @@ export default function WalletPassPreview({
   cashbackRate = 10,
   cashbackBalance = 35.5,
   totalCashbackEarned = 55.5,
+  minCashbackRedeem = 0,
   pointsConversionPoints = 100,
   pointsConversionAmount = 10,
   currency = "DH",
@@ -245,6 +248,15 @@ export default function WalletPassPreview({
     currency,
     locale
   );
+  const safeMinRedeem = Math.max(0, Number(minCashbackRedeem || 0));
+  const minRedeemDisplay =
+    safeMinRedeem > 0
+      ? formatCashbackBalance(safeMinRedeem, "POINTS", currency, locale)
+      : locale === "fr"
+        ? "Sans minimum"
+        : locale === "es"
+          ? "Sin mínimo"
+          : "بدون حد أدنى";
 
   const isCashback = loyaltyType === "CASHBACK";
   const isRTL = locale === "ar";
@@ -272,8 +284,10 @@ export default function WalletPassPreview({
     stampsHeader: locale === "ar" ? "الأختام" : locale === "fr" ? "TAMPONS" : "SELLOS",
     cashbackHeader: isPointsMode
       ? locale === "ar"
-        ? "معدل النقاط"
-        : "POINTS"
+        ? "الحد الأدنى للصرف"
+        : locale === "fr"
+          ? "MIN. ÉCHANGE"
+          : "MÍN. CANJE"
       : locale === "ar"
         ? "نسبة الاسترداد"
         : "CASHBACK",
@@ -356,7 +370,7 @@ export default function WalletPassPreview({
             </div>
             <div className="text-xs sm:text-sm font-bold text-amber-300 font-mono tracking-tight flex items-center justify-center gap-1 tabular-nums">
               <Coins className="w-3.5 h-3.5 shrink-0" />
-              <span>{rateDisplay}</span>
+              <span>{isPointsMode ? minRedeemDisplay : rateDisplay}</span>
             </div>
           </div>
         ) : (
@@ -377,9 +391,11 @@ export default function WalletPassPreview({
               <span className="text-[11px] font-medium text-white/70">
                 {labels.availableBalance}
               </span>
-              <span className="text-[10px] font-bold text-amber-300 bg-amber-400/20 px-2.5 py-0.5 rounded-full border border-amber-300/30 tabular-nums">
-                +{rateDisplay} {labels.onEveryPurchase}
-              </span>
+              {!isPointsMode && (
+                <span className="text-[10px] font-bold text-amber-300 bg-amber-400/20 px-2.5 py-0.5 rounded-full border border-amber-300/30 tabular-nums">
+                  +{rateDisplay} {labels.onEveryPurchase}
+                </span>
+              )}
             </div>
             <div className="flex items-baseline justify-between gap-2 mt-1">
               <div className="flex items-baseline gap-1.5">

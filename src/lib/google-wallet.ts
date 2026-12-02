@@ -107,6 +107,7 @@ export interface MerchantPassModel {
   cashbackType?: string | null;
   cashbackRate?: number | null;
   welcomeCashback?: number | null;
+  minCashbackRedeem?: number | null;
   pointsConversionPoints?: number | null;
   pointsConversionAmount?: number | null;
   vipVisitsThreshold?: number | null;
@@ -310,13 +311,24 @@ export function buildLoyaltyObject(
         : locale === "es"
           ? "Saldo Cashback"
           : "رصيد الكاش باك";
-    const secLabel = customer.isVip
-      ? "VIP GOLD"
-      : isPointsMode
-        ? locale === "ar"
-          ? "النقاط"
-          : "Points"
+    const secLabel = isPointsMode
+      ? locale === "fr"
+        ? "MIN. ÉCHANGE"
+        : locale === "es"
+          ? "MÍN. CANJE"
+          : "الحد الأدنى للصرف"
+      : customer.isVip
+        ? "VIP GOLD"
         : "Cashback";
+    const safeMinRedeem = Math.max(0, Number(merchant.minCashbackRedeem || 0));
+    const minRedeemDisplay =
+      safeMinRedeem > 0
+        ? formatCashbackBalance(safeMinRedeem, "POINTS", currency, locale)
+        : locale === "fr"
+          ? "Sans minimum"
+          : locale === "es"
+            ? "Sin mínimo"
+            : "بدون حد أدنى";
 
     loyaltyPoints = {
       label: pointsLabel,
@@ -333,12 +345,14 @@ export function buildLoyaltyObject(
     secondaryLoyaltyPoints = {
       label: secLabel,
       balance: {
-        string: formatCashbackRateDisplay(
-          effectiveCashbackRate,
-          merchant.cashbackType,
-          currency,
-          locale
-        ),
+        string: isPointsMode
+          ? minRedeemDisplay
+          : formatCashbackRateDisplay(
+              effectiveCashbackRate,
+              merchant.cashbackType,
+              currency,
+              locale
+            ),
       },
     };
   } else {
