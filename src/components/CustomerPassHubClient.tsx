@@ -5,7 +5,6 @@ import {
   Sparkles,
   Smartphone,
   Gift,
-  Bell,
   BellRing,
   MapPin,
   Star,
@@ -22,7 +21,6 @@ import {
   Compass,
   Coins,
   Copy,
-  ShieldCheck,
   Lock,
   Camera,
   CreditCard,
@@ -126,6 +124,18 @@ interface TransactionData {
   cashbackDelta?: number | null;
   note: string | null;
   createdAt: string | Date;
+}
+
+function isPhysicalEarnTransaction(tx: TransactionData | undefined): boolean {
+  if (!tx) return false;
+  if (tx.type !== "STAMP_ADDED" && tx.type !== "CASHBACK_EARNED") {
+    return false;
+  }
+  const note = (tx.note || "").trim();
+  if (note.includes("إحالة") || note.includes("صديقك")) {
+    return false;
+  }
+  return true;
 }
 
 interface CampaignData {
@@ -662,7 +672,9 @@ export default function CustomerPassHubClient({
     useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [isAndroidInstallModalOpen, setIsAndroidInstallModalOpen] = useState(false);
-  const [showStandalonePushPrompt, setShowStandalonePushPrompt] = useState(false);
+  const [showPushPopup, setShowPushPopup] = useState(false);
+  const [showReviewPopup, setShowReviewPopup] = useState(false);
+  const pendingReviewTxIdRef = useRef<string | null>(null);
 
   // Unified App Shell Bottom Bar & Camera Scanner (CUSTOMER_QR stores)
   const [appNavTab, setAppNavTab] = useState<"card" | "activity">("card");
@@ -711,8 +723,27 @@ export default function CustomerPassHubClient({
           },
         },
       });
+
+      if (
+        merchant.plan !== "STARTER" &&
+        merchant.autoReview &&
+        Boolean(merchant.googleMapsUrl && merchant.googleMapsUrl.trim()) &&
+        nextCustomer.isActivated === true &&
+        !nextCustomer.hasClaimedReviewReward &&
+        payload.transaction?.id
+      ) {
+        pendingReviewTxIdRef.current = payload.transaction.id;
+      }
     },
-    [merchant.name, merchant.rewardName, merchant.stampsRequired, walletContext]
+    [
+      merchant.autoReview,
+      merchant.googleMapsUrl,
+      merchant.name,
+      merchant.plan,
+      merchant.rewardName,
+      merchant.stampsRequired,
+      walletContext,
+    ]
   );
 
   useEffect(() => {
@@ -739,9 +770,6 @@ export default function CustomerPassHubClient({
       if ("Notification" in window) {
         const perm = Notification.permission;
         setPushPermission(perm);
-        if (isStandaloneMode && perm === "default") {
-          setShowStandalonePushPrompt(true);
-        }
       } else {
         setPushPermission("unsupported");
       }
@@ -943,8 +971,8 @@ export default function CustomerPassHubClient({
               const readyReg = await navigator.serviceWorker.ready;
               if (readyReg?.pushManager) {
                 const ok = await subscribeToCryptographicWebPush();
-                if (!ok) {
-                  setShowStandalonePushPrompt(true);
+                if (ok) {
+                  setShowPushPopup(false);
                 }
               }
             }
@@ -1049,7 +1077,17 @@ export default function CustomerPassHubClient({
         setIsSubscribingPush(false);
 
         if (upgraded) {
-          setShowStandalonePushPrompt(false);
+          setShowPushPopup(false);
+          if (typeof window !== "undefined") {
+            try {
+              sessionStorage.setItem(
+                `walink_push_prompt_dismissed_${customer.passSerial}`,
+                "1"
+              );
+            } catch {
+              // ignore storage errors
+            }
+          }
           if (!silent) {
             showBanner({
               id: "push-granted",
@@ -1061,7 +1099,6 @@ export default function CustomerPassHubClient({
             });
           }
         } else {
-          setShowStandalonePushPrompt(true);
           if (!silent) {
             alert(
               locale === "fr"
@@ -1095,7 +1132,7 @@ export default function CustomerPassHubClient({
         "Notification" in window &&
         (Notification.permission === "default" || !hasVerifiedWebPush)
       ) {
-        setShowStandalonePushPrompt(true);
+        setShowPushPopup(true);
       }
       showBanner({
         id: "already-installed",
@@ -1130,11 +1167,10 @@ export default function CustomerPassHubClient({
             if (Notification.permission === "granted") {
               const synced = await subscribeToCryptographicWebPush();
               if (!synced) {
-                setShowStandalonePushPrompt(true);
+                setShowPushPopup(true);
               }
             } else if (Notification.permission === "default") {
-              // Show explicit tap-to-enable banner instead of losing user gesture during WebAPK install
-              setShowStandalonePushPrompt(true);
+              setShowPushPopup(true);
             }
           }
         }
@@ -1154,6 +1190,119 @@ export default function CustomerPassHubClient({
     showBanner,
     subscribeToCryptographicWebPush,
     t,
+  ]);
+
+  const isMerchantReviewEligible =
+    merchant.plan !== "STARTER" &&
+    Boolean(merchant.autoReview) &&
+    Boolean(merchant.googleMapsUrl && merchant.googleMapsUrl.trim());
+
+  const triggerReviewPopupForTx = useCallback(
+    (txId: string, custSnapshot?: CustomerData) => {
+      if (!isMerchantReviewEligible) return;
+      const targetCustomer = custSnapshot || customerRef.current;
+      if (targetCustomer.isActivated !== true) return;
+      if (targetCustomer.hasClaimedReviewReward) return;
+
+      const storageKey = `walink_review_prompt_tx_${targetCustomer.passSerial}`;
+      if (typeof window !== "undefined") {
+        try {
+          if (localStorage.getItem(storageKey) === txId) {
+            return;
+          }
+          localStorage.setItem(storageKey, txId);
+        } catch {
+          // ignore storage access issues
+        }
+      }
+
+      setShowPushPopup(false);
+      setShowReviewPopup(true);
+    },
+    [isMerchantReviewEligible]
+  );
+
+  const dismissPushPopup = useCallback(() => {
+    setShowPushPopup(false);
+    if (typeof window !== "undefined") {
+      try {
+        sessionStorage.setItem(
+          `walink_push_prompt_dismissed_${customerRef.current.passSerial}`,
+          "1"
+        );
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
+  // Trigger Google Review Popup automatically if card was opened within 10 min of latest physical earn
+  useEffect(() => {
+    const latestTx = initialTransactions[0];
+    if (!isPhysicalEarnTransaction(latestTx)) return;
+    const txTime = new Date(latestTx.createdAt).getTime();
+    if (!Number.isFinite(txTime)) return;
+    const ageMs = Date.now() - txTime;
+    if (ageMs >= 0 && ageMs <= 10 * 60 * 1000) {
+      triggerReviewPopupForTx(latestTx.id, initialCustomer);
+    }
+  }, [initialCustomer, initialTransactions, triggerReviewPopupForTx]);
+
+  // Trigger 2-second Push Notification Popup once per session when notifications are not enabled
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (notificationsEnabled || pushPermissionDenied) return;
+    if (pushPermission === "unsupported" && !(isIos && !isStandalone)) return;
+    if (
+      showReviewPopup ||
+      isWalletModalOpen ||
+      googleWalletModal.isOpen ||
+      isAndroidInstallModalOpen ||
+      isQrScannerOpen
+    ) {
+      return;
+    }
+
+    try {
+      if (
+        sessionStorage.getItem(
+          `walink_push_prompt_dismissed_${customer.passSerial}`
+        ) === "1"
+      ) {
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const timer = window.setTimeout(() => {
+      if (
+        notificationsEnabled ||
+        pushPermissionDenied ||
+        showReviewPopup ||
+        isWalletModalOpen ||
+        googleWalletModal.isOpen ||
+        isAndroidInstallModalOpen ||
+        isQrScannerOpen
+      ) {
+        return;
+      }
+      setShowPushPopup(true);
+    }, 2000);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    customer.passSerial,
+    googleWalletModal.isOpen,
+    isAndroidInstallModalOpen,
+    isIos,
+    isQrScannerOpen,
+    isStandalone,
+    isWalletModalOpen,
+    notificationsEnabled,
+    pushPermission,
+    pushPermissionDenied,
+    showReviewPopup,
   ]);
 
   // Real-time Background Polling every 2.5 seconds
@@ -1215,6 +1364,17 @@ export default function CustomerPassHubClient({
                   params: { stampsLeft },
                 },
               }, true);
+            }
+
+            const latestTx = Array.isArray(data.transactions)
+              ? (data.transactions[0] as TransactionData | undefined)
+              : undefined;
+            if (isPhysicalEarnTransaction(latestTx)) {
+              triggerReviewPopupForTx(
+                latestTx?.id ||
+                  `stamp-${data.customer.passSerial}-${newStamps}-${data.customer.totalVisits}`,
+                data.customer
+              );
             }
 
             // Sync notification ID to prevent double firing duplicate DB notification
@@ -1303,6 +1463,17 @@ export default function CustomerPassHubClient({
                   },
                 },
               }, true);
+
+              const latestTx = Array.isArray(data.transactions)
+                ? (data.transactions[0] as TransactionData | undefined)
+                : undefined;
+              if (isPhysicalEarnTransaction(latestTx)) {
+                triggerReviewPopupForTx(
+                  latestTx?.id ||
+                    `cashback-${data.customer.passSerial}-${newCashback}-${data.customer.totalVisits}`,
+                  data.customer
+                );
+              }
             } else {
               const rawSpent = Number((oldCashback - newCashback).toFixed(2));
               const spentStr = formatCashbackBalance(rawSpent, merchant.cashbackType, currency, locale);
@@ -1508,6 +1679,7 @@ export default function CustomerPassHubClient({
     cashbackRate,
     currency,
     showBanner,
+    triggerReviewPopupForTx,
     locale,
     t,
   ]);
@@ -1731,53 +1903,6 @@ export default function CustomerPassHubClient({
         );
       })()}
 
-      {/* Standalone Home Screen Push Notification Prompt Banner */}
-      {showStandalonePushPrompt && !notificationsEnabled && !pushPermissionDenied && (
-        <div className="fixed top-3 left-0 right-0 z-50 px-4 max-w-[430px] mx-auto animate-in slide-in-from-top-4 duration-300">
-          <div className="p-3.5 rounded-3xl border border-[#F85B04]/30 bg-white/95 text-[#161514] shadow-xl backdrop-blur-md flex items-center justify-between gap-3">
-            <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-[#F9742A] to-[#F85B04] flex items-center justify-center flex-shrink-0 shadow-md">
-              <BellRing className="w-5 h-5 text-white animate-bounce" />
-            </div>
-            <div className={`flex-1 min-w-0 ${isRTL ? "text-right" : "text-left"}`}>
-              <p className="text-xs font-bold truncate text-[#161514]">
-                {locale === "fr"
-                  ? "Activer les notifications 🔔"
-                  : locale === "es"
-                    ? "Activar notificaciones 🔔"
-                    : "تفعيل إشعارات الرصيد والعروض 🔔"}
-              </p>
-              <p className="text-[10px] text-[#161514]/65 leading-tight mt-0.5">
-                {locale === "fr"
-                  ? "Recevez vos tampons et cadeaux en direct"
-                  : locale === "es"
-                    ? "Recibe tus sellos y recompensas al instante"
-                    : "لتصلك أختامك وكاشباك مشترياتك فورياً على الشاشة"}
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              <button
-                type="button"
-                onClick={async () => {
-                  await handleEnablePush();
-                  setShowStandalonePushPrompt(false);
-                }}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#F85B04] hover:bg-[#E25102] text-white text-xs font-bold shadow-sm transition active:scale-95 flex items-center gap-1"
-              >
-                <span>{locale === "fr" ? "Activer" : locale === "es" ? "Activar" : "تفعيل"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowStandalonePushPrompt(false)}
-                className="w-11 h-11 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/10 text-[#161514]/65 hover:text-[#161514] flex items-center justify-center transition"
-                aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Main Container */}
       <div className="space-y-4 pt-1">
         {/* Top Header: Merchant Icon, Store/Customer Name & Language Switcher */}
@@ -1983,105 +2108,7 @@ export default function CustomerPassHubClient({
           />
         </div>
 
-        {/* Google Maps 5-Star Review Prompt & One-Time Reward (Gated on STARTER 149 DH & Activation) */}
-        {merchant.plan !== "STARTER" &&
-          merchant.autoReview &&
-          customer.isActivated !== false && (
-            <div
-              className={`p-4 rounded-2xl border border-amber-200 bg-white space-y-2.5 shadow-sm ${isRTL ? "text-right" : "text-left"
-                }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-amber-600 font-bold text-xs">
-                  <Star className="w-4 h-4 fill-amber-500 text-amber-500" />
-                  <span>
-                    {locale === "fr"
-                      ? `Vous avez aimé ${merchant.name} ?`
-                      : locale === "es"
-                        ? `¿Te gustó la experiencia en ${merchant.name}?`
-                        : `هل أعجبتك الخدمة في ${merchant.name}؟`}
-                  </span>
-                </div>
-                <span className="text-[10px] text-amber-800 bg-amber-100 font-semibold px-2 py-0.5 rounded-md shrink-0">
-                  {isCashback
-                    ? locale === "fr"
-                      ? "+Bonus Cashback"
-                      : locale === "es"
-                        ? "+Bonus Cashback"
-                        : "مكافأة كاش باك 🎁"
-                    : locale === "fr"
-                      ? "+0,5 Tampon"
-                      : locale === "es"
-                        ? "+0,5 Sello"
-                        : "+0.5 ختم ⭐"}
-                </span>
-              </div>
-              <p className="text-xs text-[#161514]/65 leading-relaxed">
-                {locale === "fr"
-                  ? isCashback
-                    ? "Laissez un avis 5 étoiles sur Google Maps et recevez un bonus cashback directement dans votre portefeuille !"
-                    : "Laissez un avis 5 étoiles sur Google Maps et recevez immédiatement +0,5 tampon bonus sur votre carte !"
-                  : locale === "es"
-                    ? isCashback
-                      ? "¡Deja una reseña de 5 estrellas en Google Maps y recibe un bono cashback en tu cartera!"
-                      : "¡Deja una reseña de 5 estrellas en Google Maps y recibe +0,5 sello extra en tu tarjeta!"
-                    : isCashback
-                      ? "قيّم متجرنا بـ 5 نجوم على خرائط Google واحصل فوراً على مكافأة كاش باك تضاف إلى محفظتك!"
-                      : "قيّم متجرنا بـ 5 نجوم على خرائط Google واحصل فوراً على نصف ختم (+0.5 ختم) إضافي في بطاقتك!"}
-              </p>
-
-              {customer.hasClaimedReviewReward || reviewStatus === "claimed" ? (
-                <div className="space-y-1.5">
-                  <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-xs">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>
-                      {locale === "fr"
-                        ? "✓ Récompense d'avis reçue"
-                        : locale === "es"
-                          ? "✓ Recompensa por reseña recibida"
-                          : "✓ تم استلام مكافأة التقييم"}
-                    </span>
-                  </div>
-                  {reviewNotice && (
-                    <p className="text-[11px] font-medium text-emerald-700">{reviewNotice}</p>
-                  )}
-                </div>
-              ) : reviewStatus === "verifying" ? (
-                <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 font-bold text-xs animate-pulse">
-                  <span>
-                    {locale === "fr"
-                      ? "⏳ Vérification de votre avis en cours..."
-                      : locale === "es"
-                        ? "⏳ Verificando tu reseña..."
-                        : "⏳ جاري التحقق من تقييمك..."}
-                  </span>
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  <button
-                    type="button"
-                    onClick={handleStartGoogleReview}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition shadow-sm min-h-[44px]"
-                  >
-                    <Star className="w-3.5 h-3.5 fill-slate-950 text-slate-950" />
-                    <span>
-                      {locale === "fr"
-                        ? "Noter 5★ sur Google Maps & Recevoir le bonus"
-                        : locale === "es"
-                          ? "Valorar 5★ en Google Maps y recibir bono"
-                          : "تقييم 5 نجوم في خرائط Google واستلام المكافأة"}
-                    </span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </button>
-                  {reviewNotice && (
-                    <p className="text-[11px] font-medium text-rose-600">{reviewNotice}</p>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-        {/* Official Full-Width Wallet Action Buttons (Apple Wallet + Google Wallet + Notifications) */}
+        {/* Official Full-Width Wallet Action Buttons (Apple Wallet + Google Wallet + Home Screen) */}
         <div className="space-y-3 pt-1">
           {/* Apple Wallet Official Full-Width Button */}
           <button
@@ -2167,95 +2194,6 @@ export default function CustomerPassHubClient({
                       : "📲 Añadir a la pantalla de inicio"}
               </span>
             </div>
-          </button>
-
-          {/* Browser / Lock-Screen Notifications Pill */}
-          <button
-            type="button"
-            disabled={isSubscribingPush}
-            onClick={handleEnablePush}
-            aria-label={
-              locale === "fr"
-                ? "Activer les notifications d'écran verrouillé"
-                : locale === "es"
-                  ? "Activar notificaciones en pantalla bloqueada"
-                  : "تفعيل إشعارات الشاشة والقرب"
-            }
-            className={`w-full min-h-[44px] py-2.5 px-3.5 rounded-2xl border font-semibold text-xs flex items-center justify-center gap-2 transition shadow-sm ${notificationsEnabled
-              ? "bg-[#F85B04]/10 border-[#F85B04]/30 text-[#DA5004]"
-              : pushPermissionDenied
-                ? "bg-red-50 border-red-200 text-red-700"
-                : "bg-white border-[#161514]/10 text-[#161514] hover:bg-[#EFEAE4]"
-              }`}
-          >
-            {notificationsEnabled ? (
-              <>
-                <BellRing className="w-4 h-4 text-[#DA5004]" />
-                <span>
-                  {locale === "fr"
-                    ? "Notifications instantanées activées sur cet appareil"
-                    : locale === "es"
-                      ? "Notificaciones instantáneas activadas en este dispositivo"
-                      : "الإشعارات الفورية مفعّلة على هذا الجهاز"}
-                </span>
-              </>
-            ) : pushPermissionDenied ? (
-              <>
-                <Bell className="w-4 h-4 text-red-600 shrink-0" />
-                <span>
-                  {locale === "fr"
-                    ? "Notifications bloquées — Autorisez-les dans Paramètres > Notifications"
-                    : locale === "es"
-                      ? "Notificaciones bloqueadas — Actívalas en Ajustes > Notificaciones"
-                      : "الإشعارات محظورة — فعّلها من إعدادات التطبيق > الإشعارات"}
-                </span>
-              </>
-            ) : isIos && !isStandalone ? (
-              <>
-                <Bell className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>
-                  {locale === "fr"
-                    ? "Activer les notifications (Ajoutez d'abord à l'écran d'accueil)"
-                    : locale === "es"
-                      ? "Activar notificaciones (Añade primero a la pantalla de inicio)"
-                      : "تفعيل الإشعارات (أضف البطاقة للشاشة الرئيسية أولاً)"}
-                </span>
-              </>
-            ) : pushPermission === "granted" && !hasVerifiedWebPush ? (
-              <>
-                <Bell className="w-4 h-4 text-[#F85B04] shrink-0" />
-                <span>
-                  {isSubscribingPush
-                    ? locale === "fr"
-                      ? "Connexion en cours..."
-                      : locale === "es"
-                        ? "Conectando..."
-                        : "جاري ربط الإشعارات..."
-                    : locale === "fr"
-                      ? "Appuyez pour finaliser la connexion Push 🔔"
-                      : locale === "es"
-                        ? "Pulsa para completar la conexión Push 🔔"
-                        : "اضغط لإكمال ربط إشعارات التطبيق 🔔"}
-                </span>
-              </>
-            ) : (
-              <>
-                <Bell className="w-4 h-4 text-amber-500 shrink-0" />
-                <span>
-                  {isSubscribingPush
-                    ? locale === "fr"
-                      ? "Activation..."
-                      : locale === "es"
-                        ? "Activando..."
-                        : "جاري التفعيل..."
-                    : locale === "fr"
-                      ? "Activer les notifications d'écran verrouillé (Push)"
-                      : locale === "es"
-                        ? "Activar notificaciones en pantalla (Push)"
-                        : "تفعيل إشعارات الشاشة والقرب (Push Notifications)"}
-                </span>
-              </>
-            )}
           </button>
 
           {/* Dual-Choice Reassurance Note */}
@@ -2416,69 +2354,6 @@ export default function CustomerPassHubClient({
               {merchant.termsText}
             </div>
           )}
-        </div>
-
-        {/* Card Security & Smart Recovery Section */}
-        <div className={`p-4 rounded-2xl bg-white border border-[#161514]/10 space-y-3 shadow-sm ${isRTL ? "text-right" : "text-left"}`}>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-[#161514] font-bold text-xs">
-              <ShieldCheck className="w-4 h-4 text-[#DA5004]" />
-              <span>
-                {locale === "ar"
-                  ? "أمان واسترجاع البطاقة الذكية"
-                  : locale === "fr"
-                    ? "Sécurité & Récupération du pass"
-                    : "Seguridad y Recuperación del pass"}
-              </span>
-            </div>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F85B04]/10 text-[#DA5004] border border-[#F85B04]/25">
-              {locale === "ar" ? "محمية 100%" : locale === "fr" ? "100% Sécurisé" : "100% Protegido"}
-            </span>
-          </div>
-
-          <div className="p-3 rounded-xl bg-[#EFEAE4] border border-[#161514]/10 space-y-2 text-xs">
-            <p className="text-[11px] text-[#161514]/80 leading-relaxed">
-              {locale === "fr"
-                ? "💡 Si vous changez de téléphone ou supprimez votre carte, passez simplement en boutique et demandez le code du jour au caissier pour tout récupérer."
-                : locale === "es"
-                  ? "💡 Si cambias de teléfono o pierdes tu tarjeta, acude a cualquier tienda asociada y pide el código del día en caja para recuperarla al instante."
-                  : "💡 إذا غيرت هاتفك أو حذفت البطاقة، يكفي زيارة المتجر وإدخال رقم هاتفك مع كود اليوم من الكاشير لاسترجاع جميع بطاقاتك فوراً."}
-            </p>
-          </div>
-
-          <div className="pt-1">
-            {/* WhatsApp 1-tap personal backup button */}
-            <a
-              href={`https://wa.me/?text=${encodeURIComponent(
-                locale === "fr"
-                  ? `🔐 Lien de mon pass fidélité chez ${merchant.name} :\n${typeof window !== "undefined"
-                    ? window.location.href
-                    : `https://wclient.walink.ma/pass/${customer.passSerial}`
-                  }`
-                  : locale === "es"
-                    ? `🔐 Enlace de mi tarjeta de fidelidad en ${merchant.name}:\n${typeof window !== "undefined"
-                      ? window.location.href
-                      : `https://wclient.walink.ma/pass/${customer.passSerial}`
-                    }`
-                    : `🔐 رابط بطاقة الولاء الخاصة بي في ${merchant.name}:\n${typeof window !== "undefined"
-                      ? window.location.href
-                      : `https://wclient.walink.ma/pass/${customer.passSerial}`
-                    }`
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full min-h-[44px] py-2.5 px-3 rounded-xl bg-[#25D366]/10 hover:bg-[#25D366]/20 border border-[#25D366]/30 text-[#075E54] text-xs font-bold flex items-center justify-center gap-2 transition"
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              <span>
-                {locale === "fr"
-                  ? "📲 Sauvegarder le lien sur WhatsApp"
-                  : locale === "es"
-                    ? "📲 Guardar enlace en WhatsApp"
-                    : "📲 حفظ رابط بطاقتي في واتسابي"}
-              </span>
-            </a>
-          </div>
         </div>
 
         {/* Pass Details & Recent Activity Drawer */}
@@ -3337,10 +3212,280 @@ export default function CustomerPassHubClient({
         </div>
       </nav>
 
+      {/* Consolidated 2-Second Smart Push Notification Popup */}
+      {showPushPopup && !notificationsEnabled && !pushPermissionDenied && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            locale === "fr"
+              ? "Activer les notifications"
+              : locale === "es"
+                ? "Activar notificaciones"
+                : "تفعيل الإشعارات"
+          }
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
+        >
+          <button
+            type="button"
+            onClick={dismissPushPopup}
+            aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
+            className="fixed inset-0 bg-black/55 backdrop-blur-sm cursor-default"
+          />
+          <div
+            dir={isRTL ? "rtl" : "ltr"}
+            className="relative z-10 w-full max-w-sm bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-6 text-[#161514] space-y-4"
+          >
+            <button
+              type="button"
+              onClick={dismissPushPopup}
+              aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
+              className="absolute top-4 end-4 min-h-[44px] min-w-[44px] rounded-full bg-[#EFEAE4] hover:bg-[#E5DFD7] text-[#161514]/75 flex items-center justify-center transition cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#F9742A] to-[#F85B04] text-white flex items-center justify-center shadow-md shadow-[#F85B04]/25">
+              <BellRing className="w-6 h-6" />
+            </div>
+
+            <div className="space-y-1.5">
+              <h2 className="text-base font-extrabold text-[#161514]">
+                {locale === "fr"
+                  ? "Recevez vos récompenses en direct 🔔"
+                  : locale === "es"
+                    ? "Recibe tus recompensas en directo 🔔"
+                    : "تفعيل إشعارات البطاقة والعروض 🔔"}
+              </h2>
+              <p className="text-xs text-[#161514]/70 leading-relaxed">
+                {isIos && !isStandalone
+                  ? locale === "fr"
+                    ? "Sur iPhone, ajoutez d'abord votre carte à l'écran d'accueil via Safari pour activer les notifications sur l'écran verrouillé."
+                    : locale === "es"
+                      ? "En iPhone, añade primero tu tarjeta a la pantalla de inicio desde Safari para activar las notificaciones."
+                      : "على الآيفون: أضف البطاقة إلى الشاشة الرئيسية أولاً عبر Safari لتتمكن من تلقي الإشعارات فوراً."
+                  : locale === "fr"
+                    ? "Activez les notifications pour être alerté instantanément à chaque nouveau tampon, points ajoutés ou offre spéciale."
+                    : locale === "es"
+                      ? "Activa las notificaciones para enterarte al instante de cada sello, puntos acumulados o promoción exclusiva."
+                      : "فعّل الإشعارات لتصلك تنبيهات الأختام والنقاط والمكافآت فورياً على شاشة هاتفك."}
+              </p>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                disabled={isSubscribingPush}
+                onClick={async () => {
+                  if (isIos && !isStandalone) {
+                    dismissPushPopup();
+                    setIsAndroidInstallModalOpen(true);
+                    return;
+                  }
+                  await handleEnablePush();
+                }}
+                className="w-full min-h-[44px] px-4 py-3 rounded-2xl bg-[#F85B04] hover:bg-[#E25102] text-white text-xs font-extrabold shadow-md shadow-[#F85B04]/25 transition active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                <BellRing className="w-4 h-4" />
+                <span>
+                  {isIos && !isStandalone
+                    ? locale === "fr"
+                      ? "Ajouter à l'écran d'accueil"
+                      : locale === "es"
+                        ? "Añadir a pantalla de inicio"
+                        : "خطوات الإضافة للشاشة الرئيسية"
+                    : isSubscribingPush
+                      ? locale === "fr"
+                        ? "Activation..."
+                        : locale === "es"
+                          ? "Activando..."
+                          : "جاري التفعيل..."
+                      : locale === "fr"
+                        ? "Activer les notifications"
+                        : locale === "es"
+                          ? "Activar notificaciones"
+                          : "تفعيل الإشعارات الآن"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={dismissPushPopup}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-[#EFEAE4] hover:bg-[#E5DFD7] text-[#161514] text-xs font-bold transition cursor-pointer"
+              >
+                {locale === "fr" ? "Plus tard" : locale === "es" ? "Más tarde" : "لاحقاً"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Post-Earn Google Maps 5-Star Review Reward Popup */}
+      {showReviewPopup && isMerchantReviewEligible && customer.isActivated === true && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            locale === "fr"
+              ? `Évaluer ${merchant.name}`
+              : locale === "es"
+                ? `Valorar ${merchant.name}`
+                : `تقييم ${merchant.name}`
+          }
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
+        >
+          <button
+            type="button"
+            onClick={() => setShowReviewPopup(false)}
+            aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
+            className="fixed inset-0 bg-black/55 backdrop-blur-sm cursor-default"
+          />
+          <div
+            dir={isRTL ? "rtl" : "ltr"}
+            className="relative z-10 w-full max-w-sm bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-6 text-[#161514] space-y-4"
+          >
+            <button
+              type="button"
+              onClick={() => setShowReviewPopup(false)}
+              aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
+              className="absolute top-4 end-4 min-h-[44px] min-w-[44px] rounded-full bg-[#EFEAE4] hover:bg-[#E5DFD7] text-[#161514]/75 flex items-center justify-center transition cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center gap-2.5">
+              <div className="w-12 h-12 rounded-2xl bg-amber-100 border border-amber-300 text-amber-600 flex items-center justify-center shrink-0">
+                <Star className="w-6 h-6 fill-amber-500 text-amber-500" />
+              </div>
+              <div className="pe-8">
+                <span className="inline-block text-[10px] font-bold text-amber-900 bg-amber-100 px-2.5 py-0.5 rounded-full mb-1">
+                  {isCashback
+                    ? normalizeCashbackType(merchant.cashbackType) === "POINTS"
+                      ? locale === "fr"
+                        ? "+Bonus Points 🎁"
+                        : locale === "es"
+                          ? "+Bono Puntos 🎁"
+                          : "مكافأة نقاط 🎁"
+                      : locale === "fr"
+                        ? "+Bonus Cashback 🎁"
+                        : locale === "es"
+                          ? "+Bono Cashback 🎁"
+                          : "مكافأة كاش باك 🎁"
+                    : locale === "fr"
+                      ? "+0,5 Tampon ⭐"
+                      : locale === "es"
+                        ? "+0,5 Sello ⭐"
+                        : "+0.5 ختم ⭐"}
+                </span>
+                <h2 className="text-base font-extrabold text-[#161514] leading-snug">
+                  {locale === "fr"
+                    ? `Vous avez aimé ${merchant.name} ?`
+                    : locale === "es"
+                      ? `¿Te gustó ${merchant.name}?`
+                      : `هل أعجبتك الخدمة في ${merchant.name}؟`}
+                </h2>
+              </div>
+            </div>
+
+            <p className="text-xs text-[#161514]/70 leading-relaxed">
+              {locale === "fr"
+                ? isCashback
+                  ? normalizeCashbackType(merchant.cashbackType) === "POINTS"
+                    ? "Laissez un avis 5 étoiles sur Google Maps et recevez un bonus de points directement sur votre carte !"
+                    : "Laissez un avis 5 étoiles sur Google Maps et recevez un bonus cashback directement dans votre portefeuille !"
+                  : "Laissez un avis 5 étoiles sur Google Maps et recevez immédiatement +0,5 tampon bonus sur votre carte !"
+                : locale === "es"
+                  ? isCashback
+                    ? normalizeCashbackType(merchant.cashbackType) === "POINTS"
+                      ? "¡Deja una reseña de 5 estrellas en Google Maps y recibe puntos extra directamente en tu tarjeta!"
+                      : "¡Deja una reseña de 5 estrellas en Google Maps y recibe un bono cashback en tu cartera!"
+                    : "¡Deja una reseña de 5 estrellas en Google Maps y recibe +0,5 sello extra en tu tarjeta!"
+                  : isCashback
+                    ? normalizeCashbackType(merchant.cashbackType) === "POINTS"
+                      ? "قيّم متجرنا بـ 5 نجوم على خرائط Google واحصل فوراً على مكافأة نقاط تضاف إلى رصيدك!"
+                      : "قيّم متجرنا بـ 5 نجوم على خرائط Google واحصل فوراً على مكافأة كاش باك تضاف إلى محفظتك!"
+                    : "قيّم متجرنا بـ 5 نجوم على خرائط Google واحصل فوراً على نصف ختم (+0.5 ختم) إضافي في بطاقتك!"}
+            </p>
+
+            {customer.hasClaimedReviewReward || reviewStatus === "claimed" ? (
+              <div className="space-y-3">
+                <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-xs flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    {locale === "fr"
+                      ? "✓ Récompense d'avis reçue !"
+                      : locale === "es"
+                        ? "✓ ¡Recompensa por reseña recibida!"
+                        : "✓ تم استلام مكافأة التقييم بنجاح!"}
+                  </span>
+                </div>
+                {reviewNotice && (
+                  <p className="text-xs font-semibold text-emerald-700 leading-relaxed">
+                    {reviewNotice}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowReviewPopup(false)}
+                  className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-[#F85B04] hover:bg-[#E25102] text-white font-bold text-xs transition cursor-pointer"
+                >
+                  {locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
+                </button>
+              </div>
+            ) : reviewStatus === "verifying" ? (
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 font-bold text-xs text-center animate-pulse">
+                {locale === "fr"
+                  ? "⏳ Vérification de votre avis en cours..."
+                  : locale === "es"
+                    ? "⏳ Verificando tu reseña..."
+                    : "⏳ جاري التحقق من تقييمك..."}
+              </div>
+            ) : (
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleStartGoogleReview}
+                  className="w-full min-h-[44px] px-4 py-3 rounded-2xl bg-[#F85B04] hover:bg-[#E25102] text-white font-extrabold text-xs shadow-md shadow-[#F85B04]/25 flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer"
+                >
+                  <Star className="w-4 h-4 fill-white text-white" />
+                  <span>
+                    {locale === "fr"
+                      ? "Noter 5★ sur Google Maps & Recevoir le bonus"
+                      : locale === "es"
+                        ? "Valorar 5★ en Google Maps y recibir bono"
+                        : "تقييم 5 نجوم في خرائط Google واستلام المكافأة"}
+                  </span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </button>
+                {reviewNotice && (
+                  <p className="text-[11px] font-medium text-rose-600 text-center">
+                    {reviewNotice}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowReviewPopup(false)}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-[#EFEAE4] hover:bg-[#E5DFD7] text-[#161514] text-xs font-bold transition cursor-pointer"
+                >
+                  {locale === "fr" ? "Plus tard" : locale === "es" ? "Más tarde" : "لاحقاً"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Universal Multi-Store & Self-Stamp Customer Camera QR Scanner Modal */}
       <CustomerQrScannerModal
         isOpen={isQrScannerOpen}
-        onClose={() => setIsQrScannerOpen(false)}
+        onClose={() => {
+          setIsQrScannerOpen(false);
+          if (pendingReviewTxIdRef.current) {
+            const txId = pendingReviewTxIdRef.current;
+            pendingReviewTxIdRef.current = null;
+            triggerReviewPopupForTx(txId);
+          }
+        }}
         locale={locale}
         merchant={{
           name: merchant.name,
