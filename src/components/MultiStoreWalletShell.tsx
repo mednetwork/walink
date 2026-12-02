@@ -121,7 +121,7 @@ export default function MultiStoreWalletShell({
 
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker
-        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .register("/api/sw", { scope: "/", updateViaCache: "none" })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     }

@@ -186,6 +186,7 @@ export async function middleware(req: NextRequest) {
 
     const isAllowedPassPath =
       pathname === "/wallet" ||
+      pathname === "/api/sw" ||
       pathname === "/api/wallet" ||
       pathname.startsWith("/api/wallet/") ||
       pathname.startsWith("/pass/") ||

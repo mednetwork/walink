@@ -896,7 +896,7 @@ export default function CustomerPassHubClient({
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
       navigator.serviceWorker
-        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .register("/api/sw", { scope: "/", updateViaCache: "none" })
         .then(async (reg) => {
           void reg.update().catch(() => {});
           if ("Notification" in window) {
