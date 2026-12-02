@@ -217,7 +217,7 @@ function resolveBannerContent(
   locale: Locale,
   t: TranslationDictionary,
   fallbackMerchant: { name: string; rewardName: string; radarMessage?: string | null },
-  fallbackCustomer: { name: string }
+  fallbackCustomer: { name: string; isActivated?: boolean }
 ): { title: string; message: string; time: string; actionText: string } {
   const time = t.pass.timeNow;
   const actionText = t.pass.openActionLink;
@@ -251,6 +251,24 @@ function resolveBannerContent(
 
   switch (kind) {
     case "welcome":
+      if (fallbackCustomer.isActivated === false) {
+        return {
+          title:
+            locale === "fr"
+              ? `Bienvenue chez ${merchantName} ! 🎁`
+              : locale === "es"
+                ? `¡Bienvenido a ${merchantName}! 🎁`
+                : `مرحباً بك في ${merchantName}! 🎁`,
+          message:
+            locale === "fr"
+              ? "Votre carte est prête ! Elle sera activée avec votre bonus dès votre première visite."
+              : locale === "es"
+                ? "¡Tu tarjeta está lista! Se activará con tu bono en tu primera visita."
+                : "بطاقتك جاهزة! سيتم تفعيلها وإضافة مكافأتك الأولى عند زيارتك القادمة للمتجر.",
+          time,
+          actionText,
+        };
+      }
       if (params?.isCashback) {
         return {
           title: t.pass.welcomeCashbackTitle.replace(MERCHANT_PLACEHOLDER, merchantName),
@@ -1911,6 +1929,29 @@ export default function CustomerPassHubClient({
           </div>
         )}
 
+        {customer.isActivated === false && (
+          <div
+            className={`p-3.5 rounded-2xl bg-[#FFFBEB] border border-[#FCD34D] text-[#92400E] text-xs font-semibold flex items-start gap-2.5 shadow-sm ${
+              isRTL ? "text-right" : "text-left"
+            }`}
+          >
+            <Gift className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              {locale === "fr"
+                ? isCashback
+                  ? "Carte en attente d'activation — présentez-la au caissier lors de votre première visite pour l'activer et débloquer votre bonus."
+                  : "Carte en attente d'activation — présentez-la au caissier ou scannez le QR du commerce pour recevoir votre premier tampon."
+                : locale === "es"
+                  ? isCashback
+                    ? "Tarjeta pendiente de activación — muéstrala en caja en tu primera visita para activarla y desbloquear tu bono."
+                    : "Tarjeta pendiente de activación — muéstrala en caja o escanea el QR del comercio para recibir tu primer sello."
+                  : isCashback
+                    ? "البطاقة بانتظار التفعيل — قدّمها للكاشير عند أول زيارة لتفعيلها واستلام مكافأة الترحيب."
+                    : "البطاقة بانتظار التفعيل — قدّمها للكاشير أو امسح QR المتجر عند أول زيارة للحصول على أول طابع."}
+            </p>
+          </div>
+        )}
+
         {/* The Live Interactive Wallet Pass */}
         <div className="relative">
           <WalletPassPreview
@@ -2543,6 +2584,11 @@ export default function CustomerPassHubClient({
                 const txTitle = (() => {
                   if (locale === "ar") return tx.note || tx.type;
                   if (tx.type === "CARD_CREATED") {
+                    if (!tx.cashbackDelta && !tx.stampsDelta) {
+                      return locale === "fr"
+                        ? "Carte créée (en attente d'activation)"
+                        : "Tarjeta creada (pendiente de activación)";
+                    }
                     return tx.cashbackDelta
                       ? locale === "fr"
                         ? "Activation de carte + bonus de bienvenue"

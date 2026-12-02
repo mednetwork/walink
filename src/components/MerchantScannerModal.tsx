@@ -65,6 +65,7 @@ export interface CustomerSummary {
   totalVisits: number;
   rewardsRedeemed: number;
   isVip?: boolean;
+  isActivated?: boolean;
   lastVisitAt?: string | Date;
 }
 
@@ -101,6 +102,7 @@ interface MerchantScannerModalProps {
   loyaltyMode?: string;
   cashbackType?: string;
   cashbackRate?: number;
+  welcomeCashback?: number;
   pointsConversionPoints?: number;
   pointsConversionAmount?: number;
   vipCashbackBonus?: number;
@@ -133,6 +135,7 @@ export default function MerchantScannerModal({
   loyaltyMode = "BOTH",
   cashbackType = "CURRENCY",
   cashbackRate = 10,
+  welcomeCashback = 0,
   pointsConversionPoints = 100,
   pointsConversionAmount = 10,
   vipCashbackBonus,
@@ -193,6 +196,16 @@ export default function MerchantScannerModal({
         pointsConversionAmount
       )
     : calculatedEarned;
+  const welcomeBonusValue = Number(Number(welcomeCashback || 0).toFixed(2));
+  const isWelcomeOnlyFirstActivation =
+    Boolean(selectedCustomer && selectedCustomer.isActivated === false) &&
+    welcomeBonusValue > 0;
+  const welcomeBonusDisplay = formatCashbackBalance(
+    welcomeBonusValue,
+    normalizedCashbackType,
+    currency,
+    locale
+  );
 
   // Anti-Fraud Cooldown & Web NFC State
   const [stampDelta, setStampDelta] = useState<number>(1);
@@ -414,13 +427,19 @@ export default function MerchantScannerModal({
           }
           setMessage({
             text:
-              locale === "ar"
-                ? isCustCashback
-                  ? `✅ تم التعرف على بطاقة ${cust.name}! أدخل ثمن الفاتورة لحساب الكاش باك 💰`
-                  : `✅ تم التعرف على بطاقة ${cust.name} (#${cust.memberCode})`
-                : locale === "fr"
-                ? `✅ Carte de ${cust.name} (#${cust.memberCode}) identifiée`
-                : `✅ Tarjeta de ${cust.name} (#${cust.memberCode}) identificada`,
+              cust.isActivated === false && isCustCashback && welcomeBonusValue > 0
+                ? locale === "fr"
+                  ? `✅ Carte de ${cust.name} identifiée — 1re activation : bonus de bienvenue uniquement (${welcomeBonusDisplay})`
+                  : locale === "es"
+                    ? `✅ Tarjeta de ${cust.name} identificada — 1.ª activación: solo bono de bienvenida (${welcomeBonusDisplay})`
+                    : `✅ تم التعرف على بطاقة ${cust.name}! التفعيل الأول سيضيف مكافأة الترحيب فقط (${welcomeBonusDisplay})`
+                : locale === "ar"
+                  ? isCustCashback
+                    ? `✅ تم التعرف على بطاقة ${cust.name}! أدخل ثمن الفاتورة لحساب الكاش باك 💰`
+                    : `✅ تم التعرف على بطاقة ${cust.name} (#${cust.memberCode})`
+                  : locale === "fr"
+                  ? `✅ Carte de ${cust.name} (#${cust.memberCode}) identifiée`
+                  : `✅ Tarjeta de ${cust.name} (#${cust.memberCode}) identificada`,
             type: "success",
           });
           return;
@@ -977,8 +996,9 @@ export default function MerchantScannerModal({
   // Handle Cashback Earn
   const handleCashbackEarn = async () => {
     if (!selectedCustomer) return;
-    const bill = parseFloat(billAmount);
-    if (isNaN(bill) || bill <= 0) {
+    const parsedBill = parseFloat(billAmount);
+    const bill = isNaN(parsedBill) || parsedBill < 0 ? 0 : parsedBill;
+    if (!isWelcomeOnlyFirstActivation && bill <= 0) {
       setMessage({
         text:
           locale === "fr"
@@ -1740,6 +1760,16 @@ export default function MerchantScannerModal({
                 {/* Tab A: Add Cashback */}
                 {posTab === "earn" && (
                   <div className="space-y-2.5">
+                    {isWelcomeOnlyFirstActivation && (
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px] font-bold leading-relaxed">
+                        {locale === "fr"
+                          ? `✨ Première activation : le client recevra uniquement le bonus de bienvenue (+${welcomeBonusDisplay}). Les achats seront crédités dès la visite suivante.`
+                          : locale === "es"
+                            ? `✨ Primera activación: el cliente recibirá solo el bono de bienvenida (+${welcomeBonusDisplay}). Las compras aplicarán desde la próxima visita.`
+                            : `✨ التفعيل الأول للبطاقة: سيتم إضافة مكافأة الترحيب فقط (+${welcomeBonusDisplay})، وسيبدأ احتساب الفواتير من الزيارة القادمة.`}
+                      </div>
+                    )}
+
                     <div className="space-y-1">
                       <label className="text-[11px] text-[#161514]/65 font-semibold block">
                         {t.merchant.billAmountLabel.replace("{currency}", currency)}
@@ -1773,35 +1803,49 @@ export default function MerchantScannerModal({
 
                     {/* Calculation Preview */}
                     <p className="text-[11px] text-[#DA5004] font-semibold leading-tight tabular-nums">
-                      {isPointsMode
+                      {isWelcomeOnlyFirstActivation
                         ? locale === "fr"
-                          ? `Gagné : +${formatCleanNumber(calculatedEarned)} pts (≈ ${calculatedEarnedEquivDh.toFixed(2)} ${currency}) • Taux ${effectivePosRateDisplay}`
+                          ? `Bonus de bienvenue à créditer : +${welcomeBonusDisplay}`
                           : locale === "es"
-                            ? `Ganado: +${formatCleanNumber(calculatedEarned)} pts (≈ ${calculatedEarnedEquivDh.toFixed(2)} ${currency}) • Tasa ${effectivePosRateDisplay}`
-                            : `سيكسب الزبون: +${formatCleanNumber(calculatedEarned)} نقطة (≈ ${calculatedEarnedEquivDh.toFixed(2)} ${currency}) بمعدل ${effectivePosRateDisplay}`
-                        : t.merchant.calculatePreview
-                            .replace("{amount}", String(calculatedEarned))
-                            .replace("{currency}", currency)
-                            .replace("{rate}", String(cashbackCalc.effectiveRate))}
+                            ? `Bono de bienvenida a acreditar: +${welcomeBonusDisplay}`
+                            : `الرصيد المضاف عند التفعيل الأول: +${welcomeBonusDisplay}`
+                        : isPointsMode
+                          ? locale === "fr"
+                            ? `Gagné : +${formatCleanNumber(calculatedEarned)} pts (≈ ${calculatedEarnedEquivDh.toFixed(2)} ${currency}) • Taux ${effectivePosRateDisplay}`
+                            : locale === "es"
+                              ? `Ganado: +${formatCleanNumber(calculatedEarned)} pts (≈ ${calculatedEarnedEquivDh.toFixed(2)} ${currency}) • Tasa ${effectivePosRateDisplay}`
+                              : `سيكسب الزبون: +${formatCleanNumber(calculatedEarned)} نقطة (≈ ${calculatedEarnedEquivDh.toFixed(2)} ${currency}) بمعدل ${effectivePosRateDisplay}`
+                          : t.merchant.calculatePreview
+                              .replace("{amount}", String(calculatedEarned))
+                              .replace("{currency}", currency)
+                              .replace("{rate}", String(cashbackCalc.effectiveRate))}
                     </p>
 
                     <button
                       type="button"
-                      disabled={loading || calculatedEarned <= 0}
+                      disabled={
+                        loading || (!isWelcomeOnlyFirstActivation && calculatedEarned <= 0)
+                      }
                       onClick={handleCashbackEarn}
                       className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 shadow-md shadow-[#F85B04]/20 tabular-nums"
                     >
                       <Plus className="w-4 h-4" />
                       <span>
-                        {isPointsMode
+                        {isWelcomeOnlyFirstActivation
                           ? locale === "fr"
-                            ? `Confirmer +${formatCleanNumber(calculatedEarned)} pts`
+                            ? `Activer la carte (+${welcomeBonusDisplay})`
                             : locale === "es"
-                              ? `Confirmar +${formatCleanNumber(calculatedEarned)} pts`
-                              : `تأكيد إضافة +${formatCleanNumber(calculatedEarned)} نقطة`
-                          : t.merchant.confirmEarnBtn
-                              .replace("{amount}", String(calculatedEarned))
-                              .replace("{currency}", currency)}
+                              ? `Activar tarjeta (+${welcomeBonusDisplay})`
+                              : `تفعيل البطاقة وإضافة الترحيب (+${welcomeBonusDisplay})`
+                          : isPointsMode
+                            ? locale === "fr"
+                              ? `Confirmer +${formatCleanNumber(calculatedEarned)} pts`
+                              : locale === "es"
+                                ? `Confirmar +${formatCleanNumber(calculatedEarned)} pts`
+                                : `تأكيد إضافة +${formatCleanNumber(calculatedEarned)} نقطة`
+                            : t.merchant.confirmEarnBtn
+                                .replace("{amount}", String(calculatedEarned))
+                                .replace("{currency}", currency)}
                       </span>
                     </button>
                   </div>

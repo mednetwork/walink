@@ -178,10 +178,10 @@ async function activateReferralInTx(
 
   let refBonusDH = 0;
   if (isReferrerCashback) {
-    if (merchant.welcomeCashback && merchant.welcomeCashback > 0) {
-      refBonusDH = Number((merchant.welcomeCashback * 0.5).toFixed(2));
-    } else if (merchant.referralBonus && merchant.referralBonus > 0) {
-      refBonusDH = Number((merchant.referralBonus * 0.5).toFixed(2));
+    if (merchant.referralBonus && merchant.referralBonus > 0) {
+      refBonusDH = Number(merchant.referralBonus);
+    } else if (merchant.welcomeCashback && merchant.welcomeCashback > 0) {
+      refBonusDH = Number((Number(merchant.welcomeCashback) * 0.5).toFixed(2));
     } else {
       refBonusDH = 5;
     }

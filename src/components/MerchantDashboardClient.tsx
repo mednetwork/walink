@@ -5237,6 +5237,7 @@ export default function MerchantDashboardClient({
         loyaltyMode={merchant.loyaltyMode}
         cashbackType={merchant.cashbackType}
         cashbackRate={merchant.cashbackRate}
+        welcomeCashback={merchant.welcomeCashback}
         pointsConversionPoints={merchant.pointsConversionPoints}
         pointsConversionAmount={merchant.pointsConversionAmount}
         vipCashbackBonus={merchant.vipCashbackBonus}

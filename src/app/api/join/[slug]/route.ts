@@ -8,7 +8,6 @@ import {
   ensureMerchantDailySalt,
   verifyDailyStampCode,
 } from "@/lib/daily-stamp-code";
-import { formatCashbackBalance } from "@/lib/cashback";
 import {
   ensureCustomerIdentity,
   readCustomerSessionFromRequest,
@@ -489,8 +488,6 @@ export async function POST(
     }
 
     const isCashback = effectiveLoyaltyType === "CASHBACK";
-    const welcomeBonus = isCashback ? Number(merchant.welcomeCashback || 0) : 0;
-
     const isReferred = Boolean(referrerCustomer);
 
     // Determine custom security PIN, inherited PIN, or default to 4-digit memberCode
@@ -501,11 +498,9 @@ export async function POST(
         ? securityPin.trim()
         : inheritedPin || memberCode;
 
-    // Create new customer:
-    // Organic customers receive their welcome gift immediately and are active.
-    // Referred customers start unactivated (0 balance) until their first store visit.
-    const initialStamps = isCashback ? 0 : isReferred ? 0 : 1;
-    const initialCashback = isReferred ? 0 : welcomeBonus;
+    // All self-registered cards start unactivated (0 balance / 0 stamps) until first store activation.
+    const initialStamps = 0;
+    const initialCashback = 0;
 
     // Create new customer and initial CARD_CREATED transaction atomically
     const newCustomer = await prisma.$transaction(async (tx) => {
@@ -523,31 +518,25 @@ export async function POST(
           totalCashbackEarned: initialCashback,
           totalVisits: 0,
           referredByCode: referrerCustomer ? referrerCustomer.memberCode : null,
-          isActivated: !isReferred,
+          isActivated: false,
           walletType: "WEBPASS",
           pushSubscription: inheritedPush,
         },
       });
 
-      const welcomeTextAr = formatCashbackBalance(
-        welcomeBonus,
-        merchant.cashbackType,
-        merchant.currency || "DH",
-        "ar"
-      );
       await tx.transaction.create({
         data: {
           merchantId: merchant.id,
           customerId: created.id,
           type: "CARD_CREATED",
-          stampsDelta: initialStamps,
-          cashbackDelta: initialCashback,
+          stampsDelta: 0,
+          cashbackDelta: 0,
           staffName: "النظام",
           note: isReferred
             ? "إنشاء بطاقة عبر دعوة صديق (بانتظار التفعيل عند أول زيارة للمتجر) 🎁"
             : isCashback
-            ? `تفعيل بطاقة كاش باك + هدية ترحيبية ${welcomeTextAr}`
-            : "تفعيل بطاقة الأختام + أول ختم ترحيبي هدية 🎁",
+              ? "إنشاء بطاقة جديدة (بانتظار التفعيل عند أول زيارة للمتجر)"
+              : "إنشاء بطاقة الأختام (بانتظار التفعيل عند أول زيارة للمتجر)",
         },
       });
 
@@ -560,26 +549,19 @@ export async function POST(
       defaultPassSerial: newCustomer.passSerial,
     });
 
-    const localizedWelcomeText = formatCashbackBalance(
-      welcomeBonus,
-      merchant.cashbackType,
-      merchant.currency || "DH",
-      lang
-    );
+    const createdMessage =
+      lang === "fr"
+        ? "Carte créée avec succès ! Présentez-la en magasin lors de votre première visite pour l'activer."
+        : lang === "es"
+          ? "¡Tarjeta creada con éxito! Preséntala en tienda en tu primera visita para activarla."
+          : "تم إنشاء بطاقتك بنجاح! تفضل بزيارتنا لتفعيل بطاقتك واستلام هديتك الأولى.";
+
     const res = NextResponse.json(
       {
         existing: false,
         passSerial: newCustomer.passSerial,
-        isActivated: !isReferred,
-        message: isReferred
-          ? "تم إنشاء بطاقتك بنجاح! تفضل بزيارتنا لتفعيل هديتك الأولى."
-          : isCashback
-          ? lang === "fr"
-            ? `Carte activée avec succès ! Bonus de bienvenue : ${localizedWelcomeText}`
-            : lang === "es"
-              ? `¡Tarjeta activada con éxito! Bono de bienvenida: ${localizedWelcomeText}`
-              : `تم تفعيل بطاقة الكاش باك بنجاح وحصلت على ${localizedWelcomeText} كهدية ترحيبية!`
-          : "تم تفعيل بطاقتك بنجاح وحصلت على أول ختم هدية!",
+        isActivated: false,
+        message: createdMessage,
       },
       { status: 201 }
     );

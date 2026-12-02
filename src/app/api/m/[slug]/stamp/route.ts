@@ -147,33 +147,12 @@ async function processReferralActivationInTx(
     if (typeof firstBillEarnedCashback === "number" && firstBillEarnedCashback > 0) {
       // Phase 69 Rule: 50% of referred friend's first-bill cashback ONLY (excluding welcome gift)
       refBonusDH = Number((firstBillEarnedCashback * 0.5).toFixed(2));
+    } else if (merchant.referralBonus && merchant.referralBonus > 0) {
+      refBonusDH = Number(merchant.referralBonus);
+    } else if (merchant.welcomeCashback && merchant.welcomeCashback > 0) {
+      refBonusDH = Number((Number(merchant.welcomeCashback) * 0.5).toFixed(2));
     } else {
-      const physicalTxs = await tx.transaction.findMany({
-        where: {
-          customerId: referrer.id,
-          type: "CASHBACK_EARNED",
-          cashbackDelta: { gt: 0 },
-          staffName: { not: "النظام" },
-        },
-        orderBy: { cashbackDelta: "asc" },
-        take: 10,
-        select: { cashbackDelta: true, type: true, staffName: true, note: true },
-      });
-      const lowestPhysical = physicalTxs.find((row) => isPhysicalCounterVisit(row));
-
-      if (
-        lowestPhysical &&
-        typeof lowestPhysical.cashbackDelta === "number" &&
-        lowestPhysical.cashbackDelta > 0
-      ) {
-        refBonusDH = Number((lowestPhysical.cashbackDelta * 0.5).toFixed(2));
-      } else if (merchant.welcomeCashback && merchant.welcomeCashback > 0) {
-        refBonusDH = Number((merchant.welcomeCashback * 0.5).toFixed(2));
-      } else if (merchant.referralBonus && merchant.referralBonus > 0) {
-        refBonusDH = Number((merchant.referralBonus * 0.5).toFixed(2));
-      } else {
-        refBonusDH = 5;
-      }
+      refBonusDH = 5;
     }
   }
 
@@ -563,7 +542,9 @@ export async function POST(
 
     if (action === "CASHBACK_EARN") {
       const bill = Number(billAmount || 0);
-      if (isNaN(bill) || bill <= 0) {
+      const isWelcomeOnlyFirstActivation =
+        customer.isActivated === false && Number(merchant.welcomeCashback || 0) > 0;
+      if (isNaN(bill) || (isWelcomeOnlyFirstActivation ? bill < 0 : bill <= 0)) {
         return NextResponse.json(
           { error: "يرجى إدخال مبلغ فاتورة صحيح أكبر من صفر" },
           { status: 400 }
@@ -676,10 +657,23 @@ export async function POST(
 
       // Action 2: CASHBACK_EARN
       if (action === "CASHBACK_EARN") {
-        const bill = Number(billAmount || 0);
+        const bill = Math.max(0, Number(billAmount || 0));
         const isFirstActivation = lockedCustomer.isActivated === false;
-        const { earned, effectiveRate: effectiveCashbackRate } =
-          calculateCashbackEarned(bill, merchant, isVipCustomer);
+        const welcomeBonusAmount = Number(merchant.welcomeCashback || 0);
+        const isWelcomeOnlyActivation = isFirstActivation && welcomeBonusAmount > 0;
+
+        if (!isWelcomeOnlyActivation && bill <= 0) {
+          throw new StampValidationError(
+            "يرجى إدخال مبلغ فاتورة صحيح أكبر من صفر",
+            400
+          );
+        }
+
+        const calcResult = calculateCashbackEarned(bill, merchant, isVipCustomer);
+        const earned = isWelcomeOnlyActivation
+          ? Number(welcomeBonusAmount.toFixed(2))
+          : calcResult.earned;
+        const effectiveCashbackRate = calcResult.effectiveRate;
         const newBalance = Number(
           ((lockedCustomer.cashbackBalance || 0) + earned).toFixed(2)
         );
@@ -713,7 +707,7 @@ export async function POST(
           data: {
             cashbackBalance: { increment: earned },
             totalCashbackEarned: { increment: earned },
-            totalSpent: { increment: bill },
+            totalSpent: { increment: bill > 0 ? bill : 0 },
             totalVisits: { increment: 1 },
             isVip: isVipCustomer,
             isActivated: true,
@@ -726,15 +720,17 @@ export async function POST(
             merchantId: merchant.id,
             customerId: lockedCustomer.id,
             type: "CASHBACK_EARNED",
-            billAmount: bill,
+            billAmount: bill > 0 ? bill : null,
             cashbackDelta: earned,
             staffName: resolvedStaffName,
             branchName: resolvedBranchName,
-            note: isFirstActivation
-              ? `تفعيل البطاقة + رصيد الفاتورة الأولى +${earnedDisplayAr} 💰🎁`
-              : isVipCustomer
-              ? `كاش باك VIP الذهبي (${rateLabelAr}) على فاتورة ${bill} ${currency} → +${earnedDisplayAr}`
-              : `كاش باك (${baseRateLabelAr}) على فاتورة ${bill} ${currency} → +${earnedDisplayAr}`,
+            note: isWelcomeOnlyActivation
+              ? `تفعيل البطاقة + مكافأة الترحيب +${earnedDisplayAr} 💰🎁`
+              : isFirstActivation
+                ? `تفعيل البطاقة + رصيد الفاتورة الأولى +${earnedDisplayAr} 💰🎁`
+                : isVipCustomer
+                  ? `كاش باك VIP الذهبي (${rateLabelAr}) على فاتورة ${bill} ${currency} → +${earnedDisplayAr}`
+                  : `كاش باك (${baseRateLabelAr}) على فاتورة ${bill} ${currency} → +${earnedDisplayAr}`,
             createdAt: now,
           },
         });
@@ -745,9 +741,11 @@ export async function POST(
             customerId: lockedCustomer.id,
             type: "CASHBACK",
             title: merchant.name,
-            body: isFirstActivation
-              ? `🎉 أهلاً بك! تم تفعيل بطاقتك وإضافة +${earnedDisplayAr}! رصيدك المتاح: ${newBalanceDisplayAr}.`
-              : `💰 تمت إضافة +${earnedDisplayAr} إلى بطاقتك! رصيدك المتاح: ${newBalanceDisplayAr}.`,
+            body: isWelcomeOnlyActivation
+              ? `🎉 أهلاً بك! تم تفعيل بطاقتك وإضافة مكافأة الترحيب +${earnedDisplayAr}! رصيدك المتاح: ${newBalanceDisplayAr}.`
+              : isFirstActivation
+                ? `🎉 أهلاً بك! تم تفعيل بطاقتك وإضافة +${earnedDisplayAr}! رصيدك المتاح: ${newBalanceDisplayAr}.`
+                : `💰 تمت إضافة +${earnedDisplayAr} إلى بطاقتك! رصيدك المتاح: ${newBalanceDisplayAr}.`,
             createdAt: now,
           },
         });
@@ -774,13 +772,15 @@ export async function POST(
           });
         }
 
+        const firstBillReferralEarned =
+          bill > 0 ? calculateCashbackEarned(bill, merchant, false).earned : undefined;
         const referrerPush = isFirstActivation
           ? await processReferralActivationInTx(
               tx,
               lockedCustomer,
               merchant,
               now,
-              earned
+              firstBillReferralEarned
             )
           : null;
 
@@ -792,6 +792,7 @@ export async function POST(
           earned,
           bill,
           isFirstActivation,
+          isWelcomeOnlyActivation,
           effectiveCashbackRate,
           referrerPush,
         };
@@ -1197,7 +1198,7 @@ export async function POST(
     }
 
     if (txOutcome.kind === "CASHBACK_EARN") {
-      const { earned, bill, isFirstActivation, effectiveCashbackRate } = txOutcome;
+      const { earned, bill, isFirstActivation, isWelcomeOnlyActivation, effectiveCashbackRate } = txOutcome;
       const earnedText = formatCashbackWithEquivalent(earned, merchant, lang);
       const rateText = formatCashbackRateDisplay(
         effectiveCashbackRate,
@@ -1205,17 +1206,23 @@ export async function POST(
         currency,
         lang
       );
-      const earnMsg = isFirstActivation
+      const earnMsg = isWelcomeOnlyActivation
         ? lang === "fr"
-          ? `🎉 Carte de ${txOutcome.updatedCustomer.name} activée avec bonus de première visite (+${earnedText}) !`
+          ? `🎉 Carte de ${txOutcome.updatedCustomer.name} activée ! Bonus de bienvenue (+${earnedText}) crédité.`
           : lang === "es"
-          ? `¡🎉 Tarjeta de ${txOutcome.updatedCustomer.name} activada con bono de primera visita (+${earnedText})!`
-          : `🎉 تم تفعيل بطاقة ${txOutcome.updatedCustomer.name} وإضافة رصيد الزيارة الأولى (+${earnedText}) بنجاح!`
-        : lang === "fr"
-        ? `+${earnedText} (${rateText}) crédités à ${txOutcome.updatedCustomer.name} avec succès !`
-        : lang === "es"
-        ? `¡+${earnedText} (${rateText}) acreditados a ${txOutcome.updatedCustomer.name} con éxito!`
-        : `تمت إضافة +${earnedText} (${rateText}) لـ ${txOutcome.updatedCustomer.name} بنجاح!`;
+            ? `¡🎉 Tarjeta de ${txOutcome.updatedCustomer.name} activada! Bono de bienvenida (+${earnedText}) acreditado.`
+            : `🎉 تم تفعيل بطاقة ${txOutcome.updatedCustomer.name} وإضافة مكافأة الترحيب فقط (+${earnedText})! سيُحتسب ربح الفواتير من الزيارة القادمة.`
+        : isFirstActivation
+          ? lang === "fr"
+            ? `🎉 Carte de ${txOutcome.updatedCustomer.name} activée avec bonus de première visite (+${earnedText}) !`
+            : lang === "es"
+            ? `¡🎉 Tarjeta de ${txOutcome.updatedCustomer.name} activada con bono de primera visita (+${earnedText})!`
+            : `🎉 تم تفعيل بطاقة ${txOutcome.updatedCustomer.name} وإضافة رصيد الزيارة الأولى (+${earnedText}) بنجاح!`
+          : lang === "fr"
+          ? `+${earnedText} (${rateText}) crédités à ${txOutcome.updatedCustomer.name} avec succès !`
+          : lang === "es"
+          ? `¡+${earnedText} (${rateText}) acreditados a ${txOutcome.updatedCustomer.name} con éxito!`
+          : `تمت إضافة +${earnedText} (${rateText}) لـ ${txOutcome.updatedCustomer.name} بنجاح!`;
 
       return NextResponse.json({
         success: true,

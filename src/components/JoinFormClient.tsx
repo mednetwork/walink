@@ -465,7 +465,6 @@ export default function JoinFormClient({
   const isCashback = selectedLoyaltyType === "CASHBACK";
   const cashbackType = normalizeCashbackType(merchant.cashbackType);
   const cashbackRate = merchant.cashbackRate || (cashbackType === "POINTS" ? 2 : 10);
-  const welcomeCashback = merchant.welcomeCashback ?? 5;
   const pointsConversionPoints = merchant.pointsConversionPoints || 100;
   const pointsConversionAmount = merchant.pointsConversionAmount || 10;
   const currency = merchant.currency || "DH";
@@ -829,12 +828,12 @@ export default function JoinFormClient({
             rewardName={merchant.rewardName}
             cashbackType={cashbackType}
             cashbackRate={cashbackRate}
-            cashbackBalance={welcomeCashback}
+            cashbackBalance={0}
             minCashbackRedeem={merchant.minCashbackRedeem}
             pointsConversionPoints={pointsConversionPoints}
             pointsConversionAmount={pointsConversionAmount}
             currency={currency}
-            stamps={1}
+            stamps={0}
             memberCode="----"
             compact
             locale={locale}

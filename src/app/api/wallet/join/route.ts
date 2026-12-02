@@ -174,9 +174,9 @@ export async function POST(req: NextRequest) {
       es: `Bienvenido a ${merchant.name}`,
     };
     const welcomeBodies = {
-      ar: "تمت إضافة بطاقتك بنجاح إلى محفظتك! امسح QR عند كل زيارة للاستفادة.",
-      fr: "Votre carte a été ajoutée à votre portefeuille ! Scannez le QR à chaque visite.",
-      es: "¡Tu tarjeta se añadió a tu cartera! Escanea el QR en cada visita.",
+      ar: "تمت إضافة بطاقتك إلى محفظتك! قدّمها عند زيارتك الأولى لتفعيلها.",
+      fr: "Votre carte a été ajoutée à votre portefeuille ! Présentez-la lors de votre première visite pour l'activer.",
+      es: "¡Tu tarjeta se añadió a tu cartera! Preséntala en tu primera visita para activarla.",
     };
 
     const createdCustomer = await prisma.$transaction(async (tx) => {
@@ -210,7 +210,9 @@ export async function POST(req: NextRequest) {
           merchantId: merchant.id,
           type: "CARD_CREATED",
           stampsDelta: 0,
-          note: "إضافة سريعة من محفظة العميل الموحدة",
+          cashbackDelta: 0,
+          staffName: "النظام",
+          note: "إضافة سريعة من محفظة العميل الموحدة (بانتظار التفعيل عند أول زيارة)",
         },
       });
 
