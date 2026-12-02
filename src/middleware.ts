@@ -25,17 +25,23 @@ function stealth404(req: NextRequest) {
   return NextResponse.rewrite(notFoundUrl, { status: 404 });
 }
 
+const KNOWN_DOMAINS = new Set([
+  "walink.ma",
+  "www.walink.ma",
+  "wadmin.walink.ma",
+  "wstore.walink.ma",
+  "wclient.walink.ma",
+  "wjoin.walink.ma",
+]);
+
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
-  const host = rawHost.toLowerCase().split(":")[0].trim();
+  const hostHeader = (req.headers.get("host") || "").toLowerCase().split(":")[0].trim();
+  const host = KNOWN_DOMAINS.has(hostHeader) ? hostHeader : hostHeader;
 
-  const isLocalhost =
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host.endsWith(".local") ||
-    host.includes("webcontainer") ||
-    !host.includes(".");
+  const isLoopbackHost =
+    host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+  const isLocalhost = isLoopbackHost;
 
   // -------------------------------------------------------------
   // 0. UNIVERSAL PASSKIT & GOOGLE WALLET MEDIA BYPASS

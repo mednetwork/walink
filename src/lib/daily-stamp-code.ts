@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { invalidateMerchantCache } from "@/lib/cache";
 
 export const MOROCCO_TIMEZONE = "Africa/Casablanca";
+const COMPARE_HMAC_KEY = randomBytes(32);
 export const VALID_STAMP_METHODS = ["MERCHANT_SCAN", "CUSTOMER_QR"] as const;
 export type StampMethodType = (typeof VALID_STAMP_METHODS)[number];
 
@@ -19,11 +20,21 @@ export function normalizeSelfStampCooldownHours(raw?: unknown): number {
   return 24;
 }
 
+const NODE_DEV_DAILY_SECRET_SYM = Symbol.for("walink.node.dev.daily.secret");
+
 function getDailyCodeMasterSecret(): string {
-  return (
-    process.env.ADMIN_SESSION_SECRET ||
-    "fallback_secret_walink_2026"
-  );
+  const envSecret = process.env.ADMIN_SESSION_SECRET?.trim();
+  if (envSecret) {
+    return envSecret;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("ADMIN_SESSION_SECRET is required in production.");
+  }
+  const store = globalThis as Record<symbol, string | undefined>;
+  if (!store[NODE_DEV_DAILY_SECRET_SYM]) {
+    store[NODE_DEV_DAILY_SECRET_SYM] = randomBytes(32).toString("hex");
+  }
+  return store[NODE_DEV_DAILY_SECRET_SYM] as string;
 }
 
 /**
@@ -65,16 +76,17 @@ export async function ensureMerchantDailySalt(
 }
 
 /**
- * Constant-time UTF-8 string comparison using Node's crypto.timingSafeEqual
- * with an explicit byte-length guard so mismatched inputs never throw RangeError.
+ * Constant-time UTF-8 string comparison that hashes both inputs with HMAC-SHA256
+ * to a fixed 32-byte digest before calling Node's crypto.timingSafeEqual.
  */
 export function timingSafeCompare(a: string, b: string): boolean {
-  const bufA = Buffer.from(String(a), "utf8");
-  const bufB = Buffer.from(String(b), "utf8");
-  if (bufA.length === 0 || bufA.length !== bufB.length) {
-    return false;
-  }
-  return timingSafeEqual(bufA, bufB);
+  const hmacA = createHmac("sha256", COMPARE_HMAC_KEY)
+    .update(String(a), "utf8")
+    .digest();
+  const hmacB = createHmac("sha256", COMPARE_HMAC_KEY)
+    .update(String(b), "utf8")
+    .digest();
+  return timingSafeEqual(hmacA, hmacB);
 }
 
 /**

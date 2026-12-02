@@ -245,6 +245,12 @@ export async function POST(
   try {
     const { slug } = params;
     const session = await getStoreSessionFromCookies(req.cookies, slug);
+    if (!session) {
+      return NextResponse.json(
+        { error: "غير مصرح بالوصول، يرجى تسجيل الدخول برمز PIN الخاص بالمتجر" },
+        { status: 401 }
+      );
+    }
     const body = await req.json();
     const {
       customerId,

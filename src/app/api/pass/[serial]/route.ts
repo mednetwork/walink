@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { readCustomerSessionFromRequest } from "@/lib/customer-session";
 import { getLocalizedRewardName } from "@/lib/i18n/rewards";
 import { Locale } from "@/lib/i18n/translations";
+
+function maskPhone(phone: string): string {
+  const clean = phone.replace(/\D/g, "");
+  if (clean.length < 4) return "••••";
+  return `${clean.slice(0, 2)}••••••${clean.slice(-2)}`;
+}
 
 export async function GET(
   req: NextRequest,
@@ -185,11 +192,14 @@ export async function GET(
       };
     });
 
+    const session = await readCustomerSessionFromRequest(req);
+    const isAuthorizedOwner = Boolean(session && session.phone === customer.phone);
+
     return NextResponse.json({
       customer: {
         id: customer.id,
         name: customer.name,
-        phone: customer.phone,
+        phone: isAuthorizedOwner ? customer.phone : maskPhone(customer.phone),
         memberCode: customer.memberCode,
         passSerial: customer.passSerial,
         loyaltyType: customer.loyaltyType,
@@ -204,7 +214,11 @@ export async function GET(
         referralsCount: customer.referralsCount,
         lastVisitAt: customer.lastVisitAt,
         walletType: customer.walletType,
-        pushSubscription: customer.pushSubscription,
+        pushSubscription: isAuthorizedOwner
+          ? customer.pushSubscription
+          : customer.pushSubscription
+            ? "configured"
+            : null,
       },
       merchant: customer.merchant,
       transactions: customer.transactions,

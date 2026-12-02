@@ -5,9 +5,9 @@ import {
   checkRateLimit,
   recordFailedAttempt,
   resetFailedAttempts,
-  timingSafeCompare,
   createAdminToken,
 } from "@/lib/auth";
+import { timingSafeCompare } from "@/lib/daily-stamp-code";
 
 export const dynamic = "force-dynamic";
 
@@ -40,8 +40,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const expectedUser = process.env.ADMIN_USERNAME || "admin";
-    const expectedPass = process.env.ADMIN_PASSWORD || "WalinkAdmin2026_SecureKey!";
+    const expectedUser = process.env.ADMIN_USERNAME?.trim();
+    const expectedPass = process.env.ADMIN_PASSWORD;
+    const sessionSecret = process.env.ADMIN_SESSION_SECRET?.trim();
+
+    if (!expectedUser || !expectedPass || !sessionSecret) {
+      console.error("[AdminAuth] Missing ADMIN_USERNAME, ADMIN_PASSWORD, or ADMIN_SESSION_SECRET.");
+      return NextResponse.json(
+        { error: "إعدادات مصادقة المشرف غير مكتملة على الخادم." },
+        { status: 503 }
+      );
+    }
 
     const userMatches = timingSafeCompare(String(username).trim(), expectedUser);
     const passMatches = timingSafeCompare(String(password), expectedPass);

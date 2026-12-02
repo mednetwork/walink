@@ -422,29 +422,32 @@ export async function POST(
     // Generate a 12-code candidate pool & verify uniqueness in 1 batch query in parallel with referrer lookup
     const candidatePool = new Set<string>();
     while (candidatePool.size < 12) {
-      candidatePool.add(Math.floor(1000 + Math.random() * 9000).toString());
+      candidatePool.add(crypto.randomInt(1000, 10000).toString());
     }
     const candidateCodes = Array.from(candidatePool);
     const trimmedRef = ref && typeof ref === "string" ? ref.trim() : "";
 
-    const [takenCodeRows, explicitReferrer, identityReferral] = await Promise.all([
-      prisma.customer.findMany({
-        where: {
-          merchantId: merchant.id,
-          memberCode: { in: candidateCodes },
-        },
-        select: { memberCode: true },
-      }),
-      trimmedRef
-        ? prisma.customer.findFirst({
-            where: {
-              merchantId: merchant.id,
-              memberCode: trimmedRef,
-            },
-          })
-        : Promise.resolve(null),
-      resolveIdentityReferralForMerchant(normalizedPhone, merchant.id),
-    ]);
+    const [takenCodeRows, explicitReferrer, identityReferral, existingIdentityCount, existingOtherCardsCount] =
+      await Promise.all([
+        prisma.customer.findMany({
+          where: {
+            merchantId: merchant.id,
+            memberCode: { in: candidateCodes },
+          },
+          select: { memberCode: true },
+        }),
+        trimmedRef
+          ? prisma.customer.findFirst({
+              where: {
+                merchantId: merchant.id,
+                memberCode: trimmedRef,
+              },
+            })
+          : Promise.resolve(null),
+        resolveIdentityReferralForMerchant(normalizedPhone, merchant.id),
+        prisma.customerIdentity.count({ where: { phone: normalizedPhone } }),
+        prisma.customer.count({ where: { phone: normalizedPhone } }),
+      ]);
 
     let referrerCustomer = explicitReferrer;
     if (!referrerCustomer && identityReferral.referrerMemberCode) {
@@ -482,7 +485,7 @@ export async function POST(
         select: { id: true },
       });
       if (existsFallback) {
-        fallbackCode = Math.floor(1000 + Math.random() * 9000).toString();
+        fallbackCode = crypto.randomInt(1000, 10000).toString();
       }
       memberCode = fallbackCode;
     }
@@ -565,11 +568,19 @@ export async function POST(
       },
       { status: 201 }
     );
-    await setCustomerSessionCookie(
-      res,
-      normalizedPhone,
-      req.headers.get("host")
-    );
+
+    const hasExistingAccountElsewhere =
+      existingIdentityCount > 0 || existingOtherCardsCount > 0;
+    const hasMatchingWalletSession = walletSession?.phone === normalizedPhone;
+
+    // Only mint multi-store wallet cookie for brand-new phones or already-authenticated sessions
+    if (!hasExistingAccountElsewhere || hasMatchingWalletSession) {
+      await setCustomerSessionCookie(
+        res,
+        normalizedPhone,
+        req.headers.get("host")
+      );
+    }
     return res;
   } catch (error: unknown) {
     console.error("Error in customer onboarding join API:", error);

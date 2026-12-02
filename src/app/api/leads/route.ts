@@ -1,8 +1,14 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { requireSuperAdmin } from "@/lib/auth";
+import { checkJoinLookupRateLimit } from "@/lib/daily-stamp-code";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    if (!(await requireSuperAdmin(req))) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
     const leads = await prisma.lead.findMany({
       orderBy: { createdAt: "desc" },
     });
@@ -16,6 +22,16 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const fwd = req.headers.get("x-forwarded-for");
+    const ip = fwd ? fwd.split(",")[0]?.trim() || "unknown" : req.headers.get("x-real-ip")?.trim() || "unknown";
+    const rate = checkJoinLookupRateLimit(ip, "leads-submit");
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { ok: false, error: "تم إرسال طلبات كثيرة مؤخراً. يرجى الانتظار قليلاً." },
+        { status: 429 }
+      );
+    }
+
     const body = await req.json();
     const {
       shopName,
@@ -57,6 +73,9 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    if (!(await requireSuperAdmin(req))) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
     const body = await req.json();
     const { leadId, status, action } = body;
 
@@ -178,7 +197,7 @@ export async function PATCH(req: NextRequest) {
           },
         });
 
-        const random4Digit = Math.floor(1000 + Math.random() * 9000).toString();
+        const random4Digit = crypto.randomInt(1000, 10000).toString();
         const passSerial = `pass-${uniqueSlug}-${random4Digit}`;
         await tx.customer.create({
           data: {

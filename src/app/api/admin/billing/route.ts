@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { requireSuperAdmin } from "@/lib/auth";
 import { buildBillingRows } from "@/lib/billing";
 import {
   INSTALLATION_FEE_MAD,
@@ -12,6 +13,9 @@ import {
 
 export async function GET(req: NextRequest) {
   try {
+    if (!(await requireSuperAdmin(req))) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const monthParam = req.nextUrl.searchParams.get("month");
     const data = await buildBillingRows(monthParam);
     return NextResponse.json(data);
@@ -24,6 +28,9 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    if (!(await requireSuperAdmin(req))) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const body = (await req.json()) as {
       merchantId?: string;
       month?: string;

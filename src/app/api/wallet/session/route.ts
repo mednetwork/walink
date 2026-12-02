@@ -7,6 +7,7 @@ import {
   loadCustomerWalletPayload,
   setCustomerSessionCookie,
 } from "@/lib/customer-session";
+import { verifyPassBootstrapToken } from "@/lib/customer-session-token";
 import {
   checkJoinLookupRateLimit,
   ensureMerchantDailySalt,
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as {
       mode?: string;
       passSerial?: string;
+      bootstrapToken?: string;
       phone?: string;
       pin?: string;
       dailyCode?: string;
@@ -46,7 +48,7 @@ export async function POST(req: NextRequest) {
 
     const hostHeader = req.headers.get("host");
 
-    // 1. Silent Bootstrap Mode from a valid unguessable passSerial (/pass/[serial])
+    // 1. Silent Bootstrap Mode from a server-signed /pass/[serial] bootstrapToken
     if (body.mode === "bootstrap") {
       const serial = typeof body.passSerial === "string" ? body.passSerial.trim() : "";
       if (!serial || serial.length < 6 || serial.length > 64) {
@@ -63,9 +65,24 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const isValidToken = await verifyPassBootstrapToken(body.bootstrapToken, serial);
+      if (!isValidToken) {
+        return NextResponse.json(
+          {
+            error:
+              lang === "fr"
+                ? "Jeton de session invalide ou expiré"
+                : lang === "es"
+                  ? "Token de sesión inválido o caducado"
+                  : "رمز التحقق غير صالح أو منتهي الصلاحية",
+          },
+          { status: 401 },
+        );
+      }
+
       const customer = await prisma.customer.findUnique({
         where: { passSerial: serial },
-        select: { phone: true, name: true, passSerial: true },
+        select: { phone: true, name: true, passSerial: true, isActivated: true },
       });
 
       if (!customer) {
@@ -79,6 +96,24 @@ export async function POST(req: NextRequest) {
                   : "البطاقة غير موجودة",
           },
           { status: 404 },
+        );
+      }
+
+      const cardsCount = await prisma.customer.count({
+        where: { phone: customer.phone },
+      });
+
+      if (customer.isActivated === false && cardsCount > 1) {
+        return NextResponse.json(
+          {
+            error:
+              lang === "fr"
+                ? "Veuillez activer cette carte en magasin ou déverrouiller votre portefeuille avec le code du jour."
+                : lang === "es"
+                  ? "Activa esta tarjeta en tienda o desbloquea tu cartera con el código del día."
+                  : "يرجى تفعيل هذه البطاقة في المتجر أو فتح محفظتك باستخدام كود اليوم.",
+          },
+          { status: 403 },
         );
       }
 

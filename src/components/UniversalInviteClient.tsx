@@ -127,6 +127,7 @@ export default function UniversalInviteClient({ code }: UniversalInviteClientPro
 
       const data = (await res.json()) as {
         success?: boolean;
+        requiresUnlock?: boolean;
         redirectUrl?: string;
         error?: string;
       };

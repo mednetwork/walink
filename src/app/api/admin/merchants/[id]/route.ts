@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireSuperAdmin } from "@/lib/auth";
 import { hasRadarAndReviewsFeature, normalizeMerchantPlan } from "@/lib/pricing";
 import { invalidateMerchantCache, standByCodeCache } from "@/lib/cache";
 import {
@@ -19,6 +20,9 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
+    if (!(await requireSuperAdmin(req))) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const { id } = params;
 
     const merchant = await prisma.merchant.findUnique({
@@ -72,6 +76,9 @@ export async function PATCH(
   { params }: { params: { id: string } }
 ) {
   try {
+    if (!(await requireSuperAdmin(req))) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const { id } = params;
     const body = await req.json();
 
@@ -303,6 +310,9 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
+    if (!(await requireSuperAdmin(req))) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const { id } = params;
 
     const deleted = await prisma.merchant.delete({

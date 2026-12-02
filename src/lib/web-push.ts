@@ -1,3 +1,4 @@
+import dns from "node:dns/promises";
 import net from "node:net";
 import * as webpush from "web-push";
 import prisma from "@/lib/prisma";
@@ -30,6 +31,62 @@ const TRUSTED_PUSH_DOMAINS = [
 declare global {
   // eslint-disable-next-line no-var
   var __walinkVapidKeysPromise: Promise<VapidKeyPair> | undefined;
+}
+
+function isPrivateIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((n) => Number.parseInt(n, 10));
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata 169.254.0.0/16
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a >= 224) return true; // Multicast & reserved
+  return false;
+}
+
+function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().split("%")[0];
+  const ipVersion = net.isIP(ip);
+  if (ipVersion === 4) {
+    return isPrivateIpv4(ip);
+  }
+  if (ipVersion === 6) {
+    if (ip === "::" || ip === "::1") return true;
+    if (ip.startsWith("fe80:") || ip.startsWith("fc") || ip.startsWith("fd")) return true;
+    // IPv4-mapped IPv6 e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1
+    if (ip.startsWith("::ffff:")) {
+      const mapped = ip.slice(7);
+      if (net.isIPv4(mapped)) {
+        return isPrivateIpv4(mapped);
+      }
+      const hexMatch = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (hexMatch) {
+        const hi = Number.parseInt(hexMatch[1], 16);
+        const lo = Number.parseInt(hexMatch[2], 16);
+        const dotted = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        return isPrivateIpv4(dotted);
+      }
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+async function resolvesOnlyToPublicIps(hostname: string): Promise<boolean> {
+  try {
+    const records = await dns.lookup(hostname, { all: true, verbatim: true });
+    if (!records || records.length === 0) {
+      return false;
+    }
+    return records.every((rec) => !isPrivateOrReservedIp(rec.address));
+  } catch {
+    return false;
+  }
 }
 
 function isTrustedPushHost(rawHost: string): boolean {
@@ -202,6 +259,11 @@ export async function sendWebPushToCustomer(
   }
 
   try {
+    const endpointHost = new URL(subscription.endpoint).hostname;
+    if (!(await resolvesOnlyToPublicIps(endpointHost))) {
+      console.warn(`[WebPush SSRF] Blocked push target resolving to non-public IP: ${endpointHost}`);
+      return false;
+    }
     const keys = await getVapidKeyPair();
     webpush.setVapidDetails(keys.subject, keys.publicKey, keys.privateKey);
 

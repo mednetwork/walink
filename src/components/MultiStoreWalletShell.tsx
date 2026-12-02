@@ -39,6 +39,7 @@ interface MultiStoreWalletShellProps {
   needsUnlock?: boolean;
   needsBootstrap?: boolean;
   bootstrapPassSerial?: string | null;
+  bootstrapToken?: string | null;
 }
 
 export default function MultiStoreWalletShell({
@@ -48,6 +49,7 @@ export default function MultiStoreWalletShell({
   needsUnlock = false,
   needsBootstrap = false,
   bootstrapPassSerial = null,
+  bootstrapToken = null,
 }: MultiStoreWalletShellProps) {
   const [identity, setIdentity] = useState<CustomerWalletPayload["identity"] | null>(
     initialIdentity
@@ -153,18 +155,19 @@ export default function MultiStoreWalletShell({
     };
   }, []);
 
-  // Silent session cookie bootstrap when opening /pass/[serial] directly
+  // Silent session cookie bootstrap when opening /pass/[serial] directly with a server-signed bootstrapToken
   useEffect(() => {
-    if (!needsBootstrap || !bootstrapPassSerial) return;
+    if (!needsBootstrap || !bootstrapPassSerial || !bootstrapToken) return;
     void fetch("/api/wallet/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         mode: "bootstrap",
         passSerial: bootstrapPassSerial,
+        bootstrapToken,
       }),
     }).catch(() => undefined);
-  }, [needsBootstrap, bootstrapPassSerial]);
+  }, [needsBootstrap, bootstrapPassSerial, bootstrapToken]);
 
   const handleSelectCard = useCallback((serial: string) => {
     setActiveSerial(serial);

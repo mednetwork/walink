@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { requireSuperAdmin } from "@/lib/auth";
 import { generateApplePass, getAppleWalletConfig } from "@/lib/apple-wallet";
 
 export async function GET(
@@ -37,8 +38,11 @@ export async function GET(
 
     const { merchant } = customer;
 
-    // Diagnostic JSON format for developers or debugging inspectors
+    // Diagnostic JSON format strictly gated behind Super Admin session
     if (format === "json") {
+      if (!(await requireSuperAdmin(req))) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
       const isCashback = customer.loyaltyType === "CASHBACK";
       const config = getAppleWalletConfig();
       let genStatus = "not_tested";

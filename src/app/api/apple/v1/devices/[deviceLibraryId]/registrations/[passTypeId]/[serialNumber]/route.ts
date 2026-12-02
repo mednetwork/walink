@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import {
+  parseAppleDeviceToken,
+  serializeAppleDeviceToken,
+  verifyApplePassAuthToken,
+} from "@/lib/apple-wallet";
 
 export async function POST(
   req: NextRequest,
@@ -14,7 +19,7 @@ export async function POST(
   }
 ) {
   try {
-    const { serialNumber } = params;
+    const { deviceLibraryId, serialNumber } = params;
     const authHeader = req.headers.get("authorization");
 
     const customer = await prisma.customer.findUnique({
@@ -25,23 +30,22 @@ export async function POST(
       return NextResponse.json({ error: "Pass not found" }, { status: 404 });
     }
 
-    const expectedAuthToken = (customer.passSerial + "walink2026").padEnd(20, "0");
-    if (authHeader) {
-      const token = authHeader.replace("ApplePass ", "").trim();
-      if (token !== expectedAuthToken && !token.includes(customer.passSerial)) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
+    if (!verifyApplePassAuthToken(customer.passSerial, authHeader)) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const body = await req.json().catch(() => ({}));
-    const pushToken = body.pushToken || "apns-token-registered";
+    const pushToken =
+      typeof body.pushToken === "string" && body.pushToken.trim()
+        ? body.pushToken.trim()
+        : "apns-token-registered";
 
     const isFirstTime = !customer.applePushToken;
 
     await prisma.customer.update({
       where: { id: customer.id },
       data: {
-        applePushToken: String(pushToken),
+        applePushToken: serializeAppleDeviceToken(deviceLibraryId, pushToken),
         walletType: "APPLE",
       },
     });
@@ -69,7 +73,7 @@ export async function DELETE(
   }
 ) {
   try {
-    const { serialNumber } = params;
+    const { deviceLibraryId, serialNumber } = params;
     const authHeader = req.headers.get("authorization");
 
     const customer = await prisma.customer.findUnique({
@@ -80,20 +84,22 @@ export async function DELETE(
       return NextResponse.json({ error: "Pass not found" }, { status: 404 });
     }
 
-    const expectedAuthToken = (customer.passSerial + "walink2026").padEnd(20, "0");
-    if (authHeader) {
-      const token = authHeader.replace("ApplePass ", "").trim();
-      if (token !== expectedAuthToken && !token.includes(customer.passSerial)) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
+    if (!verifyApplePassAuthToken(customer.passSerial, authHeader)) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    await prisma.customer.update({
-      where: { id: customer.id },
-      data: {
-        applePushToken: null,
-      },
-    });
+    const existingRecord = parseAppleDeviceToken(customer.applePushToken);
+    if (
+      !existingRecord?.deviceLibraryId ||
+      existingRecord.deviceLibraryId === deviceLibraryId.trim()
+    ) {
+      await prisma.customer.update({
+        where: { id: customer.id },
+        data: {
+          applePushToken: null,
+        },
+      });
+    }
 
     return NextResponse.json({ success: true, message: "Device unregistered" }, { status: 200 });
   } catch (error: unknown) {

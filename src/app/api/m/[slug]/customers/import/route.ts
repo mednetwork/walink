@@ -109,7 +109,7 @@ export async function POST(
 
     const allocateUniqueMemberCode = (): string => {
       for (let attempt = 0; attempt < 25; attempt++) {
-        const candidate = Math.floor(1000 + Math.random() * 9000).toString();
+        const candidate = crypto.randomInt(1000, 10000).toString();
         if (!usedMemberCodes.has(candidate)) {
           usedMemberCodes.add(candidate);
           return candidate;

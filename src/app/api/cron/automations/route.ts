@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { requireSuperAdmin } from "@/lib/auth";
+import { timingSafeCompare } from "@/lib/daily-stamp-code";
 import {
   dispatchBatchLockScreenPushes,
   type UnifiedPushJob,
@@ -9,11 +11,33 @@ import { chunkArray } from "@/lib/utils";
 
 const BULK_INSERT_CHUNK_SIZE = 250;
 
+async function isAuthorizedCronRequest(req: NextRequest): Promise<boolean> {
+  if (await requireSuperAdmin(req)) {
+    return true;
+  }
+  const cronSecret = process.env.CRON_SECRET?.trim();
+  if (!cronSecret) {
+    return false;
+  }
+  const authHeader = req.headers.get("authorization") || "";
+  if (!authHeader.startsWith("Bearer ")) {
+    return false;
+  }
+  const token = authHeader.slice(7).trim();
+  return token.length > 0 && timingSafeCompare(token, cronSecret);
+}
+
 export async function GET(req: NextRequest) {
+  if (!(await isAuthorizedCronRequest(req))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   return handleCron(req);
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await isAuthorizedCronRequest(req))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   return handleCron(req);
 }
 

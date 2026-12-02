@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { parseAppleDeviceToken } from "@/lib/apple-wallet";
+import { timingSafeCompare } from "@/lib/daily-stamp-code";
 
 export async function GET(
   req: NextRequest,
@@ -13,10 +15,15 @@ export async function GET(
   }
 ) {
   try {
+    const cleanDeviceId = (params.deviceLibraryId || "").trim();
+    if (!cleanDeviceId || cleanDeviceId.length < 8) {
+      return new NextResponse(null, { status: 204 });
+    }
+
     const { searchParams } = new URL(req.url);
     const passesUpdatedSince = searchParams.get("passesUpdatedSince");
 
-    // Query customers with active apple push tokens
+    // Query candidates with active Apple registrations, then filter strictly to matching deviceLibraryId
     const queryWhere: Record<string, unknown> = {
       applePushToken: { not: null },
     };
@@ -35,9 +42,17 @@ export async function GET(
       }
     }
 
-    const customers = await prisma.customer.findMany({
+    const candidates = await prisma.customer.findMany({
       where: queryWhere,
-      select: { passSerial: true, updatedAt: true },
+      select: { passSerial: true, applePushToken: true, updatedAt: true },
+    });
+
+    const customers = candidates.filter((c) => {
+      const parsed = parseAppleDeviceToken(c.applePushToken);
+      return Boolean(
+        parsed?.deviceLibraryId &&
+          timingSafeCompare(parsed.deviceLibraryId, cleanDeviceId)
+      );
     });
 
     if (customers.length === 0) {

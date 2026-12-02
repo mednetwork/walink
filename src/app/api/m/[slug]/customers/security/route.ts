@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { getStoreSessionFromCookies } from "@/lib/auth";
 
 export async function PATCH(
   req: NextRequest,
@@ -7,6 +8,13 @@ export async function PATCH(
 ) {
   try {
     const { slug } = params;
+    const session = await getStoreSessionFromCookies(req.cookies, slug);
+    if (!session) {
+      return NextResponse.json(
+        { error: "غير مصرح بالوصول، يرجى تسجيل الدخول أولاً" },
+        { status: 401 }
+      );
+    }
     const body = await req.json();
     const { customerId, action, newPin } = body;
 

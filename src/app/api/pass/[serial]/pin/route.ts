@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { readCustomerSessionFromRequest } from "@/lib/customer-session";
+import { timingSafeCompare } from "@/lib/daily-stamp-code";
 
 export async function PATCH(
   req: NextRequest,
@@ -21,6 +23,7 @@ export async function PATCH(
       where: { passSerial: serial },
       select: {
         id: true,
+        phone: true,
         memberCode: true,
         securityPin: true,
       },
@@ -33,16 +36,26 @@ export async function PATCH(
       );
     }
 
-    // Verify old PIN if one was already set or matches memberCode
+    const session = await readCustomerSessionFromRequest(req);
+    if (!session || session.phone !== customer.phone) {
+      return NextResponse.json(
+        { error: "غير مصرح بتحديث رمز الأمان. يرجى فتح البطاقة من محفظتك." },
+        { status: 401 }
+      );
+    }
+
+    // Mandatory verification of current PIN
     const currentPin = customer.securityPin || customer.memberCode;
-    if (oldPin !== undefined) {
-      const cleanOld = typeof oldPin === "string" ? oldPin.trim() : "";
-      if (cleanOld !== currentPin && cleanOld !== customer.memberCode) {
-        return NextResponse.json(
-          { error: "رمز الأمان الحالي غير صحيح" },
-          { status: 401 }
-        );
-      }
+    const cleanOld = typeof oldPin === "string" ? oldPin.trim() : "";
+    if (
+      !cleanOld ||
+      (!timingSafeCompare(cleanOld, currentPin) &&
+        !timingSafeCompare(cleanOld, customer.memberCode))
+    ) {
+      return NextResponse.json(
+        { error: "رمز الأمان الحالي غير صحيح" },
+        { status: 401 }
+      );
     }
 
     const updated = await prisma.customer.update({

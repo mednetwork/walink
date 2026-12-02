@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { readCustomerSessionFromRequest } from "@/lib/customer-session";
 import { roundStamps, formatStamps } from "@/lib/utils";
 import { isPhysicalCounterVisit } from "@/lib/metrics";
 import { hasRadarAndReviewsFeature } from "@/lib/pricing";
@@ -39,6 +40,11 @@ export async function POST(
 
     if (!customer) {
       return NextResponse.json({ error: "Pass not found" }, { status: 404 });
+    }
+
+    const session = await readCustomerSessionFromRequest(req);
+    if (!session || session.phone !== customer.phone) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const { merchant } = customer;

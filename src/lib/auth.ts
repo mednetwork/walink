@@ -116,17 +116,36 @@ function bufferToHex(buffer: ArrayBuffer | Uint8Array): string {
 }
 
 /**
- * Constant-time string comparison to prevent timing attacks
+ * Constant-time string comparison (Edge-compatible) without length early-return.
  */
 export function timingSafeCompare(a: string, b: string): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  let result = 0;
-  for (let i = 0; i < a.length; i++) {
-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  const strA = String(a);
+  const strB = String(b);
+  const maxLen = Math.max(strA.length, strB.length);
+  let result = strA.length ^ strB.length;
+  for (let i = 0; i < maxLen; i++) {
+    const codeA = i < strA.length ? strA.charCodeAt(i) : 0;
+    const codeB = i < strB.length ? strB.charCodeAt(i) : 0;
+    result |= codeA ^ codeB;
   }
   return result === 0;
+}
+
+const EDGE_DEV_SECRET_SYM = Symbol.for("walink.edge.dev.session.secret");
+
+function resolveSessionSecret(explicitSecret?: string): string | null {
+  const candidate = (explicitSecret || process.env.ADMIN_SESSION_SECRET || "").trim();
+  if (candidate.length > 0) {
+    return candidate;
+  }
+  if (process.env.NODE_ENV === "production") {
+    return null;
+  }
+  const store = globalThis as Record<symbol, string | undefined>;
+  if (!store[EDGE_DEV_SECRET_SYM]) {
+    store[EDGE_DEV_SECRET_SYM] = `dev-${bufferToHex(crypto.getRandomValues(new Uint8Array(16)))}`;
+  }
+  return store[EDGE_DEV_SECRET_SYM] as string;
 }
 
 /**
@@ -163,17 +182,21 @@ async function hmacSign(secret: string, data: string): Promise<string> {
  */
 export async function createAdminToken(
   username: string,
-  secret: string = process.env.ADMIN_SESSION_SECRET || "fallback_secret_walink_2026"
+  secret?: string
 ): Promise<string> {
+  const resolvedSecret = resolveSessionSecret(secret);
+  if (!resolvedSecret) {
+    throw new Error("ADMIN_SESSION_SECRET environment variable is required in production.");
+  }
   const now = Date.now();
   const expiresAt = now + SESSION_DURATION_SECONDS * 1000;
   const nonce = bufferToHex(crypto.getRandomValues(new Uint8Array(8)));
   const payloadStr = `${username}:${now}:${expiresAt}:${nonce}`;
-  const encodedPayload = typeof btoa === "function" 
-    ? btoa(payloadStr) 
+  const encodedPayload = typeof btoa === "function"
+    ? btoa(payloadStr)
     : Buffer.from(payloadStr).toString("base64");
 
-  const signature = await hmacSign(secret, encodedPayload);
+  const signature = await hmacSign(resolvedSecret, encodedPayload);
   return `${encodedPayload}.${signature}`;
 }
 
@@ -182,16 +205,18 @@ export async function createAdminToken(
  */
 export async function verifyAdminToken(
   token: string,
-  secret: string = process.env.ADMIN_SESSION_SECRET || "fallback_secret_walink_2026"
+  secret?: string
 ): Promise<{ username: string; expiresAt: number } | null> {
   try {
     if (!token || typeof token !== "string") return null;
+    const resolvedSecret = resolveSessionSecret(secret);
+    if (!resolvedSecret) return null;
 
     const parts = token.split(".");
     if (parts.length !== 2) return null;
 
     const [encodedPayload, signature] = parts;
-    const expectedSignature = await hmacSign(secret, encodedPayload);
+    const expectedSignature = await hmacSign(resolvedSecret, encodedPayload);
 
     // Constant-time check on signature
     if (!timingSafeCompare(signature, expectedSignature)) {
@@ -261,14 +286,6 @@ function base64UrlToUtf8(input: string): string {
   return Buffer.from(padded, "base64").toString("utf8");
 }
 
-function getSessionSecret(explicitSecret?: string): string {
-  return (
-    explicitSecret ||
-    process.env.ADMIN_SESSION_SECRET ||
-    "fallback_secret_walink_2026"
-  );
-}
-
 /**
  * Create a signed HMAC-SHA256 session token for a merchant store (OWNER, BRANCH_STAFF, or STAFF).
  */
@@ -276,13 +293,17 @@ export async function createStoreSessionToken(
   payload: Omit<StoreSessionPayload, "expiresAt">,
   secret?: string
 ): Promise<string> {
+  const resolvedSecret = resolveSessionSecret(secret);
+  if (!resolvedSecret) {
+    throw new Error("ADMIN_SESSION_SECRET environment variable is required in production.");
+  }
   const expiresAt = Date.now() + SESSION_DURATION_SECONDS * 1000;
   const fullPayload: StoreSessionPayload = {
     ...payload,
     expiresAt,
   };
   const encodedPayload = utf8ToBase64Url(JSON.stringify(fullPayload));
-  const signature = await hmacSign(getSessionSecret(secret), encodedPayload);
+  const signature = await hmacSign(resolvedSecret, encodedPayload);
   return `${encodedPayload}.${signature}`;
 }
 
@@ -296,12 +317,14 @@ export async function verifyStoreSessionToken(
 ): Promise<StoreSessionPayload | null> {
   try {
     if (!token || typeof token !== "string") return null;
+    const resolvedSecret = resolveSessionSecret(secret);
+    if (!resolvedSecret) return null;
     const parts = token.split(".");
     if (parts.length !== 2) return null;
 
     const [encodedPayload, signature] = parts;
     const expectedSignature = await hmacSign(
-      getSessionSecret(secret),
+      resolvedSecret,
       encodedPayload
     );
 
@@ -351,4 +374,16 @@ export async function getStoreSessionFromCookies(
   const cookie = cookieStore.get(getStoreSessionCookieName(slug));
   if (!cookie?.value) return null;
   return verifyStoreSessionToken(cookie.value, slug);
+}
+
+/**
+ * Verifies the Super Admin HttpOnly session cookie from a NextRequest-like object.
+ */
+export async function requireSuperAdmin(req: {
+  cookies: { get(name: string): { value: string } | undefined };
+}): Promise<boolean> {
+  const token = req.cookies.get(ADMIN_COOKIE_NAME)?.value;
+  if (!token) return false;
+  const session = await verifyAdminToken(token);
+  return Boolean(session);
 }

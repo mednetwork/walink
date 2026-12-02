@@ -5,6 +5,7 @@
 
 export const CUSTOMER_COOKIE_NAME = "walink_cust_session";
 export const CUSTOMER_SESSION_MAX_AGE_SECONDS = 180 * 24 * 60 * 60; // 180 days
+export const BOOTSTRAP_TOKEN_TTL_SECONDS = 10 * 60; // 10 minutes
 
 export interface CustomerSessionPayload {
   phone: string;
@@ -12,13 +13,40 @@ export interface CustomerSessionPayload {
   exp: number;
 }
 
-function getSigningKeyMaterial(): string {
-  return (
-    process.env.CUSTOMER_SESSION_SECRET ||
-    process.env.ADMIN_SESSION_SECRET ||
-    process.env.SESSION_SECRET ||
-    "walink-local-wallet-session-dev-key"
+const DEV_CUST_SECRET_SYM = Symbol.for("walink.customer.dev.session.secret");
+
+async function deriveHmacKey(secret: string, context: string): Promise<Uint8Array | null> {
+  const trimmed = secret.trim();
+  if (!trimmed) return null;
+  const encoder = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(trimmed),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
   );
+  const derived = await crypto.subtle.sign("HMAC", baseKey, encoder.encode(context));
+  return new Uint8Array(derived);
+}
+
+async function getSigningKeyBytes(context = "walink-customer-session-v1"): Promise<Uint8Array | null> {
+  const explicit = process.env.CUSTOMER_SESSION_SECRET?.trim();
+  if (explicit) {
+    return new TextEncoder().encode(explicit);
+  }
+  const fallbackBase = (process.env.ADMIN_SESSION_SECRET || process.env.SESSION_SECRET || "").trim();
+  if (fallbackBase) {
+    return deriveHmacKey(fallbackBase, context);
+  }
+  if (process.env.NODE_ENV === "production") {
+    return null;
+  }
+  const store = globalThis as Record<symbol, Uint8Array | undefined>;
+  if (!store[DEV_CUST_SECRET_SYM]) {
+    store[DEV_CUST_SECRET_SYM] = crypto.getRandomValues(new Uint8Array(32));
+  }
+  return store[DEV_CUST_SECRET_SYM] as Uint8Array;
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -60,11 +88,17 @@ function constantTimeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-async function signData(data: string): Promise<Uint8Array> {
+async function signData(data: string, context = "walink-customer-session-v1"): Promise<Uint8Array | null> {
+  const keyBytes = await getSigningKeyBytes(context);
+  if (!keyBytes) {
+    return null;
+  }
   const encoder = new TextEncoder();
+  const keyBuffer = new ArrayBuffer(keyBytes.byteLength);
+  new Uint8Array(keyBuffer).set(keyBytes);
   const key = await crypto.subtle.importKey(
     "raw",
-    encoder.encode(getSigningKeyMaterial()),
+    keyBuffer,
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
@@ -84,7 +118,63 @@ export async function createCustomerSessionToken(phone: string): Promise<string>
   const rawPayload = `${phone}|${now}|${exp}|${nonce}`;
   const encodedPayload = toBase64Url(new TextEncoder().encode(rawPayload));
   const sigBytes = await signData(encodedPayload);
+  if (!sigBytes) {
+    throw new Error("CUSTOMER_SESSION_SECRET or ADMIN_SESSION_SECRET is required in production.");
+  }
   return `${encodedPayload}.${toBase64Url(sigBytes)}`;
+}
+
+/**
+ * Create a short-lived, server-signed bootstrap token bound strictly to a passSerial.
+ */
+export async function signPassBootstrapToken(passSerial: string): Promise<string | null> {
+  const cleanSerial = passSerial.trim();
+  if (!cleanSerial) return null;
+  const now = Math.floor(Date.now() / 1000);
+  const exp = now + BOOTSTRAP_TOKEN_TTL_SECONDS;
+  const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(8)));
+  const rawPayload = `boot|${cleanSerial}|${exp}|${nonce}`;
+  const encodedPayload = toBase64Url(new TextEncoder().encode(rawPayload));
+  const sigBytes = await signData(encodedPayload, "walink-pass-bootstrap-v1");
+  if (!sigBytes) return null;
+  return `${encodedPayload}.${toBase64Url(sigBytes)}`;
+}
+
+/**
+ * Verify a short-lived server-signed bootstrap token for a specific passSerial.
+ */
+export async function verifyPassBootstrapToken(
+  token: string | undefined | null,
+  expectedPassSerial: string
+): Promise<boolean> {
+  if (!token || typeof token !== "string" || !expectedPassSerial) {
+    return false;
+  }
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  const [encodedPayload, encodedSig] = parts;
+  if (!encodedPayload || !encodedSig) return false;
+
+  const providedSig = fromBase64Url(encodedSig);
+  const expectedSig = await signData(encodedPayload, "walink-pass-bootstrap-v1");
+  if (!providedSig || !expectedSig || !constantTimeEqualBytes(providedSig, expectedSig)) {
+    return false;
+  }
+
+  const payloadBytes = fromBase64Url(encodedPayload);
+  if (!payloadBytes) return false;
+  try {
+    const decoded = new TextDecoder().decode(payloadBytes);
+    const segments = decoded.split("|");
+    if (segments.length !== 4 || segments[0] !== "boot") return false;
+    const [, tokenSerial, expStr] = segments;
+    const exp = Number.parseInt(expStr, 10);
+    const now = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(exp) || exp < now) return false;
+    return tokenSerial === expectedPassSerial.trim();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -112,7 +202,7 @@ export async function verifyCustomerSessionToken(
   }
 
   const expectedSig = await signData(encodedPayload);
-  if (!constantTimeEqualBytes(providedSig, expectedSig)) {
+  if (!expectedSig || !constantTimeEqualBytes(providedSig, expectedSig)) {
     return null;
   }
 

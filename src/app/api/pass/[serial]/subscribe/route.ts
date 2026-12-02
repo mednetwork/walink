@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { readCustomerSessionFromRequest } from "@/lib/customer-session";
 import {
   getPublicVapidKey,
   parseAndValidatePushSubscription,
@@ -59,6 +60,14 @@ export async function POST(
       return NextResponse.json(
         { error: "البطاقة غير موجودة" },
         { status: 404 }
+      );
+    }
+
+    const session = await readCustomerSessionFromRequest(req);
+    if (!session || session.phone !== customer.phone) {
+      return NextResponse.json(
+        { error: "غير مصرح بتحديث اشتراك الإشعارات" },
+        { status: 401 }
       );
     }
 

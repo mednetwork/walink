@@ -6,6 +6,7 @@ import { PKPass } from "passkit-generator";
 import prisma from "@/lib/prisma";
 import { buildDeduplicatedRadarLocations } from "@/lib/radar";
 import { formatStamps, roundStamps, runWithBoundedConcurrency } from "@/lib/utils";
+import { timingSafeCompare } from "@/lib/daily-stamp-code";
 import { renderStampsStripPng } from "@/lib/stamps-png";
 import {
   formatCashbackBalance,
@@ -78,6 +79,113 @@ export interface MerchantPassData {
   menuUrl?: string | null;
   instagramUrl?: string | null;
   termsText?: string | null;
+}
+
+const APPLE_DEV_SECRET_SYM = Symbol.for("walink.apple.dev.auth.secret");
+
+function getAppleAuthSecret(): string {
+  const envSecret = process.env.ADMIN_SESSION_SECRET?.trim();
+  if (envSecret) {
+    return envSecret;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("ADMIN_SESSION_SECRET is required in production.");
+  }
+  const store = globalThis as Record<symbol, string | undefined>;
+  if (!store[APPLE_DEV_SECRET_SYM]) {
+    store[APPLE_DEV_SECRET_SYM] = crypto.randomBytes(32).toString("hex");
+  }
+  return store[APPLE_DEV_SECRET_SYM] as string;
+}
+
+/**
+ * Generates an unguessable 32-char HMAC authenticationToken bound to a passSerial.
+ */
+export function generateApplePassAuthToken(passSerial: string): string {
+  return crypto
+    .createHmac("sha256", getAppleAuthSecret())
+    .update(`apple-pass-auth-v1:${passSerial.trim()}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/**
+ * Strictly verifies the PassKit "Authorization: ApplePass <token>" header in constant time.
+ */
+export function verifyApplePassAuthToken(
+  passSerial: string,
+  authHeader: string | null | undefined
+): boolean {
+  if (!authHeader || typeof authHeader !== "string") {
+    return false;
+  }
+  const match = authHeader.trim().match(/^ApplePass\s+(.+)$/);
+  if (!match || !match[1]) {
+    return false;
+  }
+  try {
+    const expected = generateApplePassAuthToken(passSerial);
+    return timingSafeCompare(match[1].trim(), expected);
+  } catch {
+    return false;
+  }
+}
+
+export interface AppleDeviceTokenRecord {
+  deviceLibraryId: string | null;
+  pushToken: string;
+}
+
+/**
+ * Serializes deviceLibraryId and pushToken into Customer.applePushToken without requiring DB schema changes.
+ */
+export function serializeAppleDeviceToken(
+  deviceLibraryId: string,
+  pushToken: string
+): string {
+  return JSON.stringify({
+    v: 1,
+    deviceLibraryId: deviceLibraryId.trim(),
+    pushToken: pushToken.trim(),
+  });
+}
+
+/**
+ * Backward-safely parses both JSON { deviceLibraryId, pushToken } and legacy raw APNs token strings.
+ */
+export function parseAppleDeviceToken(
+  raw: string | null | undefined
+): AppleDeviceTokenRecord | null {
+  if (!raw || typeof raw !== "string") {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed !== "object" || parsed === null) {
+        return null;
+      }
+      const pushTokenVal = Reflect.get(parsed, "pushToken");
+      const deviceIdVal = Reflect.get(parsed, "deviceLibraryId");
+      if (typeof pushTokenVal === "string" && pushTokenVal.trim()) {
+        return {
+          deviceLibraryId:
+            typeof deviceIdVal === "string" && deviceIdVal.trim()
+              ? deviceIdVal.trim()
+              : null,
+          pushToken: pushTokenVal.trim(),
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  return { deviceLibraryId: null, pushToken: trimmed };
 }
 
 /**
@@ -561,8 +669,8 @@ export async function generateApplePass(
   // Build deduplicated geofencing locations (up to 10 zones)
   const locations = buildDeduplicatedRadarLocations(merchant, locale);
 
-  // Ensure authenticationToken is at least 16 characters per Apple PassKit requirement
-  const authToken = (customer.passSerial + "walink2026").padEnd(20, "0");
+  // Unguessable HMAC authenticationToken (at least 16 characters per Apple PassKit requirement)
+  const authToken = generateApplePassAuthToken(customer.passSerial);
 
   const pass = new PKPass(
     assets,
@@ -865,7 +973,8 @@ export async function sendApplePassUpdate(pushToken: string): Promise<boolean> {
     return false;
   }
 
-  const cleanToken = pushToken.trim();
+  const parsedRecord = parseAppleDeviceToken(pushToken);
+  const cleanToken = parsedRecord?.pushToken || "";
   if (!cleanToken || cleanToken === "apns-token-registered") {
     return false;
   }
@@ -950,7 +1059,8 @@ export async function syncMerchantAppleWalletLocations(merchantId: string): Prom
   const uniqueTokens = new Set<string>();
 
   for (const c of customers) {
-    const cleanToken = (c.applePushToken || "").trim();
+    const parsedRecord = parseAppleDeviceToken(c.applePushToken);
+    const cleanToken = parsedRecord?.pushToken || "";
     if (!cleanToken || cleanToken === "apns-token-registered") continue;
     eligibleIds.push(c.id);
     uniqueTokens.add(cleanToken);

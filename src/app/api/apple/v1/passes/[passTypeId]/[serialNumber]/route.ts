@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { generateApplePass } from "@/lib/apple-wallet";
+import {
+  generateApplePass,
+  verifyApplePassAuthToken,
+} from "@/lib/apple-wallet";
 
 // Epoch bumped when visual strip.png, logo assets, or pass.json structure changes so installed passes refresh
 const PASS_ASSETS_VERSION_MS = new Date("2026-11-27T06:15:00Z").getTime();
@@ -42,14 +45,9 @@ export async function GET(
       return NextResponse.json({ error: "Pass not found" }, { status: 404 });
     }
 
-    // Verify ApplePass authorization token
-    // Token is (customer.passSerial + "walink2026").padEnd(20, "0")
-    const expectedAuthToken = (customer.passSerial + "walink2026").padEnd(20, "0");
-    if (authHeader) {
-      const token = authHeader.replace("ApplePass ", "").trim();
-      if (token !== expectedAuthToken && !token.includes(customer.passSerial)) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
+    // Strictly verify ApplePass authorization token (never optional)
+    if (!verifyApplePassAuthToken(customer.passSerial, authHeader)) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const { merchant } = customer;
