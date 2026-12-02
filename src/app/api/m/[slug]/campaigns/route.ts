@@ -12,6 +12,8 @@ export async function POST(
     const { slug } = params;
     const session = await getStoreSessionFromCookies(req.cookies, slug);
     const body = await req.json();
+    const lang: "ar" | "fr" | "es" =
+      body.lang === "fr" || body.lang === "es" ? body.lang : "ar";
 
     if (
       !session ||
@@ -22,7 +24,11 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "غير مصرح: إطلاق الحملات الترويجية محصور بحساب صاحب المشروع فقط.",
+            lang === "fr"
+              ? "Non autorisé : l'envoi de campagnes est réservé au propriétaire."
+              : lang === "es"
+                ? "No autorizado: el envío de campañas es exclusivo del propietario."
+                : "غير مصرح: إطلاق الحملات الترويجية محصور بحساب صاحب المشروع فقط.",
         },
         { status: 403 }
       );
@@ -32,7 +38,14 @@ export async function POST(
 
     if (!message || typeof message !== "string" || message.trim() === "") {
       return NextResponse.json(
-        { error: "نص الرسالة مطلوب" },
+        {
+          error:
+            lang === "fr"
+              ? "Le texte du message est requis"
+              : lang === "es"
+                ? "El texto del mensaje es obligatorio"
+                : "نص الرسالة مطلوب",
+        },
         { status: 400 }
       );
     }
@@ -46,7 +59,14 @@ export async function POST(
 
     if (!merchant) {
       return NextResponse.json(
-        { error: "المحل التجاري غير موجود" },
+        {
+          error:
+            lang === "fr"
+              ? "Commerce introuvable"
+              : lang === "es"
+                ? "Comercio no encontrado"
+                : "المحل التجاري غير موجود",
+        },
         { status: 404 }
       );
     }
@@ -135,11 +155,16 @@ export async function POST(
       campaign,
       remainingCredits: merchant.credits,
       pointsLogged: targetCount,
-      message: `تم إرسال العرض بنجاح إلى ${targetCount} زبون! احتساب ${targetCount} نقطة في فاتورة آخر الشهر.`,
+      message:
+        lang === "fr"
+          ? `Offre envoyée à ${targetCount} client(s) ! ${targetCount} pts enregistrés pour la facture mensuelle.`
+          : lang === "es"
+            ? `¡Oferta enviada a ${targetCount} cliente(s)! ${targetCount} pts registrados para la factura mensual.`
+            : `تم إرسال العرض بنجاح إلى ${targetCount} زبون! احتساب ${targetCount} نقطة في فاتورة آخر الشهر.`,
     });
   } catch (error: unknown) {
     console.error("Error creating campaign:", error);
-    const msg = error instanceof Error ? error.message : "تعذر إرسال الحملة";
+    const msg = error instanceof Error ? error.message : "Failed to send campaign";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

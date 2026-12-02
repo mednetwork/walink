@@ -120,6 +120,7 @@ interface MerchantScannerModalProps {
   userRole?: "OWNER" | "STAFF";
   branchName?: string;
   allowMultiStamps?: boolean;
+  isStandalone?: boolean;
 }
 
 export default function MerchantScannerModal({
@@ -141,10 +142,11 @@ export default function MerchantScannerModal({
   onActionComplete,
   onOpenCredits,
   locale = "ar",
-  staffName = "المدير",
+  staffName,
   userRole = "OWNER",
   branchName,
   allowMultiStamps = false,
+  isStandalone = false,
 }: MerchantScannerModalProps) {
   const [activeTab, setActiveTab] = useState<"camera" | "manual">("camera");
   const [searchQuery, setSearchQuery] = useState("");
@@ -377,7 +379,14 @@ export default function MerchantScannerModal({
         }
 
         if (!res.ok) {
-          throw new Error(data.error || "فشل تنفيذ العملية");
+          throw new Error(
+            data.error ||
+              (locale === "fr"
+                ? "Échec de l'opération"
+                : locale === "es"
+                ? "Error en la operación"
+                : "فشل تنفيذ العملية")
+          );
         }
 
         if (payload.action === "SWITCH_TYPE") {
@@ -485,7 +494,14 @@ export default function MerchantScannerModal({
           txSummary
         );
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "خطأ أثناء المعالجة";
+        const msg =
+          err instanceof Error
+            ? err.message
+            : locale === "fr"
+            ? "Erreur lors du traitement"
+            : locale === "es"
+            ? "Error al procesar"
+            : "خطأ أثناء المعالجة";
         setMessage({ text: msg, type: "error" });
       } finally {
         setLoading(false);
@@ -550,7 +566,13 @@ export default function MerchantScannerModal({
           } else {
             soundEngine.playAlert();
             setMessage({
-              text: data.error || (locale === "ar" ? "لم يتم العثور على بطاقة مطابقة" : "Carte introuvable"),
+              text:
+                data.error ||
+                (locale === "ar"
+                  ? "لم يتم العثور على بطاقة مطابقة"
+                  : locale === "fr"
+                  ? "Carte introuvable"
+                  : "Tarjeta no encontrada"),
               type: "error",
             });
             setTimeout(() => {
@@ -561,7 +583,12 @@ export default function MerchantScannerModal({
         } catch {
           soundEngine.playAlert();
           setMessage({
-            text: locale === "ar" ? "فشل الاتصال بالخادم" : "Erreur de connexion",
+            text:
+              locale === "ar"
+                ? "فشل الاتصال بالخادم"
+                : locale === "fr"
+                ? "Erreur de connexion"
+                : "Error de conexión",
             type: "error",
           });
           setTimeout(() => {
@@ -752,7 +779,13 @@ export default function MerchantScannerModal({
 
     if (!activeStream) {
       setCameraState("error");
-      setCameraErrorMessage("تعذر استلام بث الكاميرا");
+      setCameraErrorMessage(
+        locale === "fr"
+          ? "Impossible de recevoir le flux vidéo de la caméra"
+          : locale === "es"
+          ? "No se pudo recibir la señal de la cámara"
+          : "تعذر استلام بث الكاميرا"
+      );
       return;
     }
 
@@ -947,7 +980,12 @@ export default function MerchantScannerModal({
     const bill = parseFloat(billAmount);
     if (isNaN(bill) || bill <= 0) {
       setMessage({
-        text: "يرجى إدخال مبلغ فاتورة صحيح",
+        text:
+          locale === "fr"
+            ? "Veuillez entrer un montant de facture valide"
+            : locale === "es"
+            ? "Por favor introduce un importe válido"
+            : "يرجى إدخال مبلغ فاتورة صحيح",
         type: "error",
       });
       return;
@@ -965,7 +1003,12 @@ export default function MerchantScannerModal({
     const redeem = parseFloat(redeemAmount);
     if (isNaN(redeem) || redeem <= 0) {
       setMessage({
-        text: "يرجى إدخال مبلغ صحيح للخصم",
+        text:
+          locale === "fr"
+            ? "Veuillez entrer un montant valide à déduire"
+            : locale === "es"
+            ? "Por favor introduce un importe válido a canjear"
+            : "يرجى إدخال مبلغ صحيح للخصم",
         type: "error",
       });
       return;
@@ -1032,7 +1075,15 @@ export default function MerchantScannerModal({
         if (customers.length > 0) {
           const sample = customers[0];
           handleSelectCustomer(sample);
-          setMessage({ text: `📲 تم قراءة بطاقة ${sample.name} بنجاح عبر NFC!`, type: "success" });
+          setMessage({
+            text:
+              locale === "fr"
+                ? `📲 Carte de ${sample.name} lue par NFC !`
+                : locale === "es"
+                ? `📲 ¡Tarjeta de ${sample.name} leída por NFC!`
+                : `📲 تم قراءة بطاقة ${sample.name} بنجاح عبر NFC!`,
+            type: "success",
+          });
         } else {
           setMessage({ text: t.walletEnterprise.security.nfcUnsupported, type: "error" });
           setActiveTab("camera");
@@ -1062,13 +1113,15 @@ export default function MerchantScannerModal({
   return (
     <div
       dir={isRTL ? "rtl" : "ltr"}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-200"
       style={{
-        paddingTop: "max(env(safe-area-inset-top, 0px), 0.75rem)",
+        paddingTop: isStandalone
+          ? "max(calc(env(safe-area-inset-top, 0px) + 16px), 34px)"
+          : "max(env(safe-area-inset-top, 0px), 0.75rem)",
         paddingBottom: "max(env(safe-area-inset-bottom, 0px), 0.75rem)",
       }}
     >
-      <div className="relative w-full max-w-md bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-5 text-[#161514] my-6 space-y-4">
+      <div className="relative w-full max-w-md bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-5 text-[#161514] my-auto space-y-4">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-[#161514]/10">
           <div className="flex items-center gap-2">
@@ -1238,20 +1291,28 @@ export default function MerchantScannerModal({
                     {cameraState === "permission_denied"
                       ? locale === "ar"
                         ? "تم رفض إذن الكاميرا"
-                        : "Accès caméra refusé"
+                        : locale === "fr"
+                        ? "Accès caméra refusé"
+                        : "Permiso de cámara denegado"
                       : locale === "ar"
                       ? "تعذر تشغيل الكاميرا"
+                      : locale === "fr"
+                      ? "Erreur de caméra"
                       : "Error de cámara"}
                   </p>
                   <p className="text-[11px] text-rose-200/90 mt-1 leading-relaxed">
                     {cameraState === "permission_denied"
                       ? locale === "ar"
                         ? "يرجى تفعيل إذن الكاميرا من إعدادات المتصفح، أو التقط صورة للرمز أدناه."
-                        : "Veuillez autoriser la caméra dans les paramètres de votre navigateur, ou prenez une photo."
+                        : locale === "fr"
+                        ? "Veuillez autoriser la caméra dans les paramètres de votre navigateur, ou prenez une photo."
+                        : "Permite el acceso a la cámara en los ajustes del navegador o toma una foto."
                       : cameraErrorMessage ||
                         (locale === "ar"
                           ? "تأكد من عدم استخدام الكاميرا من قِبل تطبيق آخر، أو التقط صورة مباشرة للرمز."
-                          : "Vérifiez qu'aucune autre application n'utilise la caméra.")}
+                          : locale === "fr"
+                          ? "Vérifiez qu'aucune autre application n'utilise la caméra."
+                          : "Verifica que ninguna otra aplicación esté usando la cámara.")}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1261,7 +1322,13 @@ export default function MerchantScannerModal({
                     className="px-3.5 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white font-bold text-xs flex items-center gap-1.5 transition active:scale-95 border border-white/20 cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    <span>{locale === "ar" ? "إعادة المحاولة" : "Réessayer"}</span>
+                    <span>
+                      {locale === "ar"
+                        ? "إعادة المحاولة"
+                        : locale === "fr"
+                        ? "Réessayer"
+                        : "Reintentar"}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1269,7 +1336,13 @@ export default function MerchantScannerModal({
                     className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition active:scale-95 cursor-pointer shadow-sm"
                   >
                     <Camera className="w-3.5 h-3.5" />
-                    <span>{locale === "ar" ? "📸 التقاط صورة للرمز" : "📸 Prendre photo"}</span>
+                    <span>
+                      {locale === "ar"
+                        ? "📸 التقاط صورة للرمز"
+                        : locale === "fr"
+                        ? "📸 Prendre photo"
+                        : "📸 Tomar foto"}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1292,7 +1365,13 @@ export default function MerchantScannerModal({
               className="text-[11px] text-[#161514]/65 hover:text-[#DA5004] font-medium flex items-center gap-1 cursor-pointer"
             >
               <Camera className="w-3 h-3" />
-              <span>{locale === "ar" ? "التقاط صورة" : "Prendre photo"}</span>
+              <span>
+                {locale === "ar"
+                  ? "التقاط صورة"
+                  : locale === "fr"
+                  ? "Prendre photo"
+                  : "Tomar foto"}
+              </span>
             </button>
           </div>
         </div>
@@ -1329,7 +1408,7 @@ export default function MerchantScannerModal({
                       <Coins className="w-3 h-3 text-amber-600" />
                       <span>
                         {isPointsMode
-                          ? `${locale === "ar" ? "النقاط" : "Points"} (${effectivePosRateDisplay})`
+                          ? `${getPointsUnitLabel(locale)} (${effectivePosRateDisplay})`
                           : `${t.merchant.badgeCashback} (${effectivePosRateDisplay})`}
                       </span>
                     </span>
@@ -1352,7 +1431,13 @@ export default function MerchantScannerModal({
                     onClick={handleSwitchType}
                     disabled={loading}
                     className="px-2 py-1 rounded-lg bg-white border border-[#161514]/15 text-[10px] font-semibold text-[#161514] flex items-center gap-1 transition shadow-sm hover:bg-[#EFEAE4] cursor-pointer"
-                    title="تحويل نظام العميل"
+                    title={
+                      locale === "fr"
+                        ? "Changer le mode de fidélité du client"
+                        : locale === "es"
+                        ? "Cambiar tipo de fidelidad del cliente"
+                        : "تحويل نظام العميل"
+                    }
                   >
                     <ArrowRightLeft className="w-3 h-3 text-[#DA5004]" />
                     <span>{locale === "ar" ? "تبديل" : locale === "fr" ? "Changer" : "Cambiar"}</span>
@@ -1775,7 +1860,19 @@ export default function MerchantScannerModal({
                         value={redeemAmount}
                         onChange={(e) => setRedeemAmount(e.target.value)}
                         placeholder={isPointsMode ? "50" : "0.00"}
-                        aria-label={isPointsMode ? "عدد النقاط المراد صرفها" : "مبلغ الكاش باك المراد صرفه"}
+                        aria-label={
+                          isPointsMode
+                            ? locale === "fr"
+                              ? "Points à utiliser"
+                              : locale === "es"
+                              ? "Puntos a canjear"
+                              : "عدد النقاط المراد صرفها"
+                            : locale === "fr"
+                            ? "Montant cashback à utiliser"
+                            : locale === "es"
+                            ? "Importe cashback a canjear"
+                            : "مبلغ الكاش باك المراد صرفه"
+                        }
                         className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white border border-[#161514]/15 text-[#161514] font-mono text-base tabular-nums focus:outline-none focus:border-amber-500 shadow-sm"
                       />
                       {isPointsMode && parsedRedeem > 0 && (
@@ -1800,7 +1897,11 @@ export default function MerchantScannerModal({
 
                     <div className="space-y-1">
                       <label className="text-[11px] text-[#161514]/65 block">
-                        قيمة الفاتورة الإجمالية (اختياري لحساب الباقي):
+                        {locale === "fr"
+                          ? "Montant total de la facture (optionnel) :"
+                          : locale === "es"
+                          ? "Total de la factura (opcional):"
+                          : "قيمة الفاتورة الإجمالية (اختياري لحساب الباقي):"}
                       </label>
                       <input
                         type="number"

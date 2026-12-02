@@ -8,12 +8,9 @@ import {
   extractCoordsFromMapsUrl,
   isShortGoogleMapsUrl,
 } from "@/lib/google-maps";
-import { formatStamps } from "@/lib/utils";
+import { formatStamps, formatTimeAgo } from "@/lib/utils";
 import {
-  calculateCashbackEarned,
-  convertPointsToCurrencyValue,
   formatCashbackBalance,
-  formatCashbackRateDisplay,
   formatCashbackWithEquivalent,
   formatCleanNumber,
   getPointsUnitLabel,
@@ -48,7 +45,6 @@ import {
   Clock,
   Search,
   Check,
-  Zap,
   Settings,
   MapPin,
   Save,
@@ -94,6 +90,59 @@ function formatMonthTitle(monthKey: string, loc: string): string {
   return `${arMonths[idx] || monthStr} ${yearStr}`;
 }
 
+const SHORT_WEEKDAYS_BY_LOCALE: Record<string, string[]> = {
+  ar: ["أحد", "إثن", "ثلا", "أرب", "خمي", "جمع", "سبت"],
+  fr: ["Dim", "Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"],
+  es: ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"],
+};
+
+function formatWeekdayShortFromDateKey(dateKey: string, loc: string, fallback: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    const [y, m, d] = dateKey.split("-").map((n) => parseInt(n, 10));
+    const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    const table = SHORT_WEEKDAYS_BY_LOCALE[loc] || SHORT_WEEKDAYS_BY_LOCALE.ar;
+    return table[dt.getUTCDay()] || fallback;
+  }
+  return fallback;
+}
+
+function formatDateKeyLabelLocalized(dateKey: string | undefined, loc: string, fallbackArabic?: string | null): string {
+  const localeTag = loc === "fr" ? "fr-FR" : loc === "es" ? "es-ES" : "ar-MA";
+  if (dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    const [y, m, d] = dateKey.split("-").map((n) => parseInt(n, 10));
+    const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    return new Intl.DateTimeFormat(localeTag, {
+      timeZone: "UTC",
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+    }).format(dt);
+  }
+  if (loc === "ar" && fallbackArabic) return fallbackArabic;
+  return new Intl.DateTimeFormat(localeTag, {
+    timeZone: "Africa/Casablanca",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }).format(new Date());
+}
+
+function getDefaultRadarMessageForLocale(loc: string, isBranch: boolean): string {
+  if (loc === "fr") {
+    return isBranch
+      ? "Vous êtes près de notre succursale ! Passez nous voir, votre carte est prête."
+      : "Vous êtes à proximité ! Passez nous voir, votre carte est prête.";
+  }
+  if (loc === "es") {
+    return isBranch
+      ? "¡Estás cerca de nuestra sucursal! Visítanos, tu tarjeta está lista."
+      : "¡Estás cerca! Visítanos, tu tarjeta está lista.";
+  }
+  return isBranch
+    ? "أنت بالقرب من فرعنا! تفضل بزيارتنا وبطاقتك جاهزة."
+    : "أنت بالقرب منا! تفضل بزيارتنا وبطاقتك جاهزة.";
+}
+
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
@@ -117,7 +166,6 @@ import LockScreenPeekModal from "@/components/LockScreenPeekModal";
 import MerchantCreditsModal from "@/components/MerchantCreditsModal";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useI18n } from "@/lib/i18n/context";
-import { formatTimeAgoArabic } from "@/lib/utils";
 
 export interface PromoTemplateItem {
   id: string;
@@ -478,8 +526,7 @@ export default function MerchantDashboardClient({
           const nextLng = data.merchant.longitude ?? undefined;
           const nextMapsUrl = data.merchant.googleMapsUrl || "";
           const nextRadarMsg =
-            data.merchant.radarMessage ||
-            "أنت بالقرب منا! تفضل بزيارتنا وبطاقتك جاهزة.";
+            data.merchant.radarMessage || "";
 
           setMerchant((prev) => ({
             ...prev,
@@ -537,35 +584,11 @@ export default function MerchantDashboardClient({
               : {}),
           }));
 
-          if (!hasLoyaltyUnsavedRef.current) {
-            if (typeof data.merchant.loyaltyMode === "string") {
-              setMerchantLoyaltyMode(data.merchant.loyaltyMode);
-            }
-            if (typeof data.merchant.cashbackType === "string") {
-              setMerchantCashbackType(normalizeCashbackType(data.merchant.cashbackType));
-            }
-            if (typeof data.merchant.cashbackRate === "number") {
-              setMerchantCashbackRate(data.merchant.cashbackRate);
-            }
-            if (typeof data.merchant.welcomeCashback === "number") {
-              setMerchantWelcomeCashback(data.merchant.welcomeCashback);
-            }
-            if (typeof data.merchant.minCashbackRedeem === "number") {
-              setMerchantMinCashbackRedeem(data.merchant.minCashbackRedeem);
-            }
-            if (typeof data.merchant.pointsConversionPoints === "number") {
-              setMerchantPointsConvPoints(data.merchant.pointsConversionPoints);
-            }
-            if (typeof data.merchant.pointsConversionAmount === "number") {
-              setMerchantPointsConvAmount(data.merchant.pointsConversionAmount);
-            }
-          }
-
           if (!hasLocationUnsavedRef.current) {
             setMerchantLatitude(nextLat ?? "");
             setMerchantLongitude(nextLng ?? "");
             setMerchantGoogleMapsUrl(nextMapsUrl);
-            setMerchantRadarMessage(nextRadarMsg);
+            setMerchantRadarMessage(data.merchant.radarMessage || "");
           }
         }
         if (data.merchant?.branches) {
@@ -633,7 +656,14 @@ export default function MerchantDashboardClient({
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "تعذر إضافة الزبون");
+        throw new Error(
+          data.error ||
+            (locale === "fr"
+              ? "Impossible d'ajouter le client"
+              : locale === "es"
+                ? "No se pudo añadir el cliente"
+                : "تعذر إضافة الزبون")
+        );
       }
 
       // Add newly created customer immediately to local list
@@ -678,7 +708,14 @@ export default function MerchantDashboardClient({
       setNewCustName("");
       setNewCustPhone("");
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "حدث خطأ أثناء إضافة الزبون";
+      const msg =
+        err instanceof Error
+          ? err.message
+          : locale === "fr"
+            ? "Une erreur est survenue lors de l'ajout du client"
+            : locale === "es"
+              ? "Error al añadir el cliente"
+              : "حدث خطأ أثناء إضافة الزبون";
       setAddCustomerError(msg);
     } finally {
       setIsAddingCustomer(false);
@@ -691,8 +728,9 @@ export default function MerchantDashboardClient({
     shopName: "",
   });
 
-  // PWA Home Screen Installation State
+  // PWA Home Screen Installation & Standalone Detection State
   const [isInstalled, setIsInstalled] = useState(false);
+  const [isStandalone, setIsStandalone] = useState(false);
   const [isInstallDismissed, setIsInstallDismissed] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [showIOSInstallGuide, setShowIOSInstallGuide] = useState(false);
@@ -785,6 +823,7 @@ export default function MerchantDashboardClient({
         body: JSON.stringify({
           actorRole: authRole,
           promoTemplates: JSON.stringify(newTemplates),
+          lang: locale,
         }),
       });
     } catch (err) {
@@ -940,13 +979,13 @@ export default function MerchantDashboardClient({
   const [isBranchModalOpen, setIsBranchModalOpen] = useState(false);
   const [editingBranchId, setEditingBranchId] = useState<string | null>(null);
   const [branchNameInput, setBranchNameInput] = useState("");
-  const [branchCityInput, setBranchCityInput] = useState(merchant.city || "الدار البيضاء");
+  const [branchCityInput, setBranchCityInput] = useState(merchant.city || "Casablanca");
   const [branchPinInput, setBranchPinInput] = useState("");
   const [branchPinError, setBranchPinError] = useState<string | null>(null);
   const [branchLatInput, setBranchLatInput] = useState<string | number>(merchant.latitude ?? "");
   const [branchLngInput, setBranchLngInput] = useState<string | number>(merchant.longitude ?? "");
   const [branchGmapsInput, setBranchGmapsInput] = useState("");
-  const [branchRadarMsgInput, setBranchRadarMsgInput] = useState(merchant.radarMessage || "أنت بالقرب منا! تفضل بزيارتنا وبطاقتك جاهزة.");
+  const [branchRadarMsgInput, setBranchRadarMsgInput] = useState(merchant.radarMessage || "");
   const [branchPhoneInput, setBranchPhoneInput] = useState(merchant.phone || "");
   const [branchIsMainInput, setBranchIsMainInput] = useState(false);
   const [isSavingBranch, setIsSavingBranch] = useState(false);
@@ -964,38 +1003,59 @@ export default function MerchantDashboardClient({
         body: JSON.stringify({
           actorRole: authRole,
           branches: JSON.stringify(newBranches),
+          lang: locale,
         }),
       });
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return {
           ok: false,
-          error: errData.error || "تعذر حفظ بيانات الفروع على الخادم.",
+          error:
+            errData.error ||
+            (locale === "fr"
+              ? "Impossible d'enregistrer les succursales sur le serveur."
+              : locale === "es"
+                ? "No se pudieron guardar las sucursales en el servidor."
+                : "تعذر حفظ بيانات الفروع على الخادم."),
         };
       }
       setBranches(newBranches);
       return { ok: true };
     } catch (err) {
       console.warn("Could not sync branches to server:", err);
-      return { ok: false, error: "تعذر الاتصال بالخادم لحفظ الفروع." };
+      return {
+        ok: false,
+        error:
+          locale === "fr"
+            ? "Impossible de contacter le serveur."
+            : locale === "es"
+              ? "No se pudo conectar con el servidor."
+              : "تعذر الاتصال بالخادم لحفظ الفروع.",
+      };
     }
   };
 
   const handleOpenAddBranch = () => {
     const maxAllowed = merchant.maxBranches ?? (merchant.plan === "MULTI" ? 3 : 1);
     if (branches.length >= maxAllowed) {
-      alert(`لقد بلغت الحد الأقصى لعدد الفروع المسموح به في باقتك (${maxAllowed} فروع). يرجى التواصل مع الإدارة للترقية.`);
+      alert(
+        locale === "fr"
+          ? `Limite maximale de succursales atteinte (${maxAllowed}). Contactez l'administration pour évoluer.`
+          : locale === "es"
+            ? `Límite máximo de sucursales alcanzado (${maxAllowed}). Contacta con soporte para ampliar.`
+            : `لقد بلغت الحد الأقصى لعدد الفروع المسموح به في باقتك (${maxAllowed} فروع). يرجى التواصل مع الإدارة للترقية.`
+      );
       return;
     }
     setEditingBranchId(null);
     setBranchNameInput("");
-    setBranchCityInput(merchant.city || "الدار البيضاء");
+    setBranchCityInput(merchant.city || (locale === "ar" ? "الدار البيضاء" : "Casablanca"));
     setBranchPinInput("");
     setBranchPinError(null);
     setBranchLatInput(merchant.latitude ?? "");
     setBranchLngInput(merchant.longitude ?? "");
     setBranchGmapsInput("");
-    setBranchRadarMsgInput("أنت بالقرب من فرعنا! تفضل بزيارتنا وبطاقتك جاهزة.");
+    setBranchRadarMsgInput(getDefaultRadarMessageForLocale(locale, true));
     setBranchPhoneInput("");
     setBranchIsMainInput(branches.length === 0);
     setBranchGpsStatus(null);
@@ -1012,7 +1072,7 @@ export default function MerchantDashboardClient({
     setBranchLatInput(b.latitude ?? "");
     setBranchLngInput(b.longitude ?? "");
     setBranchGmapsInput(b.googleMapsUrl || "");
-    setBranchRadarMsgInput(b.radarMessage || "أنت بالقرب من فرعنا! تفضل بزيارتنا وبطاقتك جاهزة.");
+    setBranchRadarMsgInput(b.radarMessage || getDefaultRadarMessageForLocale(locale, true));
     setBranchPhoneInput(b.phone || "");
     setBranchIsMainInput(Boolean(b.isMain));
     setBranchGpsStatus(null);
@@ -1022,7 +1082,13 @@ export default function MerchantDashboardClient({
   const handleDeleteBranch = async (bId: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (branches.length <= 1) {
-      alert("يجب أن يحتوي المتجر على فرع واحد على الأقل.");
+      alert(
+        locale === "fr"
+          ? "La boutique doit contenir au moins une succursale."
+          : locale === "es"
+            ? "La tienda debe tener al menos una sucursal."
+            : "يجب أن يحتوي المتجر على فرع واحد على الأقل."
+      );
       return;
     }
     const newBranches = branches.filter((b) => b.id !== bId);
@@ -1042,7 +1108,13 @@ export default function MerchantDashboardClient({
 
     const maxAllowed = merchant.maxBranches ?? (merchant.plan === "MULTI" ? 3 : 1);
     if (!editingBranchId && branches.length >= maxAllowed) {
-      setBranchPinError(`لقد بلغت الحد الأقصى للفروع المسموح به في باقتك (${maxAllowed}). يرجى التواصل مع الإدارة للترقية.`);
+      setBranchPinError(
+        locale === "fr"
+          ? `Limite maximale de succursales atteinte (${maxAllowed}). Contactez l'administration.`
+          : locale === "es"
+            ? `Límite máximo de sucursales alcanzado (${maxAllowed}). Contacta con soporte.`
+            : `لقد بلغت الحد الأقصى للفروع المسموح به في باقتك (${maxAllowed}). يرجى التواصل مع الإدارة للترقية.`
+      );
       return;
     }
 
@@ -1077,7 +1149,7 @@ export default function MerchantDashboardClient({
       const branchPayload: BranchItem = {
         id: editingBranchId || `br_${Date.now()}`,
         name,
-        city: branchCityInput.trim() || merchant.city || "الدار البيضاء",
+        city: branchCityInput.trim() || merchant.city || (locale === "ar" ? "الدار البيضاء" : "Casablanca"),
         pinCode: cleanPin || undefined,
         latitude: isValidCoordinatePair(branchLatInput, branchLngInput)
           ? Number(branchLatInput)
@@ -1106,7 +1178,14 @@ export default function MerchantDashboardClient({
       }
       const syncResult = await syncBranches(updated);
       if (!syncResult.ok) {
-        setBranchPinError(syncResult.error || "تعذر حفظ بيانات الفرع.");
+        setBranchPinError(
+          syncResult.error ||
+            (locale === "fr"
+              ? "Impossible d'enregistrer la succursale."
+              : locale === "es"
+                ? "No se pudo guardar la sucursal."
+                : "تعذر حفظ بيانات الفرع.")
+        );
         return;
       }
       setIsBranchModalOpen(false);
@@ -1118,7 +1197,15 @@ export default function MerchantDashboardClient({
 
   const handleDetectBranchGps = () => {
     if (typeof window === "undefined" || !("geolocation" in navigator)) {
-      setBranchGpsStatus({ type: "error", msg: "المتصفح لا يدعم تحديد الموقع GPS." });
+      setBranchGpsStatus({
+        type: "error",
+        msg:
+          locale === "fr"
+            ? "La géolocalisation GPS n'est pas prise en charge."
+            : locale === "es"
+              ? "El navegador no admite geolocalización GPS."
+              : "المتصفح لا يدعم تحديد الموقع GPS.",
+      });
       return;
     }
     setIsDetectingBranchGps(true);
@@ -1131,12 +1218,28 @@ export default function MerchantDashboardClient({
         setBranchLngInput(lng);
         setBranchGmapsInput(`https://www.google.com/maps?q=${lat},${lng}`);
         setIsDetectingBranchGps(false);
-        setBranchGpsStatus({ type: "success", msg: "تم تحديد موقع الفرع بنجاح!" });
+        setBranchGpsStatus({
+          type: "success",
+          msg:
+            locale === "fr"
+              ? "Position de la succursale détectée avec succès !"
+              : locale === "es"
+                ? "¡Ubicación de la sucursal detectada con éxito!"
+                : "تم تحديد موقع الفرع بنجاح!",
+        });
       },
       (error) => {
         console.warn("GPS detection error:", error);
         setIsDetectingBranchGps(false);
-        setBranchGpsStatus({ type: "error", msg: "تعذر التقاط إحداثيات GPS. تأكد من تفعيل إذن الموقع." });
+        setBranchGpsStatus({
+          type: "error",
+          msg:
+            locale === "fr"
+              ? "Impossible d'obtenir les coordonnées GPS. Vérifiez les autorisations."
+              : locale === "es"
+                ? "No se pudieron obtener las coordenadas GPS. Verifica el permiso."
+                : "تعذر التقاط إحداثيات GPS. تأكد من تفعيل إذن الموقع.",
+        });
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
@@ -1304,30 +1407,11 @@ export default function MerchantDashboardClient({
     };
   }, [metrics, selectedBranch, isMultiBranch, authRole]);
 
-  // Tab 4 (Settings) States
-  const [merchantLoyaltyMode, setMerchantLoyaltyMode] = useState(merchant.loyaltyMode || "BOTH");
-  const [merchantCashbackType, setMerchantCashbackType] = useState<"CURRENCY" | "POINTS">(
-    normalizeCashbackType(merchant.cashbackType)
-  );
-  const [merchantCashbackRate, setMerchantCashbackRate] = useState(merchant.cashbackRate || 10);
-  const [merchantWelcomeCashback, setMerchantWelcomeCashback] = useState(
-    merchant.welcomeCashback ?? 5
-  );
-  const [merchantMinCashbackRedeem, setMerchantMinCashbackRedeem] = useState(
-    merchant.minCashbackRedeem ?? 0
-  );
-  const [merchantPointsConvPoints, setMerchantPointsConvPoints] = useState(
-    merchant.pointsConversionPoints || 100
-  );
-  const [merchantPointsConvAmount, setMerchantPointsConvAmount] = useState(
-    merchant.pointsConversionAmount || 10
-  );
+  // Tab 4 (Settings - Location & Branches) States
   const [merchantLatitude, setMerchantLatitude] = useState<number | string>(merchant.latitude ?? "");
   const [merchantLongitude, setMerchantLongitude] = useState<number | string>(merchant.longitude ?? "");
   const [merchantGoogleMapsUrl, setMerchantGoogleMapsUrl] = useState(merchant.googleMapsUrl || "");
-  const [merchantRadarMessage, setMerchantRadarMessage] = useState(
-    merchant.radarMessage || "أنت بالقرب منا! تفضل بزيارتنا وبطاقتك جاهزة."
-  );
+  const [merchantRadarMessage, setMerchantRadarMessage] = useState(merchant.radarMessage || "");
 
   const [savingSettings, setSavingSettings] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
@@ -1377,9 +1461,15 @@ export default function MerchantDashboardClient({
   const handleCopyWeekSchedule = async () => {
     if (!isOwner || !merchant.weekDailyCodes?.length) return;
     const lines = merchant.weekDailyCodes.map(
-      (item) => `${item.label} (${item.dateKey}): ${item.code}`
+      (item) => `${formatDateKeyLabelLocalized(item.dateKey, locale, item.label)} (${item.dateKey}): ${item.code}`
     );
-    const text = `أكواد إضافة الأختام الأسبوعية — ${merchant.name}\n\n${lines.join("\n")}`;
+    const header =
+      locale === "fr"
+        ? `Codes quotidiens de la semaine — ${merchant.name}`
+        : locale === "es"
+          ? `Códigos diarios de la semana — ${merchant.name}`
+          : `أكواد إضافة الأختام الأسبوعية — ${merchant.name}`;
+    const text = `${header}\n\n${lines.join("\n")}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedWeekSchedule(true);
@@ -1400,29 +1490,14 @@ export default function MerchantDashboardClient({
     String(merchantLatitude) !== String(merchant.latitude ?? "") ||
     String(merchantLongitude) !== String(merchant.longitude ?? "") ||
     merchantGoogleMapsUrl !== (merchant.googleMapsUrl || "") ||
-    merchantRadarMessage !== (merchant.radarMessage || "أنت بالقرب منا! تفضل بزيارتنا وبطاقتك جاهزة.");
+    merchantRadarMessage !== (merchant.radarMessage || "");
 
   const hasLocationUnsavedRef = useRef<boolean>(false);
   useEffect(() => {
     hasLocationUnsavedRef.current = hasLocationUnsavedChanges;
   }, [hasLocationUnsavedChanges]);
 
-  const hasLoyaltyUnsavedChanges =
-    merchantLoyaltyMode !== (merchant.loyaltyMode || "BOTH") ||
-    merchantCashbackType !== normalizeCashbackType(merchant.cashbackType) ||
-    Number(merchantCashbackRate) !== Number(merchant.cashbackRate || 10) ||
-    Number(merchantWelcomeCashback) !== Number(merchant.welcomeCashback ?? 5) ||
-    Number(merchantMinCashbackRedeem) !== Number(merchant.minCashbackRedeem ?? 0) ||
-    Number(merchantPointsConvPoints) !== Number(merchant.pointsConversionPoints || 100) ||
-    Number(merchantPointsConvAmount) !== Number(merchant.pointsConversionAmount || 10);
-
-  const hasLoyaltyUnsavedRef = useRef<boolean>(false);
-  useEffect(() => {
-    hasLoyaltyUnsavedRef.current = hasLoyaltyUnsavedChanges;
-  }, [hasLoyaltyUnsavedChanges]);
-
-  const hasUnsavedChanges =
-    hasLoyaltyUnsavedChanges || hasLocationUnsavedChanges;
+  const hasUnsavedChanges = hasLocationUnsavedChanges;
 
   const handleGoogleMapsUrlChange = (val: string) => {
     setMerchantGoogleMapsUrl(val);
@@ -1493,17 +1568,11 @@ export default function MerchantDashboardClient({
         signal: AbortSignal.timeout(8000),
         body: JSON.stringify({
           actorRole: authRole,
-          loyaltyMode: merchantLoyaltyMode,
-          cashbackType: merchantCashbackType,
-          cashbackRate: Number(merchantCashbackRate),
-          welcomeCashback: Number(merchantWelcomeCashback),
-          minCashbackRedeem: Number(merchantMinCashbackRedeem),
-          pointsConversionPoints: Number(merchantPointsConvPoints),
-          pointsConversionAmount: Number(merchantPointsConvAmount),
           latitude: latNum,
           longitude: lngNum,
           googleMapsUrl: merchantGoogleMapsUrl.trim(),
           radarMessage: merchantRadarMessage.trim(),
+          lang: locale,
         }),
       });
 
@@ -1511,26 +1580,8 @@ export default function MerchantDashboardClient({
         throw new Error("Failed to save settings");
       }
 
-      const savePayload = (await res.json().catch(() => ({}))) as {
-        settings?: {
-          vipCashbackBonus?: number;
-          cashbackRate?: number;
-          cashbackType?: string;
-        };
-      };
-
       setMerchant((m) => ({
         ...m,
-        loyaltyMode: merchantLoyaltyMode,
-        cashbackType: savePayload.settings?.cashbackType || merchantCashbackType,
-        cashbackRate: savePayload.settings?.cashbackRate ?? Number(merchantCashbackRate),
-        welcomeCashback: Number(merchantWelcomeCashback),
-        minCashbackRedeem: Number(merchantMinCashbackRedeem),
-        pointsConversionPoints: Number(merchantPointsConvPoints),
-        pointsConversionAmount: Number(merchantPointsConvAmount),
-        ...(typeof savePayload.settings?.vipCashbackBonus === "number"
-          ? { vipCashbackBonus: savePayload.settings.vipCashbackBonus }
-          : {}),
         latitude: latNum === null ? undefined : latNum !== undefined ? latNum : m.latitude,
         longitude: lngNum === null ? undefined : lngNum !== undefined ? lngNum : m.longitude,
         googleMapsUrl: merchantGoogleMapsUrl.trim(),
@@ -1572,11 +1623,12 @@ export default function MerchantDashboardClient({
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    // Detect standalone display mode
+    // Detect standalone display mode (Android WebAPK + iOS Add-to-Home-Screen)
     const isStandaloneMode =
       window.matchMedia("(display-mode: standalone)").matches ||
       (isStandaloneNavigator(navigator) && navigator.standalone === true);
     if (isStandaloneMode) {
+      setIsStandalone(true);
       setIsInstalled(true);
     }
 
@@ -1650,7 +1702,7 @@ export default function MerchantDashboardClient({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(8000),
-        body: JSON.stringify({ pin: cleanCode }),
+        body: JSON.stringify({ pin: cleanCode, lang: locale }),
       });
 
       const data = (await res.json()) as {
@@ -1664,7 +1716,14 @@ export default function MerchantDashboardClient({
 
       if (!res.ok || !data.ok || !data.role) {
         setPinError(true);
-        setPinErrorMsg(data.error || "الكود غير صحيح، عاود المحاولة");
+        setPinErrorMsg(
+          data.error ||
+            (locale === "fr"
+              ? "Code incorrect, veuillez réessayer"
+              : locale === "es"
+                ? "Código incorrecto, inténtalo de nuevo"
+                : "الكود غير صحيح، عاود المحاولة")
+        );
         setPinInput("");
         return;
       }
@@ -1712,9 +1771,7 @@ export default function MerchantDashboardClient({
             const nextLat = storeData.merchant.latitude ?? undefined;
             const nextLng = storeData.merchant.longitude ?? undefined;
             const nextMapsUrl = storeData.merchant.googleMapsUrl || "";
-            const nextRadarMsg =
-              storeData.merchant.radarMessage ||
-              "أنت بالقرب منا! تفضل بزيارتنا وبطاقتك جاهزة.";
+            const nextRadarMsg = storeData.merchant.radarMessage || "";
 
             setMerchant((prev) => ({
               ...prev,
@@ -1724,13 +1781,6 @@ export default function MerchantDashboardClient({
               googleMapsUrl: nextMapsUrl,
               radarMessage: nextRadarMsg,
             }));
-            setMerchantLoyaltyMode(storeData.merchant.loyaltyMode || "BOTH");
-            setMerchantCashbackType(normalizeCashbackType(storeData.merchant.cashbackType));
-            setMerchantCashbackRate(storeData.merchant.cashbackRate || 10);
-            setMerchantWelcomeCashback(storeData.merchant.welcomeCashback ?? 5);
-            setMerchantMinCashbackRedeem(storeData.merchant.minCashbackRedeem ?? 0);
-            setMerchantPointsConvPoints(storeData.merchant.pointsConversionPoints || 100);
-            setMerchantPointsConvAmount(storeData.merchant.pointsConversionAmount || 10);
             setMerchantLatitude(nextLat ?? "");
             setMerchantLongitude(nextLng ?? "");
             setMerchantGoogleMapsUrl(nextMapsUrl);
@@ -1747,7 +1797,13 @@ export default function MerchantDashboardClient({
     } catch (err) {
       console.error("PIN verification request failed:", err);
       setPinError(true);
-      setPinErrorMsg("تعذر الاتصال بالخادم، حاول مجدداً");
+      setPinErrorMsg(
+        locale === "fr"
+          ? "Impossible de contacter le serveur, veuillez réessayer"
+          : locale === "es"
+            ? "Error de conexión con el servidor, inténtalo de nuevo"
+            : "تعذر الاتصال بالخادم، حاول مجدداً"
+      );
     } finally {
       setVerifyingPin(false);
     }
@@ -2130,7 +2186,13 @@ export default function MerchantDashboardClient({
     if (isRestrictedStaff) return;
     setActiveTab("promo");
     setPromoAudience("QUIET");
-    setPromoMessage(`توحشناك! دوز هاد السيمانة لـ ${merchant.name} وعندك طابع هدية`);
+    setPromoMessage(
+      locale === "fr"
+        ? `Vous nous manquez ! Passez cette semaine chez ${merchant.name}, un tampon cadeau vous attend.`
+        : locale === "es"
+          ? `¡Te echamos de menos! Pasa esta semana por ${merchant.name}, tienes un sello de regalo.`
+          : `توحشناك! دوز هاد السيمانة لـ ${merchant.name} وعندك طابع هدية`
+    );
   };
 
   // Handle Promo Send
@@ -2146,16 +2208,30 @@ export default function MerchantDashboardClient({
         signal: AbortSignal.timeout(8000),
         body: JSON.stringify({
           actorRole: authRole,
-          title: "عرض ترويجي من " + merchant.name,
+          title:
+            locale === "fr"
+              ? `Offre spéciale de ${merchant.name}`
+              : locale === "es"
+                ? `Oferta especial de ${merchant.name}`
+                : "عرض ترويجي من " + merchant.name,
           message: promoMessage.trim(),
           audience: promoAudience,
+          lang: locale,
         }),
       });
 
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.message || data.error || "فشل إرسال الحملة");
+        throw new Error(
+          data.message ||
+            data.error ||
+            (locale === "fr"
+              ? "Échec de l'envoi de la campagne"
+              : locale === "es"
+                ? "Error al enviar la campaña"
+                : "فشل إرسال الحملة")
+        );
       }
 
       setMerchant((prev) => ({ ...prev, credits: data.remainingCredits }));
@@ -2166,11 +2242,24 @@ export default function MerchantDashboardClient({
       setPeekNotification({
         isOpen: true,
         shopName: merchant.name,
-        title: "عرض حصري فـ شاشة الزبون",
+        title:
+          locale === "fr"
+            ? "Offre exclusive sur l'écran du client"
+            : locale === "es"
+              ? "Oferta exclusiva en la pantalla del cliente"
+              : "عرض حصري فـ شاشة الزبون",
         message: promoMessage,
       });
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطأ أثناء إرسال الحملة");
+      alert(
+        err instanceof Error
+          ? err.message
+          : locale === "fr"
+            ? "Erreur lors de l'envoi de la campagne"
+            : locale === "es"
+              ? "Error al enviar la campaña"
+              : "خطأ أثناء إرسال الحملة"
+      );
     } finally {
       setSendingPromo(false);
     }
@@ -2188,55 +2277,12 @@ export default function MerchantDashboardClient({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(8000),
-        body: JSON.stringify({ actorRole: authRole, [key]: updated[key] }),
+        body: JSON.stringify({ actorRole: authRole, [key]: updated[key], lang: locale }),
       });
     } catch (err) {
       console.error("Error saving automation setting:", err);
     } finally {
       setSavingSettings(false);
-    }
-  };
-
-  // Test Merchant Automations Trigger
-  const [testingCron, setTestingCron] = useState(false);
-  const [cronTestMessage, setCronTestMessage] = useState<string | null>(null);
-
-  const handleTestCronForMerchant = async () => {
-    setTestingCron(true);
-    setCronTestMessage(null);
-    try {
-      const res = await fetch("/api/cron/automations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(10000),
-        body: JSON.stringify({
-          merchantId: merchant.id,
-          forceDemo: true,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setCronTestMessage(`تم تشغيل الأتمتة بنجاح! (${data.stats.totalNotifications} إشعار أرسل)`);
-        setPeekNotification({
-          isOpen: true,
-          shopName: merchant.name,
-          title: "توحشناك! 🎁 (رسالة استرجاع تجريبية)",
-          message: `توحشناك ${merchant.customerPrefix}! هادي كثر من 15 يوم ما بانتيش عندنا في ${merchant.name}. دوز هاد السيمانة وعندك طابع هدية 🎁`,
-        });
-        if (data.stats && data.stats.creditsDeducted > 0) {
-          setMerchant((prev) => ({
-            ...prev,
-            credits: Math.max(0, prev.credits - data.stats.creditsDeducted),
-          }));
-        }
-      } else {
-        setCronTestMessage("تعذر تشغيل الاختبار: " + (data.error || "خطأ غير معروف"));
-      }
-    } catch (err) {
-      console.error("Test cron error:", err);
-      setCronTestMessage("حدث خطأ أثناء تجربة الأتمتة");
-    } finally {
-      setTestingCron(false);
     }
   };
 
@@ -2274,7 +2320,22 @@ export default function MerchantDashboardClient({
   // PIN Gate Screen (Server-Verified HttpOnly Auth — Zero PIN Leakage)
   if (!isUnlocked) {
     return (
-      <div className="min-h-screen bg-[#EFEAE4] flex items-center justify-center p-4 text-[#161514]">
+      <div
+        dir={dir}
+        className="min-h-screen bg-[#EFEAE4] flex flex-col items-center justify-center p-4 text-[#161514] relative"
+        style={{
+          paddingTop: isStandalone
+            ? "max(calc(env(safe-area-inset-top, 0px) + 16px), 34px)"
+            : "calc(env(safe-area-inset-top, 0px) + 16px)",
+        }}
+      >
+        {isStandalone && (
+          <div
+            aria-hidden="true"
+            className="fixed top-0 inset-x-0 bg-[#161514] z-20 pointer-events-none"
+            style={{ height: "max(env(safe-area-inset-top, 0px), 20px)" }}
+          />
+        )}
         <div className="w-full max-w-xs bg-white p-6 rounded-3xl border border-[#161514]/10 shadow-xl text-center space-y-5">
           <div className="w-14 h-14 rounded-2xl bg-[#F85B04]/10 text-[#DA5004] border border-[#F85B04]/25 mx-auto flex items-center justify-center shadow-sm">
             <KeyRound className="w-7 h-7" />
@@ -2291,13 +2352,21 @@ export default function MerchantDashboardClient({
                     : "أدخل رمز المدير أو رمز الكاشير الخاص بالفرع"
                 : locale === "fr"
                   ? "Tableau de bord commerçant • Entrez votre code PIN"
-                  : "لوحة تشغيل التاجر • أدخل الرمز السري (PIN)"}
+                  : locale === "es"
+                    ? "Panel del comercio • Introduce tu código PIN"
+                    : "لوحة تشغيل التاجر • أدخل الرمز السري (PIN)"}
             </p>
           </div>
 
           {merchant.slug === "cafe-atlas" && (
             <div className="p-2.5 rounded-xl bg-[#F85B04]/10 border border-[#F85B04]/25 text-[#DA5004] text-xs flex items-center justify-center gap-1.5 font-semibold">
-              <span>كود التجربة (Demo):</span>
+              <span>
+                {locale === "fr"
+                  ? "Code démo :"
+                  : locale === "es"
+                    ? "Código demo:"
+                    : "كود التجربة (Demo):"}
+              </span>
               <strong className="font-mono text-sm tracking-widest">1234</strong>
             </div>
           )}
@@ -2325,7 +2394,13 @@ export default function MerchantDashboardClient({
                 }
               }}
               placeholder="••••"
-              aria-label="رمز PIN للتاجر أو الكاشير"
+              aria-label={
+                locale === "fr"
+                  ? "Code PIN commerçant ou caissier"
+                  : locale === "es"
+                    ? "Código PIN comercio o cajero"
+                    : "رمز PIN للتاجر أو الكاشير"
+              }
               className="w-full bg-[#EFEAE4] border border-[#161514]/15 rounded-2xl py-3 text-center text-xl font-mono tracking-widest text-[#DA5004] focus:outline-none focus:border-[#F85B04] focus:bg-white"
             />
             <span className="text-[10px] text-[#161514]/65 block">
@@ -2338,7 +2413,12 @@ export default function MerchantDashboardClient({
 
             {pinError && (
               <p className="text-xs text-red-600 font-semibold">
-                {pinErrorMsg || "الكود غير صحيح، عاود المحاولة"}
+                {pinErrorMsg ||
+                  (locale === "fr"
+                    ? "Code incorrect, veuillez réessayer"
+                    : locale === "es"
+                      ? "Código incorrecto, inténtalo de nuevo"
+                      : "الكود غير صحيح، عاود المحاولة")}
               </p>
             )}
 
@@ -2356,7 +2436,9 @@ export default function MerchantDashboardClient({
                 {verifyingPin
                   ? locale === "fr"
                     ? "Vérification..."
-                    : "جاري التحقق..."
+                    : locale === "es"
+                      ? "Verificando..."
+                      : "جاري التحقق..."
                   : locale === "fr"
                     ? "Se connecter"
                     : locale === "es"
@@ -2371,7 +2453,7 @@ export default function MerchantDashboardClient({
   }
 
   return (
-    <div className={`min-h-screen bg-[#EFEAE4] flex justify-center text-[#161514] selection:bg-[#F85B04] selection:text-white font-arabic ${isFrameMode ? "py-8" : ""}`}>
+    <div dir={dir} className={`min-h-screen bg-[#EFEAE4] flex justify-center text-[#161514] selection:bg-[#F85B04] selection:text-white font-arabic ${isFrameMode ? "py-8" : ""}`}>
       {/* Floating Cashier Action Success / Cooldown Warning Toast Banner (Trilingual: AR, FR, ES) */}
       {actionSuccessToast && (
         <aside
@@ -2463,7 +2545,13 @@ export default function MerchantDashboardClient({
           {/* Accessible Backdrop */}
           <button
             type="button"
-            aria-label="إغلاق نافذة النجاح"
+            aria-label={
+              locale === "fr"
+                ? "Fermer la fenêtre de succès"
+                : locale === "es"
+                  ? "Cerrar ventana de éxito"
+                  : "إغلاق نافذة النجاح"
+            }
             className="fixed inset-0 bg-black/65 backdrop-blur-sm cursor-pointer"
             onClick={() => {
               if (successModalTimeoutRef.current) {
@@ -2625,7 +2713,13 @@ export default function MerchantDashboardClient({
                 </div>
 
                 <div className="pt-1 flex items-center justify-between text-[11px] text-[#161514]/65">
-                  <span>{locale === "ar" ? "مجموع الأختام:" : "Total tampons :"}</span>
+                  <span>
+                    {locale === "ar"
+                      ? "مجموع الأختام:"
+                      : locale === "fr"
+                        ? "Total tampons :"
+                        : "Total sellos:"}
+                  </span>
                   <span className="font-mono font-bold text-[#008069]">
                     {formatStamps(successModalData.stamps)} / {successModalData.stampsRequired || merchant.stampsRequired}
                   </span>
@@ -2633,7 +2727,13 @@ export default function MerchantDashboardClient({
 
                 {successModalData.isRewardEarned && (
                   <div className="p-2 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 font-bold text-[11px] animate-pulse">
-                    🎁 {merchant.rewardName || "مكافأة الزبون المميز"}
+                    🎁{" "}
+                    {merchant.rewardName ||
+                      (locale === "fr"
+                        ? "Cadeau client VIP"
+                        : locale === "es"
+                          ? "Premio de fidelidad"
+                          : "مكافأة الزبون المميز")}
                   </div>
                 )}
               </div>
@@ -2663,11 +2763,13 @@ export default function MerchantDashboardClient({
           : "min-h-screen border-x border-[#161514]/10"
           }`}
       >
-        {/* Top App Bar - WhatsApp Business Dark Teal Header with Safe Area Insets */}
+        {/* Top App Bar - Dark Header with Safe Area Insets */}
         <header
           className="sticky top-0 z-30 px-3.5 pb-3 bg-[#161514] text-white shadow-md flex items-center justify-between transition-all"
           style={{
-            paddingTop: "calc(env(safe-area-inset-top, 0px) + 12px)",
+            paddingTop: isStandalone
+              ? "max(calc(env(safe-area-inset-top, 0px) + 16px), 34px)"
+              : "calc(env(safe-area-inset-top, 0px) + 14px)",
           }}
         >
           {/* Menu Drawer Toggle Button + Merchant Branding */}
@@ -2675,7 +2777,13 @@ export default function MerchantDashboardClient({
             <button
               type="button"
               onClick={() => setIsMenuDrawerOpen(true)}
-              aria-label={locale === "ar" ? "فتح القائمة الرئيسية" : "Ouvrir le menu"}
+              aria-label={
+                locale === "fr"
+                  ? "Ouvrir le menu"
+                  : locale === "es"
+                    ? "Abrir el menú"
+                    : "فتح القائمة الرئيسية"
+              }
               className="p-2 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 border border-white/20 text-white transition flex items-center justify-center shadow-sm cursor-pointer"
             >
               <Menu className="w-5 h-5 text-white" />
@@ -2688,7 +2796,10 @@ export default function MerchantDashboardClient({
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-extrabold flex items-center gap-1 shadow-sm">
                   <MapPin className="w-2.5 h-2.5" />
                   <span className="truncate max-w-[90px]">
-                    {liveAuthBranch ? liveAuthBranch.name : authStaffName || (locale === "fr" ? "Caissier" : "كاشير")}
+                    {liveAuthBranch
+                      ? liveAuthBranch.name
+                      : authStaffName ||
+                        (locale === "fr" ? "Caissier" : locale === "es" ? "Cajero" : "كاشير")}
                   </span>
                 </span>
               ) : (
@@ -2723,32 +2834,26 @@ export default function MerchantDashboardClient({
             <button
               type="button"
               onClick={() => setIsStandOpen(true)}
-              title="عرض ستاند الكاونتر الذكي"
-              aria-label="عرض ستاند الكاونتر الذكي"
+              title={
+                locale === "fr"
+                  ? "Afficher le stand QR comptoir"
+                  : locale === "es"
+                    ? "Ver soporte QR de mostrador"
+                    : "عرض ستاند الكاونتر الذكي"
+              }
+              aria-label={
+                locale === "fr"
+                  ? "Afficher le stand QR comptoir"
+                  : locale === "es"
+                    ? "Ver soporte QR de mostrador"
+                    : "عرض ستاند الكاونتر الذكي"
+              }
               className="p-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white transition shadow-sm cursor-pointer"
             >
               <QrCode className="w-4 h-4 text-white" />
             </button>
           </div>
         </header>
-
-        {/* Prominent Scanner Bar Button (Always on Top) */}
-        <div className="p-3.5 pb-2">
-          <button
-            type="button"
-            onClick={() => setIsScannerOpen(true)}
-            className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] text-white font-bold text-sm flex items-center justify-center gap-2.5 shadow-md shadow-[#F85B04]/20 transition-all hover:scale-[1.01] active:scale-[0.99]"
-          >
-            <Camera className="w-5 h-5 stroke-[2.5]" />
-            <span>
-              {locale === "ar"
-                ? "📷 مسح بطاقة العميل / إضافة ختم أو كاش باك"
-                : locale === "fr"
-                  ? "📷 Scanner la carte / Tampon ou Cashback"
-                  : "📷 Escanear tarjeta / Sello o Cashback"}
-            </span>
-          </button>
-        </div>
 
         {/* Tab 1: الرئيسية (Home) */}
         {activeTab === "home" && (
@@ -2832,7 +2937,13 @@ export default function MerchantDashboardClient({
             <div className="grid grid-cols-2 gap-2.5">
               <div className="bg-white p-3.5 rounded-2xl border border-[#161514]/10 shadow-sm">
                 <span className="text-[11px] text-[#161514]/65 block">
-                  {selectedBranch ? `${t.demo.branchVisitsLabel} (${selectedBranch.name})` : "زيارات (إجمالي)"}
+                  {selectedBranch
+                    ? `${t.demo.branchVisitsLabel} (${selectedBranch.name})`
+                    : locale === "fr"
+                      ? "Visites (total)"
+                      : locale === "es"
+                        ? "Visitas (total)"
+                        : "زيارات (إجمالي)"}
                 </span>
                 <div className="mt-1 flex items-baseline gap-1.5">
                   <span className="text-2xl font-bold font-mono text-[#161514]">
@@ -2840,38 +2951,58 @@ export default function MerchantDashboardClient({
                   </span>
                   {displayedMetrics.visits > 0 && (
                     <span className="text-[10px] text-[#DA5004] font-bold font-mono">
-                      نشط
+                      {locale === "fr" ? "Actif" : locale === "es" ? "Activo" : "نشط"}
                     </span>
                   )}
                 </div>
               </div>
 
               <div className="bg-white p-3.5 rounded-2xl border border-[#161514]/10 shadow-sm">
-                <span className="text-[11px] text-[#161514]/65 block">كليان رجعو</span>
+                <span className="text-[11px] text-[#161514]/65 block">
+                  {locale === "fr"
+                    ? "Clients fidèles"
+                    : locale === "es"
+                      ? "Clientes recurrentes"
+                      : "كليان رجعو"}
+                </span>
                 <div className="mt-1 flex items-baseline gap-1.5">
                   <span className="text-2xl font-bold font-mono text-[#161514]">
                     {displayedMetrics.returningCustomers}
                   </span>
                   {displayedMetrics.returningCustomers > 0 && (
                     <span className="text-[10px] text-[#DA5004] font-bold font-mono">
-                      عملاء
+                      {locale === "fr" ? "clients" : locale === "es" ? "clientes" : "عملاء"}
                     </span>
                   )}
                 </div>
               </div>
 
               <div className="bg-white p-3.5 rounded-2xl border border-[#161514]/10 shadow-sm">
-                <span className="text-[11px] text-[#161514]/65 block">كادوات تعطاو</span>
+                <span className="text-[11px] text-[#161514]/65 block">
+                  {locale === "fr"
+                    ? "Cadeaux offerts"
+                    : locale === "es"
+                      ? "Premios entregados"
+                      : "كادوات تعطاو"}
+                </span>
                 <div className="mt-1 flex items-baseline gap-1.5">
                   <span className="text-2xl font-bold font-mono text-amber-600">
                     {displayedMetrics.rewards}
                   </span>
-                  <span className="text-[10px] text-amber-600 font-bold">مكافأة</span>
+                  <span className="text-[10px] text-amber-600 font-bold">
+                    {locale === "fr" ? "cadeaux" : locale === "es" ? "premios" : "مكافأة"}
+                  </span>
                 </div>
               </div>
 
               <div className="bg-white p-3.5 rounded-2xl border border-[#161514]/10 shadow-sm">
-                <span className="text-[11px] text-[#161514]/65 block">تقييم Google</span>
+                <span className="text-[11px] text-[#161514]/65 block">
+                  {locale === "fr"
+                    ? "Avis Google"
+                    : locale === "es"
+                      ? "Reseñas Google"
+                      : "تقييم Google"}
+                </span>
                 <div className="mt-1 flex items-baseline gap-1.5">
                   <span className="text-2xl font-bold font-mono text-amber-600 flex items-center gap-1">
                     4.8 <Star className="w-4 h-4 fill-amber-500 text-amber-500" />
@@ -2903,14 +3034,14 @@ export default function MerchantDashboardClient({
                     </div>
                     <span className="text-[11px] text-white/65 block mt-0.5 tabular-nums">
                       {merchant.stampMethod === "CUSTOMER_QR"
-                        ? `${merchant.todayDateLabel || ""} • ${
+                        ? `${formatDateKeyLabelLocalized(merchant.weekDailyCodes?.[0]?.dateKey, locale, merchant.todayDateLabel)} • ${
                             locale === "fr"
                               ? `Verrouillage ${merchant.selfStampCooldownHours || 12}h`
                               : locale === "es"
                                 ? `Bloqueo ${merchant.selfStampCooldownHours || 12}h`
                                 : `قفل التكرار كل ${merchant.selfStampCooldownHours || 12} ساعة`
                           }`
-                        : `${merchant.todayDateLabel || ""} • ${
+                        : `${formatDateKeyLabelLocalized(merchant.weekDailyCodes?.[0]?.dateKey, locale, merchant.todayDateLabel)} • ${
                             locale === "fr"
                               ? "À communiquer au client en boutique pour récupérer sa carte"
                               : locale === "es"
@@ -3000,18 +3131,26 @@ export default function MerchantDashboardClient({
               <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-between shadow-sm">
                 <div>
                   <span className="font-bold text-xs text-red-900 block">
-                    {metrics.audienceCounts.quiet} كليان غبرو هادي 15 يوم
+                    {locale === "fr"
+                      ? `${metrics.audienceCounts.quiet} client(s) absent(s) depuis 15 jours`
+                      : locale === "es"
+                        ? `${metrics.audienceCounts.quiet} cliente(s) inactivo(s) hace 15 días`
+                        : `${metrics.audienceCounts.quiet} كليان غبرو هادي 15 يوم`}
                   </span>
                   <span className="text-[10px] text-red-700">
-                    صيفط ليهم إشعار &quot;توحشناك&quot; يرجعو دابا
+                    {locale === "fr"
+                      ? 'Envoyez-leur une notification "Vous nous manquez"'
+                      : locale === "es"
+                        ? 'Envíales un aviso de "Te echamos de menos" ahora'
+                        : 'صيفط ليهم إشعار "توحشناك" يرجعو دابا'}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={handleSwitchToPromoQuiet}
-                  className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs transition shadow-sm"
+                  className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs transition shadow-sm shrink-0"
                 >
-                  رجعهم
+                  {locale === "fr" ? "Relancer" : locale === "es" ? "Reactivar" : "رجعهم"}
                 </button>
               </div>
             )}
@@ -3046,7 +3185,13 @@ export default function MerchantDashboardClient({
                             )}
                           </div>
                           <span className="font-mono font-bold text-[#DA5004]">
-                            {bVisits} زيارة ({pct}%)
+                            {bVisits}{" "}
+                            {locale === "fr"
+                              ? "visites"
+                              : locale === "es"
+                                ? "visitas"
+                                : "زيارة"}{" "}
+                            ({pct}%)
                           </span>
                         </div>
                         <div className="w-full bg-[#C8D1BE] h-1.5 rounded-full overflow-hidden">
@@ -3065,28 +3210,66 @@ export default function MerchantDashboardClient({
             {/* Weekly Visits Dynamic Bar Chart */}
             <div className="bg-white p-4 rounded-2xl border border-[#161514]/10 shadow-sm space-y-2.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-[#161514]">هاد السيمانة — زيارات</span>
+                <span className="font-bold text-[#161514]">
+                  {locale === "fr"
+                    ? "Cette semaine — Visites"
+                    : locale === "es"
+                      ? "Esta semana — Visitas"
+                      : "هاد السيمانة — زيارات"}
+                </span>
                 <span className="text-[11px] text-[#DA5004] font-mono font-bold">
-                  {displayedMetrics.visits} زيارة مسجلة
+                  {displayedMetrics.visits}{" "}
+                  {locale === "fr"
+                    ? "visites enregistrées"
+                    : locale === "es"
+                      ? "visitas registradas"
+                      : "زيارة مسجلة"}
                 </span>
               </div>
 
               <div className="h-24 flex items-end justify-between gap-2 pt-2 px-1">
                 {(() => {
+                  const fallbackDays =
+                    locale === "fr"
+                      ? [
+                          { dateKey: "1", label: "Lun", visits: 0, isToday: false },
+                          { dateKey: "2", label: "Mar", visits: 0, isToday: false },
+                          { dateKey: "3", label: "Mer", visits: 0, isToday: false },
+                          { dateKey: "4", label: "Jeu", visits: 0, isToday: false },
+                          { dateKey: "5", label: "Ven", visits: 0, isToday: false },
+                          { dateKey: "6", label: "Sam", visits: 0, isToday: false },
+                          { dateKey: "7", label: "Dim", visits: 0, isToday: true },
+                        ]
+                      : locale === "es"
+                        ? [
+                            { dateKey: "1", label: "Lun", visits: 0, isToday: false },
+                            { dateKey: "2", label: "Mar", visits: 0, isToday: false },
+                            { dateKey: "3", label: "Mié", visits: 0, isToday: false },
+                            { dateKey: "4", label: "Jue", visits: 0, isToday: false },
+                            { dateKey: "5", label: "Vie", visits: 0, isToday: false },
+                            { dateKey: "6", label: "Sáb", visits: 0, isToday: false },
+                            { dateKey: "7", label: "Dom", visits: 0, isToday: true },
+                          ]
+                        : [
+                            { dateKey: "1", label: "إثن", visits: 0, isToday: false },
+                            { dateKey: "2", label: "ثلا", visits: 0, isToday: false },
+                            { dateKey: "3", label: "أرب", visits: 0, isToday: false },
+                            { dateKey: "4", label: "خمي", visits: 0, isToday: false },
+                            { dateKey: "5", label: "جمع", visits: 0, isToday: false },
+                            { dateKey: "6", label: "سبت", visits: 0, isToday: false },
+                            { dateKey: "7", label: "أحد", visits: 0, isToday: true },
+                          ];
                   const weekBars =
                     displayedMetrics.weeklyVisits.length > 0
                       ? displayedMetrics.weeklyVisits
-                      : [
-                        { dateKey: "1", label: "إثن", visits: 0, isToday: false },
-                        { dateKey: "2", label: "ثلا", visits: 0, isToday: false },
-                        { dateKey: "3", label: "أرب", visits: 0, isToday: false },
-                        { dateKey: "4", label: "خمي", visits: 0, isToday: false },
-                        { dateKey: "5", label: "جمع", visits: 0, isToday: false },
-                        { dateKey: "6", label: "سبت", visits: 0, isToday: false },
-                        { dateKey: "7", label: "أحد", visits: 0, isToday: true },
-                      ];
+                      : fallbackDays;
                   const maxDayVisits = Math.max(1, ...weekBars.map((d) => d.visits));
                   return weekBars.map((bar) => {
+                    const dayLabel = formatWeekdayShortFromDateKey(
+                      bar.dateKey,
+                      locale,
+                      bar.label
+                    );
                     const barHeight =
                       bar.visits > 0
                         ? `${Math.max(22, Math.round((bar.visits / maxDayVisits) * 100))}%`
@@ -3101,10 +3284,10 @@ export default function MerchantDashboardClient({
                             : "bg-[#DCE0D4]"
                             }`}
                           style={{ height: barHeight }}
-                          title={`${bar.label}: ${bar.visits}`}
+                          title={`${dayLabel}: ${bar.visits}`}
                         />
                         <span className={`text-[10px] ${bar.isToday ? "text-[#DA5004] font-bold" : "text-[#161514]/65"}`}>
-                          {bar.label}
+                          {dayLabel}
                         </span>
                       </div>
                     );
@@ -3116,7 +3299,13 @@ export default function MerchantDashboardClient({
             {/* Live Activity Feed */}
             <div className="bg-white p-4 rounded-2xl border border-[#161514]/10 shadow-sm space-y-2.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-[#161514]">آخر الحركات</span>
+                <span className="font-bold text-[#161514]">
+                  {locale === "fr"
+                    ? "Dernières activités"
+                    : locale === "es"
+                      ? "Últimos movimientos"
+                      : "آخر الحركات"}
+                </span>
                 {selectedBranch && (
                   <span className="text-[10px] text-[#DA5004] font-bold">
                     📍 {selectedBranch.name}
@@ -3126,42 +3315,110 @@ export default function MerchantDashboardClient({
               <div className="space-y-2 max-h-48 overflow-y-auto no-scrollbar">
                 {displayedTransactions.length === 0 ? (
                   <p className="text-center py-4 text-xs text-[#161514]/65">
-                    لا توجد معاملات مسجلة في هذا الفرع بعد.
+                    {locale === "fr"
+                      ? "Aucune transaction enregistrée pour cette succursale."
+                      : locale === "es"
+                        ? "Aún no hay transacciones en esta sucursal."
+                        : "لا توجد معاملات مسجلة في هذا الفرع بعد."}
                   </p>
                 ) : (
-                  displayedTransactions.slice(0, 6).map((tx: TransactionData) => (
-                    <div
-                      key={tx.id}
-                      className="p-2.5 rounded-xl bg-[#EFEAE4] border border-[#161514]/10 flex items-center justify-between text-xs"
-                    >
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-[#F85B04]/10 text-[#DA5004] flex items-center justify-center font-bold text-[11px]">
-                          {tx.customer.name.slice(0, 1)}
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-[#161514]">
-                              {tx.customer.name}
-                            </span>
-                            {tx.branchName && (
-                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-white border border-[#161514]/15 text-[#161514]/65">
-                                📍 {tx.branchName}
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[10px] text-[#161514]/65 font-mono block">
-                            {formatTimeAgoArabic(tx.createdAt)}
-                          </span>
-                        </div>
-                      </div>
-                      <span
-                        className={`text-[11px] font-bold font-mono ${tx.stampsDelta > 0 ? "text-emerald-600" : "text-amber-600"
-                          }`}
+                  displayedTransactions.slice(0, 6).map((tx: TransactionData) => {
+                    const txBadge = (() => {
+                      if (locale === "ar" && tx.note) return tx.note;
+                      if (tx.type === "REWARD_REDEEMED") {
+                        return locale === "fr"
+                          ? "Cadeau remis"
+                          : locale === "es"
+                            ? "Premio canjeado"
+                            : "استلام مكافأة";
+                      }
+                      if (tx.type === "CASHBACK_EARNED") {
+                        const cb = Number(tx.cashbackDelta || 0);
+                        return cb > 0
+                          ? `+${formatCashbackBalance(cb, merchant.cashbackType, merchant.currency || "DH", locale)}`
+                          : locale === "fr"
+                            ? "Cashback crédité"
+                            : locale === "es"
+                              ? "Cashback añadido"
+                              : "إضافة كاش باك";
+                      }
+                      if (tx.type === "CASHBACK_REDEEMED") {
+                        const cb = Math.abs(Number(tx.cashbackDelta || 0));
+                        return cb > 0
+                          ? `-${formatCashbackBalance(cb, merchant.cashbackType, merchant.currency || "DH", locale)}`
+                          : locale === "fr"
+                            ? "Cashback utilisé"
+                            : locale === "es"
+                              ? "Cashback canjeado"
+                              : "صرف كاش باك";
+                      }
+                      if (tx.type === "REVIEW_REWARD") {
+                        return locale === "fr"
+                          ? "Bonus avis Google"
+                          : locale === "es"
+                            ? "Bono reseña Google"
+                            : "مكافأة تقييم Google";
+                      }
+                      if (tx.type === "CARD_CREATED") {
+                        return locale === "fr"
+                          ? "Carte activée"
+                          : locale === "es"
+                            ? "Tarjeta activada"
+                            : "تفعيل البطاقة";
+                      }
+                      if (tx.type === "STAMP_ADJUSTED" && tx.stampsDelta < 0) {
+                        return locale === "fr"
+                          ? `${tx.stampsDelta} tampon`
+                          : locale === "es"
+                            ? `${tx.stampsDelta} sello`
+                            : `${tx.stampsDelta} طابع`;
+                      }
+                      return tx.stampsDelta > 0
+                        ? locale === "fr"
+                          ? `+${formatStamps(tx.stampsDelta)} tampon`
+                          : locale === "es"
+                            ? `+${formatStamps(tx.stampsDelta)} sello`
+                            : `+${formatStamps(tx.stampsDelta)} طابع`
+                        : locale === "fr"
+                          ? "Opération"
+                          : locale === "es"
+                            ? "Movimiento"
+                            : "استلام مكافأة";
+                    })();
+                    return (
+                      <div
+                        key={tx.id}
+                        className="p-2.5 rounded-xl bg-[#EFEAE4] border border-[#161514]/10 flex items-center justify-between text-xs"
                       >
-                        {tx.note || (tx.stampsDelta > 0 ? `+${formatStamps(tx.stampsDelta)} طابع` : "استلام مكافأة")}
-                      </span>
-                    </div>
-                  ))
+                        <div className="flex items-center gap-2">
+                          <div className="w-7 h-7 rounded-lg bg-[#F85B04]/10 text-[#DA5004] flex items-center justify-center font-bold text-[11px]">
+                            {tx.customer.name.slice(0, 1)}
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-[#161514]">
+                                {tx.customer.name}
+                              </span>
+                              {tx.branchName && (
+                                <span className="text-[9px] px-1.5 py-0.2 rounded bg-white border border-[#161514]/15 text-[#161514]/65">
+                                  📍 {tx.branchName}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] text-[#161514]/65 font-mono block">
+                              {formatTimeAgo(tx.createdAt, locale)}
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[11px] font-bold font-mono ${tx.stampsDelta > 0 || (tx.cashbackDelta ?? 0) > 0 ? "text-emerald-600" : "text-amber-600"
+                            }`}
+                        >
+                          {txBadge}
+                        </span>
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -3178,30 +3435,78 @@ export default function MerchantDashboardClient({
                   type="text"
                   value={crmSearch}
                   onChange={(e) => setCrmSearch(e.target.value)}
-                  placeholder="قلّب بالسمية، النمرة، ولا الكود #..."
-                  aria-label="بحث في قائمة الزبائن"
+                  placeholder={
+                    locale === "fr"
+                      ? "Rechercher par nom, téléphone ou #code..."
+                      : locale === "es"
+                        ? "Buscar por nombre, teléfono o #código..."
+                        : "قلّب بالسمية، النمرة، ولا الكود #..."
+                  }
+                  aria-label={
+                    locale === "fr"
+                      ? "Rechercher dans la liste des clients"
+                      : locale === "es"
+                        ? "Buscar en la lista de clientes"
+                        : "بحث في قائمة الزبائن"
+                  }
                   className="w-full bg-white border border-[#161514]/15 rounded-2xl px-4 py-2.5 text-xs text-[#161514] placeholder-[#161514]/45 focus:outline-none focus:border-[#F85B04] shadow-sm"
                 />
-                <Search className="w-4 h-4 absolute left-3 top-2.5 text-[#161514]/65" />
+                <Search className="w-4 h-4 absolute end-3 top-2.5 text-[#161514]/65" />
               </div>
               <button
                 type="button"
                 onClick={() => setIsAddCustomerOpen(true)}
                 className="px-3 py-2.5 rounded-2xl bg-[#F85B04] hover:bg-[#E25102] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm active:scale-95 transition shrink-0 cursor-pointer"
-                title="إضافة زبون جديد يدوياً"
+                title={
+                  locale === "fr"
+                    ? "Ajouter un nouveau client"
+                    : locale === "es"
+                      ? "Añadir nuevo cliente"
+                      : "إضافة زبون جديد يدوياً"
+                }
               >
                 <UserPlus className="w-4 h-4" />
-                <span className="hidden sm:inline">إضافة زبون</span>
+                <span className="hidden sm:inline">
+                  {locale === "fr"
+                    ? "Ajouter"
+                    : locale === "es"
+                      ? "Añadir"
+                      : "إضافة زبون"}
+                </span>
               </button>
             </div>
 
             {/* Filter Pills */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
               {[
-                { id: "ALL", label: `الكل (${customers.length})` },
+                {
+                  id: "ALL",
+                  label:
+                    locale === "fr"
+                      ? `Tous (${customers.length})`
+                      : locale === "es"
+                        ? `Todos (${customers.length})`
+                        : `الكل (${customers.length})`,
+                },
                 { id: "VIP", label: `VIP (${metrics.audienceCounts.vip})` },
-                { id: "ACTIVE", label: "نشيط" },
-                { id: "QUIET", label: `غبر (${metrics.audienceCounts.quiet})` },
+                {
+                  id: "ACTIVE",
+                  label:
+                    locale === "fr"
+                      ? "Actifs"
+                      : locale === "es"
+                        ? "Activos"
+                        : "نشيط",
+                },
+                {
+                  id: "QUIET",
+                  label:
+                    locale === "fr"
+                      ? `Inactifs (${metrics.audienceCounts.quiet})`
+                      : locale === "es"
+                        ? `Inactivos (${metrics.audienceCounts.quiet})`
+                        : `غبر (${metrics.audienceCounts.quiet})`,
+                },
               ].map((f) => (
                 <button
                   key={f.id}
@@ -3220,7 +3525,13 @@ export default function MerchantDashboardClient({
             {/* Customers List */}
             <div className="space-y-2">
               {filteredCustomers.length === 0 ? (
-                <p className="text-center text-xs text-[#161514]/65 py-8">لا يوجد زبائن مطابقين</p>
+                <p className="text-center text-xs text-[#161514]/65 py-8">
+                  {locale === "fr"
+                    ? "Aucun client correspondant"
+                    : locale === "es"
+                      ? "No hay clientes que coincidan"
+                      : "لا يوجد زبائن مطابقين"}
+                </p>
               ) : (
                 filteredCustomers.map((c) => {
                   const isQuiet = new Date(c.lastVisitAt) <= new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
@@ -3246,12 +3557,21 @@ export default function MerchantDashboardClient({
                               </span>
                               {isLocked && (
                                 <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-red-100 text-red-700 border border-red-200 animate-pulse">
-                                  🔒 مقفل مؤقتاً
+                                  {locale === "fr"
+                                    ? "🔒 Bloqué"
+                                    : locale === "es"
+                                      ? "🔒 Bloqueado"
+                                      : "🔒 مقفل مؤقتاً"}
                                 </span>
                               )}
                             </div>
                             <span className="text-[10px] text-[#161514]/65 block">
-                              {c.phone} • {c.totalVisits} زيارات • آخر زيارة: {formatTimeAgoArabic(c.lastVisitAt)}
+                              {c.phone} •{" "}
+                              {locale === "fr"
+                                ? `${c.totalVisits} visites • Dernière : ${formatTimeAgo(c.lastVisitAt, locale)}`
+                                : locale === "es"
+                                  ? `${c.totalVisits} visitas • Última: ${formatTimeAgo(c.lastVisitAt, locale)}`
+                                  : `${c.totalVisits} زيارات • آخر زيارة: ${formatTimeAgo(c.lastVisitAt, locale)}`}
                             </span>
                           </div>
                         </div>
@@ -3267,7 +3587,21 @@ export default function MerchantDashboardClient({
                                   : "bg-[#F85B04]/10 text-[#DA5004] border border-[#F85B04]/25"
                               }`}
                           >
-                            {isVip ? "VIP" : isQuiet ? "غائب" : isCashbackCust ? "كاش باك" : "أختام"}
+                            {isVip
+                              ? "VIP"
+                              : isQuiet
+                                ? locale === "fr"
+                                  ? "Inactif"
+                                  : locale === "es"
+                                    ? "Inactivo"
+                                    : "غائب"
+                                : isCashbackCust
+                                  ? "Cashback"
+                                  : locale === "fr"
+                                    ? "Tampons"
+                                    : locale === "es"
+                                      ? "Sellos"
+                                      : "أختام"}
                           </span>
                           <div className="text-end">
                             {isCashbackCust ? (
@@ -3297,7 +3631,13 @@ export default function MerchantDashboardClient({
                               type="button"
                               onClick={() => handleUnlockCustomer(c)}
                               className="min-h-[44px] px-3 py-1 rounded-xl bg-red-100 hover:bg-red-200 border border-red-300 text-red-800 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
-                              title="إلغاء قفل استرجاع الحساب فوراً"
+                              title={
+                                locale === "fr"
+                                  ? "Débloquer immédiatement"
+                                  : locale === "es"
+                                    ? "Desbloquear inmediatamente"
+                                    : "إلغاء قفل استرجاع الحساب فوراً"
+                              }
                             >
                               <Unlock className="w-3.5 h-3.5 text-red-600" />
                               <span>
@@ -3593,7 +3933,7 @@ export default function MerchantDashboardClient({
                           <span className="text-[10px] text-[#161514]/65">
                             {isAllBranches
                               ? t.demo.allBranchesCombined
-                              : `فرع: ${analyticsBranchFilter}`}
+                              : `${t.demo.branch}: ${analyticsBranchFilter}`}
                           </span>
                         </div>
                         {selectedMonth.isCurrentMonth ? (
@@ -3824,8 +4164,20 @@ export default function MerchantDashboardClient({
                         <button
                           type="button"
                           onClick={(e) => handleOpenEditTemplate(tpl, e)}
-                          title="تعديل القالب"
-                          aria-label="تعديل القالب"
+                          title={
+                            locale === "fr"
+                              ? "Modifier le modèle"
+                              : locale === "es"
+                                ? "Editar plantilla"
+                                : "تعديل القالب"
+                          }
+                          aria-label={
+                            locale === "fr"
+                              ? "Modifier le modèle"
+                              : locale === "es"
+                                ? "Editar plantilla"
+                                : "تعديل القالب"
+                          }
                           className="p-1 rounded-md hover:bg-black/10 transition"
                         >
                           <Edit3 className="w-3 h-3" />
@@ -3833,8 +4185,20 @@ export default function MerchantDashboardClient({
                         <button
                           type="button"
                           onClick={(e) => handleDeleteTemplate(tpl.id, e)}
-                          title="حذف القالب"
-                          aria-label="حذف القالب"
+                          title={
+                            locale === "fr"
+                              ? "Supprimer le modèle"
+                              : locale === "es"
+                                ? "Eliminar plantilla"
+                                : "حذف القالب"
+                          }
+                          aria-label={
+                            locale === "fr"
+                              ? "Supprimer le modèle"
+                              : locale === "es"
+                                ? "Eliminar plantilla"
+                                : "حذف القالب"
+                          }
                           className="p-1 rounded-md hover:bg-black/10 transition text-red-400 hover:text-red-600"
                         >
                           <Trash2 className="w-3 h-3" />
@@ -3888,26 +4252,69 @@ export default function MerchantDashboardClient({
 
             {/* 2x2 Audience Selector Grid */}
             <div className="space-y-1.5">
-              <span className="text-[11px] text-[#161514]/65 font-semibold block">لمن غادي تصيفط:</span>
+              <span className="text-[11px] text-[#161514]/65 font-semibold block">
+                {locale === "fr"
+                  ? "Public cible :"
+                  : locale === "es"
+                    ? "Destinatarios:"
+                    : "لمن غادي تصيفط:"}
+              </span>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {[
-                  { id: "ALL", label: "كاع الكليان", count: metrics.audienceCounts.all },
-                  { id: "QUIET", label: "اللي غبرو (15 يوم+)", count: metrics.audienceCounts.quiet },
-                  { id: "NEAR_REWARD", label: "قراب من الكادو", count: metrics.audienceCounts.near },
-                  { id: "VIP", label: "كليان VIP", count: metrics.audienceCounts.vip },
+                  {
+                    id: "ALL",
+                    label:
+                      locale === "fr"
+                        ? "Tous les clients"
+                        : locale === "es"
+                          ? "Todos los clientes"
+                          : "كاع الكليان",
+                    count: metrics.audienceCounts.all,
+                  },
+                  {
+                    id: "QUIET",
+                    label:
+                      locale === "fr"
+                        ? "Inactifs (15j+)"
+                        : locale === "es"
+                          ? "Inactivos (15d+)"
+                          : "اللي غبرو (15 يوم+)",
+                    count: metrics.audienceCounts.quiet,
+                  },
+                  {
+                    id: "NEAR_REWARD",
+                    label:
+                      locale === "fr"
+                        ? "Proches du cadeau"
+                        : locale === "es"
+                          ? "Cerca del premio"
+                          : "قراب من الكادو",
+                    count: metrics.audienceCounts.near,
+                  },
+                  {
+                    id: "VIP",
+                    label:
+                      locale === "fr"
+                        ? "Clients VIP"
+                        : locale === "es"
+                          ? "Clientes VIP"
+                          : "كليان VIP",
+                    count: metrics.audienceCounts.vip,
+                  },
                 ].map((a) => (
                   <button
                     key={a.id}
                     type="button"
                     onClick={() => setPromoAudience(a.id as typeof promoAudience)}
-                    className={`p-3 rounded-2xl border text-right transition ${promoAudience === a.id
+                    className={`p-3 rounded-2xl border text-start transition ${promoAudience === a.id
                       ? "bg-[#F85B04]/10 border-[#F85B04] text-[#161514] ring-1 ring-[#F85B04]"
                       : "bg-white border-[#161514]/10 text-[#161514]/65 shadow-sm hover:border-[#161514]/15"
                       }`}
                   >
                     <span className="font-bold text-[#161514] block">{a.label}</span>
                     <span className="text-[10px] text-[#DA5004] font-mono font-bold">
-                      {a.count} زبون
+                      {a.count}{" "}
+                      {locale === "fr" ? "client(s)" : locale === "es" ? "cliente(s)" : "زبون"}
                     </span>
                   </button>
                 ))}
@@ -3917,10 +4324,21 @@ export default function MerchantDashboardClient({
             {/* Cost Summary Row (Postpaid) */}
             <div className="p-3 rounded-2xl bg-white border border-[#161514]/10 shadow-sm flex items-center justify-between text-xs">
               <span className="text-[#161514]/65">
-                استهلاك الحملة: <strong className="text-amber-600 font-mono font-bold">{costCredits}</strong> نقطة
+                {locale === "fr"
+                  ? "Coût de la campagne :"
+                  : locale === "es"
+                    ? "Consumo de campaña:"
+                    : "استهلاك الحملة:"}{" "}
+                <strong className="text-amber-600 font-mono font-bold">{costCredits}</strong>{" "}
+                {getPointsUnitLabel(locale)}
               </span>
               <span className="text-[#161514]/65 font-mono font-bold">
-                {(costCredits * 0.1).toFixed(2)} DH (آخر الشهر)
+                {(costCredits * 0.1).toFixed(2)} DH{" "}
+                {locale === "fr"
+                  ? "(fin de mois)"
+                  : locale === "es"
+                    ? "(fin de mes)"
+                    : "(آخر الشهر)"}
               </span>
             </div>
 
@@ -3939,7 +4357,19 @@ export default function MerchantDashboardClient({
                 className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md shadow-[#F85B04]/20 transition disabled:opacity-50"
               >
                 <Send className="w-4 h-4" />
-                <span>{sendingPromo ? "جاري الإرسال..." : "صيفط دابا (Broadcast)"}</span>
+                <span>
+                  {sendingPromo
+                    ? locale === "fr"
+                      ? "Envoi en cours..."
+                      : locale === "es"
+                        ? "Enviando..."
+                        : "جاري الإرسال..."
+                    : locale === "fr"
+                      ? "Envoyer maintenant (Broadcast)"
+                      : locale === "es"
+                        ? "Enviar ahora (Broadcast)"
+                        : "صيفط دابا (Broadcast)"}
+                </span>
               </button>
 
               <button
@@ -3948,12 +4378,29 @@ export default function MerchantDashboardClient({
                   setPeekNotification({
                     isOpen: true,
                     shopName: merchant.name,
-                    title: "معاينة قفل الشاشة",
+                    title:
+                      locale === "fr"
+                        ? "Aperçu écran verrouillé"
+                        : locale === "es"
+                          ? "Vista previa en pantalla"
+                          : "معاينة قفل الشاشة",
                     message: promoMessage,
                   })
                 }
-                title="معاينة كيف يظهر على هاتف الزبون"
-                aria-label="معاينة كيف يظهر على هاتف الزبون"
+                title={
+                  locale === "fr"
+                    ? "Aperçu sur le téléphone du client"
+                    : locale === "es"
+                      ? "Vista previa en el móvil del cliente"
+                      : "معاينة كيف يظهر على هاتف الزبون"
+                }
+                aria-label={
+                  locale === "fr"
+                    ? "Aperçu sur le téléphone du client"
+                    : locale === "es"
+                      ? "Vista previa en el móvil del cliente"
+                      : "معاينة كيف يظهر على هاتف الزبون"
+                }
                 className="p-3 rounded-2xl bg-white hover:bg-[#EFEAE4] border border-[#161514]/15 text-[#161514]/65 shadow-sm transition"
               >
                 <Eye className="w-4 h-4" />
@@ -3962,12 +4409,25 @@ export default function MerchantDashboardClient({
 
             {/* Past Campaigns */}
             <div className="space-y-2 pt-2 border-t border-[#161514]/10">
-              <span className="text-[11px] font-bold text-[#161514] block">سجل الحملات السابقة:</span>
+              <span className="text-[11px] font-bold text-[#161514] block">
+                {locale === "fr"
+                  ? "Historique des campagnes :"
+                  : locale === "es"
+                    ? "Historial de campañas:"
+                    : "سجل الحملات السابقة:"}
+              </span>
               {campaigns.slice(0, 3).map((camp) => (
                 <div key={camp.id} className="p-3 rounded-xl bg-white border border-[#161514]/10 shadow-sm text-xs space-y-1">
                   <div className="flex items-center justify-between font-bold text-[#161514]">
                     <span>{camp.title}</span>
-                    <span className="font-mono text-[#DA5004]">+{camp.returnedCount} رجعو</span>
+                    <span className="font-mono text-[#DA5004]">
+                      +{camp.returnedCount}{" "}
+                      {locale === "fr"
+                        ? "retours"
+                        : locale === "es"
+                          ? "regresaron"
+                          : "رجعو"}
+                    </span>
                   </div>
                   <p className="text-[11px] text-[#161514]/65 truncate">{camp.message}</p>
                 </div>
@@ -3993,7 +4453,9 @@ export default function MerchantDashboardClient({
                           : `حساب كاشير خاص بالفرع: ${liveAuthBranch.name}`
                       : locale === "fr"
                         ? `Compte caissier : ${authStaffName || ""}`
-                        : `حساب كاشير${authStaffName ? `: ${authStaffName}` : ""}`}
+                        : locale === "es"
+                          ? `Cuenta cajero: ${authStaffName || ""}`
+                          : `حساب كاشير${authStaffName ? `: ${authStaffName}` : ""}`}
                   </span>
                 </div>
                 <p className="text-[11px] text-amber-800 leading-relaxed">
@@ -4003,401 +4465,6 @@ export default function MerchantDashboardClient({
                       ? "Ha iniciado sesión con credenciales de cajero. La configuración de fidelidad, promociones, automatizaciones y otras sucursales están reservadas para el propietario."
                       : "أنت مسجل الدخول بحساب كاشير مخصص. تغيير نظام الولاء، الحملات الترويجية، الأتمتة التلقائية وإدارة باقي الفروع محصورة بحساب المدير الرئيسي."}
                 </p>
-              </div>
-            )}
-            {/* Language Switcher Bar */}
-            <div className="p-3.5 rounded-2xl bg-white border border-[#161514]/10 shadow-sm space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-xs text-[#161514] flex items-center gap-1.5">
-                  <Globe className="w-4 h-4 text-[#DA5004]" />
-                  <span>
-                    {locale === "fr"
-                      ? "Langue de la plateforme"
-                      : locale === "es"
-                        ? "Idioma de la plataforma"
-                        : "لغة لوحة التحكم"}
-                  </span>
-                </span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#EFEAE4] text-[#161514]/65 font-mono font-bold uppercase">
-                  {locale}
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { key: "ar" as const, label: "العربية", flag: "🇲🇦" },
-                  { key: "fr" as const, label: "Français", flag: "🇫🇷" },
-                  { key: "es" as const, label: "Español", flag: "🇪🇸" },
-                ].map((l) => {
-                  const isSel = locale === l.key;
-                  return (
-                    <button
-                      key={l.key}
-                      type="button"
-                      onClick={() => setLocale(l.key)}
-                      className={`py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition ${isSel
-                        ? "bg-[#F85B04] text-white border-[#F85B04] shadow-sm scale-[1.02]"
-                        : "bg-[#EFEAE4] hover:bg-[#EFEAE4] text-[#161514]/65 border-[#161514]/10"
-                        }`}
-                    >
-                      <span className="text-sm">{l.flag}</span>
-                      <span>{l.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Loyalty Program Settings Card (OWNER ONLY) */}
-            {isOwner && (
-              <div className="p-3.5 rounded-2xl bg-white border border-[#161514]/10 shadow-sm space-y-3">
-                <div className="flex items-center justify-between pb-2 border-b border-[#161514]/10">
-                  <span className="font-bold text-xs text-[#161514] flex items-center gap-1.5">
-                    <Coins className="w-4 h-4 text-amber-500" />
-                    <span>نظام الولاء للمحل</span>
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {hasUnsavedChanges && (
-                      <span className="text-[9px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold border border-amber-300 animate-pulse">
-                        {t.demo.unsavedChanges}
-                      </span>
-                    )}
-                    <span className="text-[10px] text-[#DA5004] font-bold font-mono">
-                      {merchantLoyaltyMode === "BOTH"
-                        ? "أختام + كاش باك"
-                        : merchantLoyaltyMode === "CASHBACK"
-                          ? "كاش باك فقط"
-                          : "أختام فقط"}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Mode Selector */}
-                <div className="space-y-1">
-                  <span className="text-[10px] text-[#161514]/65 font-semibold block">
-                    البرنامج المفعّل للعملاء:
-                  </span>
-                  <div className="grid grid-cols-3 gap-1.5 text-[11px] font-semibold">
-                    {[
-                      { id: "BOTH", label: "معاً (اختياري)" },
-                      { id: "STAMPS", label: "أختام فقط" },
-                      { id: "CASHBACK", label: "كاش باك فقط" },
-                    ].map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setMerchantLoyaltyMode(m.id)}
-                        className={`py-1.5 px-2 rounded-xl border text-center transition ${merchantLoyaltyMode === m.id
-                          ? "bg-[#F85B04] text-white border-[#F85B04] shadow-sm"
-                          : "bg-white border-[#161514]/15 text-[#161514]/65 hover:bg-[#EFEAE4]"
-                          }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Cashback Mode & Rate Selector (Currency % vs Points per 10 DH) */}
-                {(merchantLoyaltyMode === "CASHBACK" || merchantLoyaltyMode === "BOTH") && (
-                  <div className="space-y-3 pt-2 border-t border-[#161514]/10">
-                    {/* Mode Switcher */}
-                    <div className="space-y-1.5">
-                      <span className="text-[11px] font-bold text-[#161514] block">
-                        {locale === "fr"
-                          ? "Type de calcul Cashback :"
-                          : locale === "es"
-                            ? "Tipo de cálculo Cashback:"
-                            : "نظام الكاش باك (العملة % أم النقاط):"}
-                      </span>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMerchantCashbackType("CURRENCY");
-                            if (merchantCashbackType === "POINTS" && merchantCashbackRate < 1) {
-                              setMerchantCashbackRate(10);
-                            } else if (merchantCashbackRate > 50) {
-                              setMerchantCashbackRate(10);
-                            }
-                          }}
-                          className={`min-h-[44px] py-2 px-2.5 rounded-xl border text-center text-[11px] font-bold transition cursor-pointer ${
-                            merchantCashbackType === "CURRENCY"
-                              ? "bg-[#F85B04] text-white border-[#F85B04] shadow-sm"
-                              : "bg-white border-[#161514]/15 text-[#161514] hover:bg-[#EFEAE4]"
-                          }`}
-                        >
-                          {locale === "fr"
-                            ? "💵 Pourcentage (%)"
-                            : locale === "es"
-                              ? "💵 Porcentaje (%)"
-                              : "💵 العملة (نسبة %)"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMerchantCashbackType("POINTS");
-                            if (merchantCashbackType === "CURRENCY") {
-                              setMerchantCashbackRate(2);
-                            }
-                          }}
-                          className={`min-h-[44px] py-2 px-2.5 rounded-xl border text-center text-[11px] font-bold transition cursor-pointer ${
-                            merchantCashbackType === "POINTS"
-                              ? "bg-[#F85B04] text-white border-[#F85B04] shadow-sm"
-                              : "bg-white border-[#161514]/15 text-[#161514] hover:bg-[#EFEAE4]"
-                          }`}
-                        >
-                          {locale === "fr"
-                            ? `🪙 Points / 10 ${merchant.currency || "DH"}`
-                            : locale === "es"
-                              ? `🪙 Puntos / 10 ${merchant.currency || "DH"}`
-                              : `🪙 النقاط (لكل 10 ${merchant.currency || "DH"})`}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Rate Controls */}
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <label htmlFor="merchant-cashback-rate-input" className="font-semibold text-[#161514]">
-                          {merchantCashbackType === "POINTS"
-                            ? locale === "fr"
-                              ? `Points gagnés par 10 ${merchant.currency || "DH"} :`
-                              : locale === "es"
-                                ? `Puntos ganados cada 10 ${merchant.currency || "DH"}:`
-                                : `عدد النقاط مقابل كل 10 ${merchant.currency || "DH"}:`
-                            : locale === "fr"
-                              ? "Taux de Cashback sur chaque facture :"
-                              : locale === "es"
-                                ? "Porcentaje de Cashback por compra:"
-                                : "نسبة الكاش باك من كل فاتورة:"}
-                        </label>
-                        <span className="font-bold text-[#DA5004] font-mono text-xs tabular-nums">
-                          {formatCashbackRateDisplay(
-                            merchantCashbackRate,
-                            merchantCashbackType,
-                            merchant.currency || "DH",
-                            locale
-                          )}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {(merchantCashbackType === "POINTS" ? [1, 2, 3, 5, 10] : [5, 10, 15, 20]).map(
-                          (rate) => (
-                            <button
-                              key={rate}
-                              type="button"
-                              onClick={() => setMerchantCashbackRate(rate)}
-                              className={`flex-1 min-h-[44px] py-1.5 px-2 rounded-xl border text-center text-xs font-bold font-mono tabular-nums transition cursor-pointer ${
-                                Number(merchantCashbackRate) === rate
-                                  ? "bg-amber-100 text-amber-900 border-amber-400 shadow-xs"
-                                  : "bg-white border-[#161514]/15 text-[#161514]/75 hover:bg-[#EFEAE4]"
-                              }`}
-                            >
-                              {merchantCashbackType === "POINTS"
-                                ? `${rate} ${getPointsUnitLabel(locale)}`
-                                : `${rate}%`}
-                            </button>
-                          )
-                        )}
-                      </div>
-
-                      <input
-                        id="merchant-cashback-rate-input"
-                        type="number"
-                        inputMode="decimal"
-                        min={merchantCashbackType === "POINTS" ? "0.5" : "1"}
-                        max={merchantCashbackType === "POINTS" ? "1000" : "50"}
-                        step={merchantCashbackType === "POINTS" ? "0.5" : "1"}
-                        value={merchantCashbackRate}
-                        onChange={(e) =>
-                          setMerchantCashbackRate(
-                            parseFloat(e.target.value) ||
-                              (merchantCashbackType === "POINTS" ? 2 : 10)
-                          )
-                        }
-                        className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-2 text-base font-mono font-bold text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
-                      />
-                    </div>
-
-                    {/* Points Conversion Rule + Welcome + Min Redeem */}
-                    {merchantCashbackType === "POINTS" && (
-                      <div className="p-3 rounded-xl bg-[#EFEAE4]/70 border border-[#161514]/10 space-y-2.5">
-                        <span className="text-[11px] font-bold text-[#161514] block">
-                          {locale === "fr"
-                            ? `Valeur de conversion (X pts = Y ${merchant.currency || "DH"}) :`
-                            : locale === "es"
-                              ? `Valor de canje (X pts = Y ${merchant.currency || "DH"}):`
-                              : `قيمة النقاط عند الدفع (كل X نقطة = Y ${merchant.currency || "DH"}):`}
-                        </span>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label htmlFor="merchant-conv-pts" className="text-[10px] font-semibold text-[#161514]/70 block mb-1">
-                              {locale === "fr" ? "Nombre de points" : locale === "es" ? "Puntos" : "عدد النقاط (مثال: 100)"}
-                            </label>
-                            <input
-                              id="merchant-conv-pts"
-                              type="number"
-                              inputMode="decimal"
-                              min="1"
-                              step="1"
-                              value={merchantPointsConvPoints}
-                              onChange={(e) =>
-                                setMerchantPointsConvPoints(
-                                  Math.max(1, parseFloat(e.target.value) || 100)
-                                )
-                              }
-                              className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-1.5 text-base font-mono font-bold text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="merchant-conv-amt" className="text-[10px] font-semibold text-[#161514]/70 block mb-1">
-                              {locale === "fr"
-                                ? `Équivalent (${merchant.currency || "DH"})`
-                                : locale === "es"
-                                  ? `Equivalente (${merchant.currency || "DH"})`
-                                  : `تساوي (${merchant.currency || "DH"})`}
-                            </label>
-                            <input
-                              id="merchant-conv-amt"
-                              type="number"
-                              inputMode="decimal"
-                              min="0.5"
-                              step="0.5"
-                              value={merchantPointsConvAmount}
-                              onChange={(e) =>
-                                setMerchantPointsConvAmount(
-                                  Math.max(0.5, parseFloat(e.target.value) || 10)
-                                )
-                              }
-                              className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-1.5 text-base font-mono font-bold text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2 pt-1">
-                          <div>
-                            <label htmlFor="merchant-welcome-pts" className="text-[10px] font-semibold text-[#161514]/70 block mb-1">
-                              {locale === "fr"
-                                ? "Points de bienvenue"
-                                : locale === "es"
-                                  ? "Puntos de bienvenida"
-                                  : "نقاط الترحيب عند التسجيل"}
-                            </label>
-                            <input
-                              id="merchant-welcome-pts"
-                              type="number"
-                              inputMode="decimal"
-                              min="0"
-                              step="any"
-                              value={merchantWelcomeCashback}
-                              onChange={(e) =>
-                                setMerchantWelcomeCashback(Math.max(0, parseFloat(e.target.value) || 0))
-                              }
-                              className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-1.5 text-base font-mono font-bold text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="merchant-min-redeem-pts" className="text-[10px] font-semibold text-[#161514]/70 block mb-1">
-                              {locale === "fr"
-                                ? "Min pour utiliser (pts)"
-                                : locale === "es"
-                                  ? "Mínimo canje (pts)"
-                                  : "الحد الأدنى للصرف (نقطة)"}
-                            </label>
-                            <input
-                              id="merchant-min-redeem-pts"
-                              type="number"
-                              inputMode="decimal"
-                              min="0"
-                              step="any"
-                              value={merchantMinCashbackRedeem}
-                              onChange={(e) =>
-                                setMerchantMinCashbackRedeem(Math.max(0, parseFloat(e.target.value) || 0))
-                              }
-                              className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3 py-1.5 text-base font-mono font-bold text-[#161514] tabular-nums focus:outline-none focus:border-[#F85B04]"
-                            />
-                          </div>
-                        </div>
-
-                        <p className="text-[11px] font-semibold text-[#DA5004] bg-white px-2.5 py-2 rounded-lg border border-[#F85B04]/25 tabular-nums">
-                          {locale === "fr"
-                            ? `Aperçu : 100 ${merchant.currency || "DH"} = ${formatCleanNumber(
-                                calculateCashbackEarned(100, {
-                                  cashbackType: "POINTS",
-                                  cashbackRate: merchantCashbackRate,
-                                }).earned
-                              )} pts (≈ ${convertPointsToCurrencyValue(
-                                calculateCashbackEarned(100, {
-                                  cashbackType: "POINTS",
-                                  cashbackRate: merchantCashbackRate,
-                                }).earned,
-                                merchantPointsConvPoints,
-                                merchantPointsConvAmount
-                              ).toFixed(2)} ${merchant.currency || "DH"})`
-                            : locale === "es"
-                              ? `Ejemplo: 100 ${merchant.currency || "DH"} = ${formatCleanNumber(
-                                  calculateCashbackEarned(100, {
-                                    cashbackType: "POINTS",
-                                    cashbackRate: merchantCashbackRate,
-                                  }).earned
-                                )} pts (≈ ${convertPointsToCurrencyValue(
-                                  calculateCashbackEarned(100, {
-                                    cashbackType: "POINTS",
-                                    cashbackRate: merchantCashbackRate,
-                                  }).earned,
-                                  merchantPointsConvPoints,
-                                  merchantPointsConvAmount
-                                ).toFixed(2)} ${merchant.currency || "DH"})`
-                              : `معاينة: فاتورة 100 ${merchant.currency || "DH"} = ${formatCleanNumber(
-                                  calculateCashbackEarned(100, {
-                                    cashbackType: "POINTS",
-                                    cashbackRate: merchantCashbackRate,
-                                  }).earned
-                                )} نقطة (≈ ${convertPointsToCurrencyValue(
-                                  calculateCashbackEarned(100, {
-                                    cashbackType: "POINTS",
-                                    cashbackRate: merchantCashbackRate,
-                                  }).earned,
-                                  merchantPointsConvPoints,
-                                  merchantPointsConvAmount
-                                ).toFixed(2)} ${merchant.currency || "DH"} تخفيض)`}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Explicit Save Changes Button for Loyalty */}
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    disabled={savingSettings}
-                    onClick={handleSaveSettings}
-                    className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition shadow-sm ${hasUnsavedChanges
-                      ? "bg-gradient-to-r from-[#F9742A] to-[#F85B04] text-white hover:opacity-95 shadow-md shadow-[#F85B04]/20 scale-[1.01]"
-                      : "bg-[#F85B04] text-white hover:bg-[#E25102]"
-                      } disabled:opacity-50`}
-                  >
-                    {savingSettings ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>{t.demo.saving}</span>
-                      </>
-                    ) : saveSuccessMsg ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-white" />
-                        <span>{saveSuccessMsg}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Save className="w-3.5 h-3.5" />
-                        <span>{t.demo.saveChanges}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
               </div>
             )}
 
@@ -4471,7 +4538,7 @@ export default function MerchantDashboardClient({
                         <span>{t.demo.currentDeviceBranch}:</span>
                       </label>
                       <span className="text-[9px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
-                        {activeBranchName || "نشط"}
+                        {activeBranchName || (locale === "fr" ? "Actif" : locale === "es" ? "Activo" : "نشط")}
                       </span>
                     </div>
                     <select
@@ -4831,7 +4898,7 @@ export default function MerchantDashboardClient({
                     type="text"
                     value={merchantRadarMessage}
                     onChange={(e) => setMerchantRadarMessage(e.target.value)}
-                    placeholder="أنت بالقرب منا! تفضل بزيارتنا وبطاقتك جاهزة."
+                    placeholder={getDefaultRadarMessageForLocale(locale, false)}
                     className="w-full py-2 px-3 text-xs rounded-xl border border-[#161514]/15 focus:outline-none focus:ring-2 focus:ring-[#F85B04] text-[#161514]"
                   />
                 </div>
@@ -4868,114 +4935,158 @@ export default function MerchantDashboardClient({
               </div>
             ) : null}
 
-            {/* Smart Automations Toggles Card & Cron Test (OWNER ONLY) */}
+            {/* Smart Automations Toggles Card (OWNER ONLY) */}
             {isOwner && (
-              <>
-                <div className="space-y-2.5">
-                  {[
-                    {
-                      key: "autoWinback" as const,
-                      title: "رجوع الغابرين",
-                      badge: "0.1 DH / نقطة",
-                      message: `توحشناك! دوز هاد السيمانة لـ ${merchant.name} وعندك طابع هدية`,
-                      active: automations.autoWinback,
-                      locked: false,
-                    },
-                    {
-                      key: "autoReview" as const,
-                      title: "تقييمات Google",
-                      badge: "متوفر من 199 DH+",
-                      message: `شكراً على الزيارة! عجباتك الخدمة؟ خلي لينا رأيك ف Google`,
-                      active: merchant.plan === "STARTER" ? false : automations.autoReview,
-                      locked: merchant.plan === "STARTER",
-                    },
-                    {
-                      key: "autoRadar" as const,
-                      title: "تذكير 100 ميترو",
-                      badge: "متوفر من 199 DH+",
-                      message: `راك قريب من ${merchant.name}، الكارط ديالك واجدة`,
-                      active: merchant.plan === "STARTER" ? false : automations.autoRadar,
-                      locked: merchant.plan === "STARTER",
-                    },
-                    {
-                      key: "autoNearReward" as const,
-                      title: "الكادو قريب",
-                      badge: "مشمول",
-                      message: `باقي ليك غير طابع واحد على ${merchant.rewardName}`,
-                      active: automations.autoNearReward,
-                      locked: false,
-                    },
-                  ].map((item) => (
-                    <div
-                      key={item.key}
-                      className="p-3 rounded-2xl bg-white border border-[#161514]/10 shadow-sm flex items-center justify-between text-xs gap-3"
-                    >
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-[#161514]">{item.title}</span>
-                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-[#EFEAE4] text-[#161514]/65 border border-[#161514]/10">
-                            {item.badge}
-                          </span>
-                          {item.locked && (
-                            <span className="text-[9px] text-amber-600 font-bold flex items-center gap-0.5">
-                              <Lock className="w-2.5 h-2.5" /> Growth
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[10px] text-[#161514]/65 mt-1 truncate max-w-[200px]">
-                          {item.message}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPeekNotification({
-                              isOpen: true,
-                              shopName: merchant.name,
-                              title: item.title,
-                              message: item.message,
-                            })
-                          }
-                          className="px-2 py-1 rounded-lg bg-[#EFEAE4] hover:bg-[#E5DFD7] text-[#161514]/65 text-[10px] border border-[#161514]/15 font-medium"
-                        >
-                          شوف
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={savingSettings || item.locked}
-                          onClick={() => handleToggleAutomation(item.key)}
-                          className={`w-11 h-6 rounded-full transition-colors p-0.5 flex items-center ${item.active ? "bg-[#F85B04] justify-end" : "bg-[#C8D1BE] justify-start"
-                            } ${item.locked ? "opacity-40 cursor-not-allowed" : ""}`}
-                        >
-                          <div className="w-5 h-5 rounded-full bg-white shadow-md"></div>
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Test Automations Trigger Button */}
-                <div className="pt-2 border-t border-[#161514]/10 space-y-2">
-                  <button
-                    type="button"
-                    disabled={testingCron}
-                    onClick={handleTestCronForMerchant}
-                    className="w-full py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition disabled:opacity-50"
+              <div className="space-y-2.5">
+                {[
+                  {
+                    key: "autoWinback" as const,
+                    title:
+                      locale === "fr"
+                        ? "Relance clients inactifs"
+                        : locale === "es"
+                          ? "Reactivación de clientes"
+                          : "رجوع الغابرين",
+                    badge:
+                      locale === "fr"
+                        ? "0.1 DH / pt"
+                        : locale === "es"
+                          ? "0.1 DH / pto"
+                          : "0.1 DH / نقطة",
+                    message:
+                      locale === "fr"
+                        ? `Vous nous manquez ! Passez cette semaine chez ${merchant.name} et profitez d'un tampon offert`
+                        : locale === "es"
+                          ? `¡Te echamos de menos! Visítanos esta semana en ${merchant.name} y recibe un sello de regalo`
+                          : `توحشناك! دوز هاد السيمانة لـ ${merchant.name} وعندك طابع هدية`,
+                    active: automations.autoWinback,
+                    locked: false,
+                  },
+                  {
+                    key: "autoReview" as const,
+                    title:
+                      locale === "fr"
+                        ? "Avis Google"
+                        : locale === "es"
+                          ? "Reseñas de Google"
+                          : "تقييمات Google",
+                    badge:
+                      locale === "fr"
+                        ? "Inclus dès 199 DH+"
+                        : locale === "es"
+                          ? "Desde 199 DH+"
+                          : "متوفر من 199 DH+",
+                    message:
+                      locale === "fr"
+                        ? "Merci pour votre visite ! Satisfait ? Laissez-nous votre avis sur Google"
+                        : locale === "es"
+                          ? "¡Gracias por tu visita! ¿Te gustó? Déjanos tu reseña en Google"
+                          : `شكراً على الزيارة! عجباتك الخدمة؟ خلي لينا رأيك ف Google`,
+                    active: merchant.plan === "STARTER" ? false : automations.autoReview,
+                    locked: merchant.plan === "STARTER",
+                  },
+                  {
+                    key: "autoRadar" as const,
+                    title:
+                      locale === "fr"
+                        ? "Rappel proximité 100 m"
+                        : locale === "es"
+                          ? "Aviso cercanía 100 m"
+                          : "تذكير 100 ميترو",
+                    badge:
+                      locale === "fr"
+                        ? "Inclus dès 199 DH+"
+                        : locale === "es"
+                          ? "Desde 199 DH+"
+                          : "متوفر من 199 DH+",
+                    message:
+                      locale === "fr"
+                        ? `Vous passez près de ${merchant.name}, votre carte fidélité est prête`
+                        : locale === "es"
+                          ? `Estás cerca de ${merchant.name}, tu tarjeta de fidelidad está lista`
+                          : `راك قريب من ${merchant.name}، الكارط ديالك واجدة`,
+                    active: merchant.plan === "STARTER" ? false : automations.autoRadar,
+                    locked: merchant.plan === "STARTER",
+                  },
+                  {
+                    key: "autoNearReward" as const,
+                    title:
+                      locale === "fr"
+                        ? "Cadeau tout proche"
+                        : locale === "es"
+                          ? "Premio muy cerca"
+                          : "الكادو قريب",
+                    badge:
+                      locale === "fr"
+                        ? "Inclus"
+                        : locale === "es"
+                          ? "Incluido"
+                          : "مشمول",
+                    message:
+                      locale === "fr"
+                        ? `Plus qu'un seul tampon avant votre cadeau : ${merchant.rewardName}`
+                        : locale === "es"
+                          ? `Solo te falta 1 sello para tu premio: ${merchant.rewardName}`
+                          : `باقي ليك غير طابع واحد على ${merchant.rewardName}`,
+                    active: automations.autoNearReward,
+                    locked: false,
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.key}
+                    className="p-3 rounded-2xl bg-white border border-[#161514]/10 shadow-sm flex items-center justify-between text-xs gap-3"
                   >
-                    <Zap className="w-4 h-4" />
-                    <span>{testingCron ? "جاري تجربة الأتمتة..." : "⚡ جرّب إرسال الرسائل الأوتوماتيكية دابا"}</span>
-                  </button>
-
-                  {cronTestMessage && (
-                    <div className="p-2.5 rounded-xl bg-[#F85B04]/10 border border-[#F85B04]/25 text-[#DA5004] text-[11px] text-center font-bold">
-                      {cronTestMessage}
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-[#161514]">{item.title}</span>
+                        <span className="text-[9px] px-1.5 py-0.2 rounded bg-[#EFEAE4] text-[#161514]/65 border border-[#161514]/10">
+                          {item.badge}
+                        </span>
+                        {item.locked && (
+                          <span className="text-[9px] text-amber-600 font-bold flex items-center gap-0.5">
+                            <Lock className="w-2.5 h-2.5" /> Growth
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-[#161514]/65 mt-1 truncate max-w-[200px]">
+                        {item.message}
+                      </p>
                     </div>
-                  )}
-                </div>
-              </>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPeekNotification({
+                            isOpen: true,
+                            shopName: merchant.name,
+                            title: item.title,
+                            message: item.message,
+                          })
+                        }
+                        className="px-2 py-1 rounded-lg bg-[#EFEAE4] hover:bg-[#E5DFD7] text-[#161514]/65 text-[10px] border border-[#161514]/15 font-medium"
+                      >
+                        {locale === "fr"
+                          ? "Aperçu"
+                          : locale === "es"
+                            ? "Ver"
+                            : "شوف"}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={savingSettings || item.locked}
+                        onClick={() => handleToggleAutomation(item.key)}
+                        aria-label={item.title}
+                        className={`w-11 h-6 rounded-full transition-colors p-0.5 flex items-center ${item.active ? "bg-[#F85B04] justify-end" : "bg-[#C8D1BE] justify-start"
+                          } ${item.locked ? "opacity-40 cursor-not-allowed" : ""}`}
+                      >
+                        <div className="w-5 h-5 rounded-full bg-white shadow-md"></div>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         )}
@@ -5021,7 +5132,13 @@ export default function MerchantDashboardClient({
                 setPreselectedCustomer(null);
                 setIsScannerOpen(true);
               }}
-              aria-label={locale === "ar" ? "مسح بطاقة العميل / إضافة ختم أو كاش باك" : "Scanner / Ajouter un tampon ou cashback"}
+              aria-label={
+                locale === "fr"
+                  ? "Scanner la carte / Tampon ou cashback"
+                  : locale === "es"
+                    ? "Escanear tarjeta / Sello o cashback"
+                    : "مسح بطاقة العميل / إضافة ختم أو كاش باك"
+              }
               className="group -mt-6 flex items-center justify-center cursor-pointer transition-transform duration-200 active:scale-90 hover:scale-105"
             >
               {/* Outer Translucent Halo Ring */}
@@ -5075,7 +5192,19 @@ export default function MerchantDashboardClient({
           className="px-3 py-2 rounded-xl bg-white hover:bg-[#EFEAE4] border border-[#161514]/15 text-[#161514] text-xs flex items-center gap-1.5 shadow-md font-medium"
         >
           <Smartphone className="w-3.5 h-3.5 text-[#DA5004]" />
-          <span>{isFrameMode ? "إلغاء إطار الهاتف" : "معاينة داخل آيفون"}</span>
+          <span>
+            {isFrameMode
+              ? locale === "fr"
+                ? "Quitter l'aperçu mobile"
+                : locale === "es"
+                  ? "Salir del marco móvil"
+                  : "إلغاء إطار الهاتف"
+              : locale === "fr"
+                ? "Aperçu iPhone"
+                : locale === "es"
+                  ? "Vista iPhone"
+                  : "معاينة داخل آيفون"}
+          </span>
         </button>
 
         <a
@@ -5084,7 +5213,13 @@ export default function MerchantDashboardClient({
           rel="noopener noreferrer"
           className="px-3 py-2 rounded-xl bg-[#F85B04] hover:bg-[#E25102] text-white text-xs flex items-center gap-1.5 shadow-md font-bold"
         >
-          <span>فتح كارط الزبون (Live Pass) ↗</span>
+          <span>
+            {locale === "fr"
+              ? "Ouvrir la carte client (Live Pass) ↗"
+              : locale === "es"
+                ? "Abrir tarjeta de cliente (Live Pass) ↗"
+                : "فتح كارط الزبون (Live Pass) ↗"}
+          </span>
         </a>
       </div>
 
@@ -5112,15 +5247,23 @@ export default function MerchantDashboardClient({
         onOpenCredits={() => setIsCreditsOpen(true)}
         locale={locale}
         branchName={authRole === "BRANCH_STAFF" && liveAuthBranch ? liveAuthBranch.name : (isMultiBranch ? activeBranchName : undefined)}
-        staffName={authRole === "BRANCH_STAFF" && liveAuthBranch ? liveAuthBranch.name : authStaffName || (merchant.name || "المدير")}
+        staffName={
+          authRole === "BRANCH_STAFF" && liveAuthBranch
+            ? liveAuthBranch.name
+            : authStaffName ||
+              merchant.name ||
+              (locale === "fr" ? "Gérant" : locale === "es" ? "Gerente" : "المدير")
+        }
         userRole={isRestrictedStaff ? "STAFF" : "OWNER"}
         allowMultiStamps={Boolean(merchant.allowMultiStamps)}
+        isStandalone={isStandalone}
       />
 
       <StandPreviewModal
         isOpen={isStandOpen}
         onClose={() => setIsStandOpen(false)}
         merchant={merchant}
+        locale={locale}
       />
 
       {isOwner && (
@@ -5316,7 +5459,13 @@ export default function MerchantDashboardClient({
                   type="text"
                   value={branchNameInput}
                   onChange={(e) => setBranchNameInput(e.target.value)}
-                  placeholder="مثال: فرع المعاريف"
+                  placeholder={
+                    locale === "fr"
+                      ? "Ex : Succursale Maarif"
+                      : locale === "es"
+                        ? "Ej: Sucursal Maarif"
+                        : "مثال: فرع المعاريف"
+                  }
                   className="w-full py-2 px-3 text-xs rounded-xl border border-[#161514]/15 focus:outline-none focus:ring-2 focus:ring-[#F85B04] text-[#161514]"
                 />
               </div>
@@ -5331,7 +5480,13 @@ export default function MerchantDashboardClient({
                   type="text"
                   value={branchCityInput}
                   onChange={(e) => setBranchCityInput(e.target.value)}
-                  placeholder="مثال: الدار البيضاء"
+                  placeholder={
+                    locale === "fr"
+                      ? "Ex : Casablanca"
+                      : locale === "es"
+                        ? "Ej: Casablanca"
+                        : "مثال: الدار البيضاء"
+                  }
                   className="w-full py-2 px-3 text-xs rounded-xl border border-[#161514]/15 focus:outline-none focus:ring-2 focus:ring-[#F85B04] text-[#161514]"
                 />
               </div>
@@ -5342,7 +5497,13 @@ export default function MerchantDashboardClient({
                   <label htmlFor="branch-pin-input" className="text-[10px] text-[#161514]/65 font-semibold block">
                     {locale === "fr" ? "Code PIN de la succursale (4 chiffres)" : locale === "es" ? "Código PIN de la sucursal (4 dígitos)" : "رمز PIN الخاص بالفرع (4 أرقام)"} *:
                   </label>
-                  <span className="text-[9px] text-[#DA5004] font-bold">حساب فرع مستقل</span>
+                  <span className="text-[9px] text-[#DA5004] font-bold">
+                    {locale === "fr"
+                      ? "Accès succursale"
+                      : locale === "es"
+                        ? "Acceso sucursal"
+                        : "حساب فرع مستقل"}
+                  </span>
                 </div>
                 <input
                   id="branch-pin-input"
@@ -5355,7 +5516,13 @@ export default function MerchantDashboardClient({
                     setBranchPinInput(e.target.value);
                     setBranchPinError(null);
                   }}
-                  placeholder="مثال: 2222"
+                  placeholder={
+                    locale === "fr"
+                      ? "Ex : 2222"
+                      : locale === "es"
+                        ? "Ej: 2222"
+                        : "مثال: 2222"
+                  }
                   className="w-full py-2 px-3 text-xs rounded-xl border border-[#161514]/15 focus:outline-none focus:ring-2 focus:ring-[#F85B04] font-mono font-bold tracking-widest text-[#DA5004]"
                   dir="ltr"
                 />
@@ -5483,7 +5650,13 @@ export default function MerchantDashboardClient({
                   {isDetectingBranchGps ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[#DA5004]" />
-                      <span>جاري التقاط إحداثيات الفرع...</span>
+                      <span>
+                        {locale === "fr"
+                          ? "Localisation de la succursale..."
+                          : locale === "es"
+                            ? "Detectando ubicación..."
+                            : "جاري التقاط إحداثيات الفرع..."}
+                      </span>
                     </>
                   ) : (
                     <>
@@ -5516,7 +5689,7 @@ export default function MerchantDashboardClient({
                   type="text"
                   value={branchRadarMsgInput}
                   onChange={(e) => setBranchRadarMsgInput(e.target.value)}
-                  placeholder="أنت بالقرب من فرعنا! تفضل بزيارتنا وبطاقتك جاهزة."
+                  placeholder={getDefaultRadarMessageForLocale(locale, true)}
                   className="w-full py-2 px-3 text-xs rounded-xl border border-[#161514]/15 focus:outline-none focus:ring-2 focus:ring-[#F85B04] text-[#161514]"
                 />
               </div>
@@ -5572,10 +5745,16 @@ export default function MerchantDashboardClient({
 
       {/* iOS Safari Home Screen Visual Guide Modal */}
       {showIOSInstallGuide && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200" dir={dir}>
           <button
             type="button"
-            aria-label="إغلاق الدليل"
+            aria-label={
+              locale === "fr"
+                ? "Fermer le guide"
+                : locale === "es"
+                  ? "Cerrar guía"
+                  : "إغلاق الدليل"
+            }
             className="fixed inset-0 bg-black/70 backdrop-blur-sm"
             onClick={() => setShowIOSInstallGuide(false)}
           />
@@ -5583,7 +5762,8 @@ export default function MerchantDashboardClient({
             <button
               type="button"
               onClick={() => setShowIOSInstallGuide(false)}
-              className="absolute top-4 left-4 p-1.5 rounded-full hover:bg-[#EFEAE4] text-[#161514]/65 hover:text-[#161514]"
+              aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
+              className="absolute top-4 end-4 p-1.5 rounded-full hover:bg-[#EFEAE4] text-[#161514]/65 hover:text-[#161514]"
             >
               <X className="w-5 h-5" />
             </button>
@@ -5637,22 +5817,34 @@ export default function MerchantDashboardClient({
 
       {/* Slide-Over Drawer Menu (Phase 58) */}
       {isMenuDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex" dir={locale === "ar" ? "rtl" : "ltr"}>
+        <div className="fixed inset-0 z-50 flex" dir={dir}>
           {/* Backdrop */}
           <button
             type="button"
-            aria-label="إغلاق القائمة"
+            aria-label={
+              locale === "fr"
+                ? "Fermer le menu"
+                : locale === "es"
+                  ? "Cerrar menú"
+                  : "إغلاق القائمة"
+            }
             className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity animate-in fade-in duration-200 cursor-pointer"
             onClick={() => setIsMenuDrawerOpen(false)}
           />
 
           {/* Drawer Panel */}
-          <div className="relative w-full max-w-xs bg-white text-[#161514] h-full shadow-2xl flex flex-col justify-between z-10 animate-in slide-in-from-right duration-300">
+          <div
+            className={`relative w-full max-w-xs bg-white text-[#161514] h-full shadow-2xl flex flex-col justify-between z-10 animate-in duration-300 ${
+              locale === "ar" ? "slide-in-from-right" : "slide-in-from-left"
+            }`}
+          >
             {/* Drawer Header with Safe-Area Top Padding */}
             <div
               className="px-4 pb-4 bg-[#161514] text-white flex items-center justify-between shadow-sm"
               style={{
-                paddingTop: "calc(env(safe-area-inset-top, 0px) + 14px)",
+                paddingTop: isStandalone
+                  ? "max(calc(env(safe-area-inset-top, 0px) + 16px), 34px)"
+                  : "calc(env(safe-area-inset-top, 0px) + 14px)",
               }}
             >
               <div className="flex items-center gap-2.5">
@@ -5675,7 +5867,13 @@ export default function MerchantDashboardClient({
                 type="button"
                 onClick={() => setIsMenuDrawerOpen(false)}
                 className="p-1.5 rounded-lg hover:bg-white/20 text-white/80 hover:text-white transition cursor-pointer"
-                aria-label="إغلاق القائمة"
+                aria-label={
+                  locale === "fr"
+                    ? "Fermer le menu"
+                    : locale === "es"
+                      ? "Cerrar menú"
+                      : "إغلاق القائمة"
+                }
               >
                 <X className="w-5 h-5" />
               </button>
@@ -5686,7 +5884,11 @@ export default function MerchantDashboardClient({
               {/* Navigation Sections */}
               <div className="space-y-1">
                 <p className="text-[11px] font-bold text-[#161514]/65 px-2 uppercase tracking-wider">
-                  {locale === "ar" ? "الأقسام الرئيسية" : "Sections"}
+                  {locale === "fr"
+                    ? "Sections"
+                    : locale === "es"
+                      ? "Secciones"
+                      : "الأقسام الرئيسية"}
                 </p>
                 {[
                   { id: "home" as const, label: t.demo.ownerHome, icon: LayoutDashboard, ownerOnly: false },
@@ -5727,7 +5929,11 @@ export default function MerchantDashboardClient({
               {/* Quick Tools & Shortcuts */}
               <div className="space-y-1">
                 <p className="text-[11px] font-bold text-[#161514]/65 px-2 uppercase tracking-wider">
-                  {locale === "ar" ? "أدوات سريعة" : "Outils rapides"}
+                  {locale === "fr"
+                    ? "Outils rapides"
+                    : locale === "es"
+                      ? "Herramientas rápidas"
+                      : "أدوات سريعة"}
                 </p>
 
                 {/* Owner-only Postpaid Points Usage Drawer Row */}
@@ -5760,7 +5966,13 @@ export default function MerchantDashboardClient({
                   className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold hover:bg-[#EFEAE4] text-[#161514] transition text-start cursor-pointer"
                 >
                   <QrCode className="w-4 h-4 text-[#DA5004]" />
-                  <span>{locale === "ar" ? "ستاند الكاونتر الذكي" : "Stand QR Comptoir"}</span>
+                  <span>
+                    {locale === "fr"
+                      ? "Stand QR Comptoir"
+                      : locale === "es"
+                        ? "Soporte QR Mostrador"
+                        : "ستاند الكاونتر الذكي"}
+                  </span>
                 </button>
 
                 {/* Join Link in New Tab */}
@@ -5771,7 +5983,13 @@ export default function MerchantDashboardClient({
                   className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold hover:bg-[#EFEAE4] text-[#161514] transition text-start"
                 >
                   <ExternalLink className="w-4 h-4 text-[#DA5004]" />
-                  <span>{locale === "ar" ? "صفحة تسجيل العملاء" : "Page d'inscription"}</span>
+                  <span>
+                    {locale === "fr"
+                      ? "Page d'inscription"
+                      : locale === "es"
+                        ? "Página de registro"
+                        : "صفحة تسجيل العملاء"}
+                  </span>
                 </a>
 
                 {/* PWA Install in Drawer if available */}
@@ -5785,7 +6003,13 @@ export default function MerchantDashboardClient({
                     className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold hover:bg-[#EFEAE4] text-[#161514] transition text-start cursor-pointer"
                   >
                     <Download className="w-4 h-4 text-emerald-600" />
-                    <span>{locale === "ar" ? "تثبيت التطبيق على الهاتف" : "Installer l'application"}</span>
+                    <span>
+                      {locale === "fr"
+                        ? "Installer l'application"
+                        : locale === "es"
+                          ? "Instalar aplicación"
+                          : "تثبيت التطبيق على الهاتف"}
+                    </span>
                   </button>
                 )}
               </div>
@@ -5795,7 +6019,7 @@ export default function MerchantDashboardClient({
               {/* Language Switcher */}
               <div className="p-2 space-y-2">
                 <p className="text-[11px] font-bold text-[#161514]/65 uppercase tracking-wider">
-                  {locale === "ar" ? "اللغة" : "Langue"}
+                  {locale === "fr" ? "Langue" : locale === "es" ? "Idioma" : "اللغة"}
                 </p>
                 <LanguageSwitcher size="sm" variant="light" />
               </div>
@@ -5811,8 +6035,13 @@ export default function MerchantDashboardClient({
                       {isRestrictedStaff && liveAuthBranch
                         ? liveAuthBranch.name
                         : isRestrictedStaff
-                          ? authStaffName || (locale === "fr" ? "Caissier" : "كاشير")
-                          : (locale === "fr" ? "Compte Propriétaire" : locale === "es" ? "Cuenta Propietario" : "صاحب المشروع")}
+                          ? authStaffName ||
+                            (locale === "fr" ? "Caissier" : locale === "es" ? "Cajero" : "كاشير")
+                          : locale === "fr"
+                            ? "Compte Propriétaire"
+                            : locale === "es"
+                              ? "Cuenta Propietario"
+                              : "صاحب المشروع"}
                     </span>
                     <span className="text-[10px] text-[#161514]/65">
                       {isRestrictedStaff
@@ -5850,13 +6079,19 @@ export default function MerchantDashboardClient({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
           <button
             type="button"
-            aria-label="إغلاق نافذة إضافة زبون"
+            aria-label={
+              locale === "fr"
+                ? "Fermer la fenêtre d'ajout de client"
+                : locale === "es"
+                  ? "Cerrar ventana de nuevo cliente"
+                  : "إغلاق نافذة إضافة زبون"
+            }
             className="fixed inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"
             onClick={() => setIsAddCustomerOpen(false)}
           />
           <div
             className="relative z-10 bg-white border border-[#161514]/10 rounded-3xl p-5 max-w-sm w-full text-[#161514] shadow-2xl animate-in zoom-in-95 duration-200"
-            dir={locale === "ar" ? "rtl" : "ltr"}
+            dir={dir}
           >
             {/* Header */}
             <div className="flex items-center justify-between pb-3 border-b border-[#161514]/10 mb-4">
@@ -5866,10 +6101,18 @@ export default function MerchantDashboardClient({
                 </div>
                 <div>
                   <h3 className="font-bold text-sm text-[#161514]">
-                    {locale === "ar" ? "إضافة زبون جديد" : "Ajouter un client"}
+                    {locale === "fr"
+                      ? "Ajouter un client"
+                      : locale === "es"
+                        ? "Añadir cliente"
+                        : "إضافة زبون جديد"}
                   </h3>
                   <p className="text-[11px] text-[#161514]/65">
-                    {locale === "ar" ? "تسجيل فوري وظهور مباشر في اللوحة" : "Enregistrement direct en temps réel"}
+                    {locale === "fr"
+                      ? "Enregistrement direct en temps réel"
+                      : locale === "es"
+                        ? "Registro directo en tiempo real"
+                        : "تسجيل فوري وظهور مباشر في اللوحة"}
                   </p>
                 </div>
               </div>
@@ -5877,7 +6120,7 @@ export default function MerchantDashboardClient({
                 type="button"
                 onClick={() => setIsAddCustomerOpen(false)}
                 className="p-1.5 rounded-lg hover:bg-[#EFEAE4] text-[#161514]/65 hover:text-[#161514] transition cursor-pointer"
-                aria-label="إغلاق"
+                aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -5888,14 +6131,24 @@ export default function MerchantDashboardClient({
               {/* Name */}
               <div>
                 <label className="block text-xs font-bold text-[#161514] mb-1">
-                  {locale === "ar" ? "اسم الزبون *" : "Nom du client *"}
+                  {locale === "fr"
+                    ? "Nom du client *"
+                    : locale === "es"
+                      ? "Nombre del cliente *"
+                      : "اسم الزبون *"}
                 </label>
                 <input
                   type="text"
                   required
                   value={newCustName}
                   onChange={(e) => setNewCustName(e.target.value)}
-                  placeholder={locale === "ar" ? "مثال: يوسف العلمي" : "Ex: Youssef El Alami"}
+                  placeholder={
+                    locale === "fr"
+                      ? "Ex : Youssef El Alami"
+                      : locale === "es"
+                        ? "Ej: Youssef El Alami"
+                        : "مثال: يوسف العلمي"
+                  }
                   className="w-full bg-[#EFEAE4] border-2 border-[#161514]/10 focus:border-[#F85B04] rounded-xl px-3.5 py-2 text-xs text-[#161514] outline-none transition"
                 />
               </div>
@@ -5903,7 +6156,11 @@ export default function MerchantDashboardClient({
               {/* Phone */}
               <div>
                 <label className="block text-xs font-bold text-[#161514] mb-1">
-                  {locale === "ar" ? "رقم الهاتف / الواتساب *" : "Téléphone / WhatsApp *"}
+                  {locale === "fr"
+                    ? "Téléphone / WhatsApp *"
+                    : locale === "es"
+                      ? "Teléfono / WhatsApp *"
+                      : "رقم الهاتف / الواتساب *"}
                 </label>
                 <input
                   type="tel"
@@ -5919,7 +6176,11 @@ export default function MerchantDashboardClient({
               {/* Loyalty Type Selector */}
               <div>
                 <label className="block text-xs font-bold text-[#161514] mb-1">
-                  {locale === "ar" ? "نوع برنامج الولاء" : "Type de fidélité"}
+                  {locale === "fr"
+                    ? "Type de fidélité"
+                    : locale === "es"
+                      ? "Tipo de fidelidad"
+                      : "نوع برنامج الولاء"}
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -5931,7 +6192,9 @@ export default function MerchantDashboardClient({
                       }`}
                   >
                     <Stamp className="w-3.5 h-3.5" />
-                    <span>{locale === "ar" ? "طوابع" : "Tampons"}</span>
+                    <span>
+                      {locale === "fr" ? "Tampons" : locale === "es" ? "Sellos" : "طوابع"}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -5965,7 +6228,13 @@ export default function MerchantDashboardClient({
                 ) : (
                   <>
                     <UserPlus className="w-4 h-4" />
-                    <span>{locale === "ar" ? "إضافة وتفعيل البطاقة فوراً" : "Ajouter & Activer"}</span>
+                    <span>
+                      {locale === "fr"
+                        ? "Ajouter & Activer"
+                        : locale === "es"
+                          ? "Añadir y activar"
+                          : "إضافة وتفعيل البطاقة فوراً"}
+                    </span>
                   </>
                 )}
               </button>
@@ -5980,7 +6249,14 @@ export default function MerchantDashboardClient({
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="أكواد الأسبوع لإضافة الطوابع"
+          dir={dir}
+          aria-label={
+            locale === "fr"
+              ? "Codes quotidiens de la semaine"
+              : locale === "es"
+                ? "Códigos diarios de la semana"
+                : "أكواد الأسبوع لإضافة الطوابع"
+          }
         >
           <div className="w-full max-w-md bg-white rounded-3xl border border-[#161514]/10 shadow-2xl overflow-hidden text-[#161514]">
             <div className="p-4 bg-[#161514] text-white flex items-center justify-between">
@@ -6006,7 +6282,7 @@ export default function MerchantDashboardClient({
               <button
                 type="button"
                 onClick={() => setShowWeekCodesModal(false)}
-                aria-label="إغلاق"
+                aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
                 className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -6026,11 +6302,15 @@ export default function MerchantDashboardClient({
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-bold text-[#161514]">
-                        {entry.label}
+                        {formatDateKeyLabelLocalized(entry.dateKey, locale, entry.label)}
                       </span>
                       {entry.isToday && (
                         <span className="px-2 py-0.5 rounded-full bg-[#F85B04] text-white text-[10px] font-bold">
-                          اليوم
+                          {locale === "fr"
+                            ? "Aujourd'hui"
+                            : locale === "es"
+                              ? "Hoy"
+                              : "اليوم"}
                         </span>
                       )}
                     </div>
@@ -6066,8 +6346,16 @@ export default function MerchantDashboardClient({
                 )}
                 <span>
                   {copiedWeekSchedule
-                    ? "تم نسخ جدول الأسبوع للواتساب!"
-                    : "نسخ الجدول كاملاً (للواتساب / الطباعة)"}
+                    ? locale === "fr"
+                      ? "Planning copié pour WhatsApp !"
+                      : locale === "es"
+                        ? "¡Lista copiada para WhatsApp!"
+                        : "تم نسخ جدول الأسبوع للواتساب!"
+                    : locale === "fr"
+                      ? "Copier le planning (WhatsApp / Impression)"
+                      : locale === "es"
+                        ? "Copiar lista completa (WhatsApp / Imprimir)"
+                        : "نسخ الجدول كاملاً (للواتساب / الطباعة)"}
                 </span>
               </button>
             </div>

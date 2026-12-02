@@ -898,7 +898,7 @@ export default function CustomerPassHubClient({
       navigator.serviceWorker
         .register("/api/sw", { scope: "/", updateViaCache: "none" })
         .then(async (reg) => {
-          void reg.update().catch(() => {});
+          void reg.update().catch(() => { });
           if ("Notification" in window) {
             const perm = Notification.permission;
             setPushPermission(perm);
@@ -1251,10 +1251,10 @@ export default function CustomerPassHubClient({
                       ? `+${gainedStr} añadidos (${rateStr}). Nuevo saldo: ${newBalStr}.`
                       : `تمت إضافة +${gainedStr} (${rateStr}). رصيدك الحالي: ${newBalStr}.`
                   : t.pass.cashbackEarnedBody
-                      .replace("{amount}", rawGained.toFixed(2))
-                      .replace("{rate}", String(cashbackRate))
-                      .replace("{currency}", currency)
-                      .replace("{balance}", newCashback.toFixed(2)),
+                    .replace("{amount}", rawGained.toFixed(2))
+                    .replace("{rate}", String(cashbackRate))
+                    .replace("{currency}", currency)
+                    .replace("{balance}", newCashback.toFixed(2)),
                 time: t.pass.timeNow,
                 icon: "cashback",
                 meta: {
@@ -1287,9 +1287,9 @@ export default function CustomerPassHubClient({
                       ? `${spentStr} canjeados. Saldo restante: ${newBalStr}.`
                       : `تم خصم ${spentStr}. رصيدك المتبقي: ${newBalStr}.`
                   : t.pass.cashbackRedeemedBody
-                      .replace("{amount}", rawSpent.toFixed(2))
-                      .replace("{currency}", currency)
-                      .replace("{balance}", newCashback.toFixed(2)),
+                    .replace("{amount}", rawSpent.toFixed(2))
+                    .replace("{currency}", currency)
+                    .replace("{balance}", newCashback.toFixed(2)),
                 time: t.pass.timeNow,
                 icon: "cashback",
                 meta: {
@@ -1807,11 +1807,10 @@ export default function CustomerPassHubClient({
                     onClick={() =>
                       walletContext.onSelectCard(entry.customer.passSerial)
                     }
-                    className={`shrink-0 min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
-                      isSelected
-                        ? "bg-[#161514] text-white border-[#161514] shadow-sm"
-                        : "bg-white text-[#161514] border-[#161514]/10 hover:bg-[#EFEAE4]"
-                    }`}
+                    className={`shrink-0 min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${isSelected
+                      ? "bg-[#161514] text-white border-[#161514] shadow-sm"
+                      : "bg-white text-[#161514] border-[#161514]/10 hover:bg-[#EFEAE4]"
+                      }`}
                   >
                     <span
                       className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -1824,9 +1823,8 @@ export default function CustomerPassHubClient({
                     </span>
                     {isDefault && (
                       <Pin
-                        className={`w-3 h-3 shrink-0 ${
-                          isSelected ? "text-[#F85B04]" : "text-[#DA5004]"
-                        }`}
+                        className={`w-3 h-3 shrink-0 ${isSelected ? "text-[#F85B04]" : "text-[#DA5004]"
+                          }`}
                         aria-hidden="true"
                       />
                     )}
@@ -1859,11 +1857,10 @@ export default function CustomerPassHubClient({
                     customer.passSerial === walletContext.defaultPassSerial
                   }
                   onClick={() => walletContext.onPinDefault(customer.passSerial)}
-                  className={`min-h-[34px] px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1.5 border transition ${
-                    customer.passSerial === walletContext.defaultPassSerial
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default"
-                      : "bg-white hover:bg-[#EFEAE4] text-[#161514]/75 border-[#161514]/10 cursor-pointer"
-                  }`}
+                  className={`min-h-[34px] px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1.5 border transition ${customer.passSerial === walletContext.defaultPassSerial
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default"
+                    : "bg-white hover:bg-[#EFEAE4] text-[#161514]/75 border-[#161514]/10 cursor-pointer"
+                    }`}
                 >
                   <Pin className="w-3 h-3 shrink-0" aria-hidden="true" />
                   <span>
@@ -2113,13 +2110,12 @@ export default function CustomerPassHubClient({
                   ? "Activar notificaciones en pantalla bloqueada"
                   : "تفعيل إشعارات الشاشة والقرب"
             }
-            className={`w-full min-h-[44px] py-2.5 px-3.5 rounded-2xl border font-semibold text-xs flex items-center justify-center gap-2 transition shadow-sm ${
-              notificationsEnabled
-                ? "bg-[#F85B04]/10 border-[#F85B04]/30 text-[#DA5004]"
-                : pushPermissionDenied
-                  ? "bg-red-50 border-red-200 text-red-700"
-                  : "bg-white border-[#161514]/10 text-[#161514] hover:bg-[#EFEAE4]"
-            }`}
+            className={`w-full min-h-[44px] py-2.5 px-3.5 rounded-2xl border font-semibold text-xs flex items-center justify-center gap-2 transition shadow-sm ${notificationsEnabled
+              ? "bg-[#F85B04]/10 border-[#F85B04]/30 text-[#DA5004]"
+              : pushPermissionDenied
+                ? "bg-red-50 border-red-200 text-red-700"
+                : "bg-white border-[#161514]/10 text-[#161514] hover:bg-[#EFEAE4]"
+              }`}
           >
             {notificationsEnabled ? (
               <>
@@ -2215,13 +2211,13 @@ export default function CustomerPassHubClient({
           <p className="text-xs text-[#161514]/65 leading-relaxed">
             {isCashback
               ? t.walletEnterprise.referral.cashbackDesc
-                  .replace("{bonus}", String(merchant.referralBonus || 10))
-                  .replace(
-                    "{currency}",
-                    normalizeCashbackType(merchant.cashbackType) === "POINTS"
-                      ? getPointsUnitLabel(locale)
-                      : currency
-                  )
+                .replace("{bonus}", String(merchant.referralBonus || 10))
+                .replace(
+                  "{currency}",
+                  normalizeCashbackType(merchant.cashbackType) === "POINTS"
+                    ? getPointsUnitLabel(locale)
+                    : currency
+                )
               : t.walletEnterprise.referral.stampsDesc}
           </p>
           {walletContext?.identity?.referralCode && (
@@ -2498,20 +2494,19 @@ export default function CustomerPassHubClient({
                   </div>
 
                   <span
-                    className={`font-mono font-bold text-xs tabular-nums ${
-                      (tx.cashbackDelta && tx.cashbackDelta > 0) ||
+                    className={`font-mono font-bold text-xs tabular-nums ${(tx.cashbackDelta && tx.cashbackDelta > 0) ||
                       tx.stampsDelta > 0
-                        ? "text-[#DA5004]"
-                        : "text-amber-600"
-                    }`}
+                      ? "text-[#DA5004]"
+                      : "text-amber-600"
+                      }`}
                   >
                     {tx.cashbackDelta
                       ? `${tx.cashbackDelta > 0 ? "+" : "-"}${formatCashbackBalance(
-                          Math.abs(tx.cashbackDelta),
-                          merchant.cashbackType,
-                          currency,
-                          locale
-                        )}`
+                        Math.abs(tx.cashbackDelta),
+                        merchant.cashbackType,
+                        currency,
+                        locale
+                      )}`
                       : `${tx.stampsDelta > 0 ? "+" : ""}${formatStamps(tx.stampsDelta)} ختم`}
                   </span>
                 </div>
@@ -2989,81 +2984,81 @@ export default function CustomerPassHubClient({
           paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 8px)",
         }}
       >
-          <div className="grid grid-cols-3 items-end gap-2">
-            {/* Tab 1: My Card */}
+        <div className="grid grid-cols-3 items-end gap-2">
+          {/* Tab 1: My Card */}
+          <button
+            type="button"
+            onClick={() => {
+              setAppNavTab("card");
+              if (typeof window !== "undefined") {
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }
+            }}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 transition cursor-pointer ${appNavTab === "card"
+              ? "text-[#DA5004] font-bold"
+              : "text-[#161514]/65 hover:text-[#161514] font-semibold"
+              }`}
+          >
+            <CreditCard className="w-5 h-5" aria-hidden="true" />
+            <span className="text-[11px]">
+              {locale === "fr"
+                ? "Ma carte"
+                : locale === "es"
+                  ? "Mi tarjeta"
+                  : "بطاقتي"}
+            </span>
+          </button>
+
+          {/* Center Elevated FAB: Camera QR Scan */}
+          <div className="flex flex-col items-center -mt-6">
             <button
               type="button"
-              onClick={() => {
-                setAppNavTab("card");
-                if (typeof window !== "undefined") {
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }
-              }}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 transition cursor-pointer ${appNavTab === "card"
-                ? "text-[#DA5004] font-bold"
-                : "text-[#161514]/65 hover:text-[#161514] font-semibold"
-                }`}
+              onClick={() => setIsQrScannerOpen(true)}
+              aria-label={
+                locale === "fr"
+                  ? "Scanner un QR"
+                  : locale === "es"
+                    ? "Escanear QR"
+                    : "مسح QR متجر"
+              }
+              className="w-14 h-14 min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-br from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] hover:to-[#E25102] text-white shadow-lg shadow-[#F85B04]/35 border-4 border-white flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
             >
-              <CreditCard className="w-5 h-5" aria-hidden="true" />
-              <span className="text-[11px]">
-                {locale === "fr"
-                  ? "Ma carte"
-                  : locale === "es"
-                    ? "Mi tarjeta"
-                    : "بطاقتي"}
-              </span>
+              <Camera className="w-6 h-6" aria-hidden="true" />
             </button>
-
-            {/* Center Elevated FAB: Camera QR Scan */}
-            <div className="flex flex-col items-center -mt-6">
-              <button
-                type="button"
-                onClick={() => setIsQrScannerOpen(true)}
-                aria-label={
-                  locale === "fr"
-                    ? "Scanner un QR"
-                    : locale === "es"
-                      ? "Escanear QR"
-                      : "مسح QR متجر"
-                }
-                className="w-14 h-14 min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-br from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] hover:to-[#E25102] text-white shadow-lg shadow-[#F85B04]/35 border-4 border-white flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
-              >
-                <Camera className="w-6 h-6" aria-hidden="true" />
-              </button>
-              <span className="text-[10px] font-extrabold text-[#DA5004] mt-0.5">
-                {locale === "fr"
-                  ? "Scanner QR"
-                  : locale === "es"
-                    ? "Escanear"
-                    : "مسح QR"}
-              </span>
-            </div>
-
-            {/* Tab 3: Activity / Store Info */}
-            <button
-              type="button"
-              onClick={() => {
-                setAppNavTab("activity");
-                if (typeof document !== "undefined") {
-                  const target = document.getElementById("pass-activity-section");
-                  target?.scrollIntoView({ behavior: "smooth", block: "start" });
-                }
-              }}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 transition cursor-pointer ${appNavTab === "activity"
-                ? "text-[#DA5004] font-bold"
-                : "text-[#161514]/65 hover:text-[#161514] font-semibold"
-                }`}
-            >
-              <History className="w-5 h-5" aria-hidden="true" />
-              <span className="text-[11px]">
-                {locale === "fr"
-                  ? "Activité"
-                  : locale === "es"
-                    ? "Actividad"
-                    : "السجل"}
-              </span>
-            </button>
+            <span className="text-[10px] font-extrabold text-[#DA5004] mt-0.5">
+              {locale === "fr"
+                ? "Scanner QR"
+                : locale === "es"
+                  ? "Escanear"
+                  : "مسح QR"}
+            </span>
           </div>
+
+          {/* Tab 3: Activity / Store Info */}
+          <button
+            type="button"
+            onClick={() => {
+              setAppNavTab("activity");
+              if (typeof document !== "undefined") {
+                const target = document.getElementById("pass-activity-section");
+                target?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }
+            }}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 transition cursor-pointer ${appNavTab === "activity"
+              ? "text-[#DA5004] font-bold"
+              : "text-[#161514]/65 hover:text-[#161514] font-semibold"
+              }`}
+          >
+            <History className="w-5 h-5" aria-hidden="true" />
+            <span className="text-[11px]">
+              {locale === "fr"
+                ? "Activité"
+                : locale === "es"
+                  ? "Actividad"
+                  : "السجل"}
+            </span>
+          </button>
+        </div>
       </nav>
 
       {/* Universal Multi-Store & Self-Stamp Customer Camera QR Scanner Modal */}
@@ -3086,25 +3081,25 @@ export default function CustomerPassHubClient({
         walletCards={
           walletContext
             ? walletContext.cards.map(
-                (entry): WalletCardSummary => ({
-                  passSerial: entry.customer.passSerial,
-                  merchantId: entry.merchant.id,
-                  merchantSlug: entry.merchant.slug,
-                  merchantName: entry.merchant.name,
-                  loyaltyType: entry.customer.loyaltyType,
-                  stampMethod: entry.merchant.stampMethod,
-                })
-              )
+              (entry): WalletCardSummary => ({
+                passSerial: entry.customer.passSerial,
+                merchantId: entry.merchant.id,
+                merchantSlug: entry.merchant.slug,
+                merchantName: entry.merchant.name,
+                loyaltyType: entry.customer.loyaltyType,
+                stampMethod: entry.merchant.stampMethod,
+              })
+            )
             : [
-                {
-                  passSerial: customer.passSerial,
-                  merchantId: merchant.id,
-                  merchantSlug: merchant.slug,
-                  merchantName: merchant.name,
-                  loyaltyType: customer.loyaltyType || "STAMPS",
-                  stampMethod: merchant.stampMethod,
-                },
-              ]
+              {
+                passSerial: customer.passSerial,
+                merchantId: merchant.id,
+                merchantSlug: merchant.slug,
+                merchantName: merchant.name,
+                loyaltyType: customer.loyaltyType || "STAMPS",
+                stampMethod: merchant.stampMethod,
+              },
+            ]
         }
         onStampSuccess={handleSelfStampSuccess}
         onWalletCardAdded={walletContext?.onWalletCardAdded}

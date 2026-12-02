@@ -14,19 +14,31 @@ const STANDARD_ICONS = [
     src: "/icon-192.png?v=2",
     sizes: "192x192",
     type: "image/png",
-    purpose: "any maskable",
+    purpose: "any",
+  },
+  {
+    src: "/icon-192.png?v=2",
+    sizes: "192x192",
+    type: "image/png",
+    purpose: "maskable",
   },
   {
     src: "/icon-512.png?v=2",
     sizes: "512x512",
     type: "image/png",
-    purpose: "any maskable",
+    purpose: "any",
+  },
+  {
+    src: "/icon-512.png?v=2",
+    sizes: "512x512",
+    type: "image/png",
+    purpose: "maskable",
   },
   {
     src: "/icon.svg?v=2",
     sizes: "any",
     type: "image/svg+xml",
-    purpose: "any maskable",
+    purpose: "any",
   },
   {
     src: "/favicon.ico?v=2",
@@ -49,19 +61,18 @@ export async function GET(
     }
 
     const merchantName = merchant.name || "Walink Store";
-    const primaryColor = merchant.primaryColor || "#008069";
 
     const manifestData = {
-      name: `${merchantName} — لوحة المتجر`,
+      name: `${merchantName} — Walink`,
       short_name: merchantName,
-      description: `لوحة التحكم السريعة الخاصة بـ ${merchantName} لطبع بطاقات الوفاء والماسح الضوئي ومتابعة الزبائن`,
+      description: `Walink Store App for ${merchantName}`,
       start_url: `/m/${slug}`,
       scope: `/m/${slug}`,
       id: `/m/${slug}`,
       display: "standalone",
       orientation: "portrait",
-      background_color: "#060B18",
-      theme_color: primaryColor,
+      background_color: "#EFEAE4",
+      theme_color: "#161514",
       dir: "rtl",
       lang: "ar",
       icons: STANDARD_ICONS,

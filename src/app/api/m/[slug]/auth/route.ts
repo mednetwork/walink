@@ -28,25 +28,40 @@ export async function POST(
 ) {
   try {
     const { slug } = params;
+    const body = (await req.json()) as { pin?: unknown; lang?: unknown };
+    const lang: "ar" | "fr" | "es" =
+      body.lang === "fr" || body.lang === "es" ? body.lang : "ar";
     const rateKey = `store:${slug}:${getClientIp(req)}`;
     const rateCheck = checkRateLimit(rateKey);
 
     if (!rateCheck.allowed) {
+      const mins = Math.ceil(rateCheck.retryAfterSeconds / 60);
       return NextResponse.json(
         {
-          error: `تم تجاوز عدد المحاولات المسموح بها. يرجى الانتظار ${Math.ceil(rateCheck.retryAfterSeconds / 60)} دقيقة.`,
+          error:
+            lang === "fr"
+              ? `Trop de tentatives. Veuillez patienter ${mins} minute(s).`
+              : lang === "es"
+                ? `Demasiados intentos. Espere ${mins} minuto(s).`
+                : `تم تجاوز عدد المحاولات المسموح بها. يرجى الانتظار ${mins} دقيقة.`,
           retryAfterSeconds: rateCheck.retryAfterSeconds,
         },
         { status: 429 }
       );
     }
 
-    const body = (await req.json()) as { pin?: unknown };
     const cleanPin = typeof body.pin === "string" ? body.pin.trim() : "";
 
     if (!/^\d{4,6}$/.test(cleanPin)) {
       return NextResponse.json(
-        { error: "يجب أن يتكون الرمز السري من 4 إلى 6 أرقام." },
+        {
+          error:
+            lang === "fr"
+              ? "Le code PIN doit comporter de 4 à 6 chiffres."
+              : lang === "es"
+                ? "El código PIN debe tener de 4 a 6 dígitos."
+                : "يجب أن يتكون الرمز السري من 4 إلى 6 أرقام.",
+        },
         { status: 400 }
       );
     }
@@ -114,7 +129,14 @@ export async function POST(
     if (!sessionRole) {
       recordFailedAttempt(rateKey);
       return NextResponse.json(
-        { error: "الكود السري غير صحيح، عاود المحاولة." },
+        {
+          error:
+            lang === "fr"
+              ? "Code PIN incorrect, veuillez réessayer."
+              : lang === "es"
+                ? "Código PIN incorrecto, inténtalo de nuevo."
+                : "الكود السري غير صحيح، عاود المحاولة.",
+        },
         { status: 401 }
       );
     }
@@ -160,7 +182,7 @@ export async function POST(
   } catch (error: unknown) {
     console.error("Error authenticating merchant store:", error);
     return NextResponse.json(
-      { error: "تعذر التحقق من الرمز السري" },
+      { error: "Failed to verify PIN" },
       { status: 500 }
     );
   }

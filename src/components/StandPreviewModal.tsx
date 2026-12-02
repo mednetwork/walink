@@ -12,10 +12,12 @@ import {
   QrCode as QrIcon,
 } from "lucide-react";
 import { getJoinUrl } from "@/lib/urls";
+import type { Locale } from "@/lib/i18n/translations";
 
 interface StandPreviewModalProps {
   isOpen: boolean;
   onClose: () => void;
+  locale?: Locale;
   merchant: {
     name: string;
     slug: string;
@@ -29,8 +31,10 @@ interface StandPreviewModalProps {
 export default function StandPreviewModal({
   isOpen,
   onClose,
+  locale = "ar",
   merchant,
 }: StandPreviewModalProps) {
+  const isRTL = locale === "ar";
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [copied, setCopied] = useState<boolean>(false);
   const standRef = useRef<HTMLDivElement>(null);
@@ -71,7 +75,10 @@ export default function StandPreviewModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-200">
+    <div
+      dir={isRTL ? "rtl" : "ltr"}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-200"
+    >
       <div className="relative w-full max-w-lg bg-white border border-[#161514]/10 rounded-3xl shadow-2xl overflow-hidden p-6 text-[#161514] my-8">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-[#161514]/10">
@@ -80,13 +87,26 @@ export default function StandPreviewModal({
               <Radio className="w-5 h-5 animate-pulse" />
             </span>
             <div>
-              <h3 className="font-bold text-lg text-[#161514]">ستاند الكاونتر الذكي (NFC + QR)</h3>
-              <p className="text-xs text-[#161514]/65">مخصص لـ: {merchant.name}</p>
+              <h3 className="font-bold text-lg text-[#161514]">
+                {locale === "fr"
+                  ? "Stand Comptoir Intelligent (NFC + QR)"
+                  : locale === "es"
+                    ? "Soporte Inteligente de Mostrador (NFC + QR)"
+                    : "ستاند الكاونتر الذكي (NFC + QR)"}
+              </h3>
+              <p className="text-xs text-[#161514]/65">
+                {locale === "fr"
+                  ? `Pour : ${merchant.name}`
+                  : locale === "es"
+                    ? `Para: ${merchant.name}`
+                    : `مخصص لـ: ${merchant.name}`}
+              </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-[#EFEAE4] text-[#161514]/65 hover:text-[#161514] transition"
           >
             <X className="w-5 h-5" />
@@ -105,7 +125,13 @@ export default function StandPreviewModal({
             {/* Top NFC Sensor Pill */}
             <div className="flex items-center gap-1.5 px-3 py-1 bg-[#F85B04]/10 text-[#DA5004] border border-[#F85B04]/25 rounded-full text-[11px] font-semibold mb-3">
               <Radio className="w-3.5 h-3.5" />
-              <span>قرب تيليفونك (NFC)</span>
+              <span>
+                {locale === "fr"
+                  ? "Approchez votre téléphone (NFC)"
+                  : locale === "es"
+                    ? "Acerca tu móvil (NFC)"
+                    : "قرب تيليفونك (NFC)"}
+              </span>
             </div>
 
             {/* Merchant Brand */}
@@ -113,7 +139,11 @@ export default function StandPreviewModal({
               {merchant.name}
             </h4>
             <p className="font-script text-lg text-[#DA5004] font-bold mb-3">
-              برنامج الوفاء والمكافآت
+              {locale === "fr"
+                ? "Programme de fidélité & récompenses"
+                : locale === "es"
+                  ? "Programa de fidelidad y recompensas"
+                  : "برنامج الوفاء والمكافآت"}
             </p>
 
             {/* High-Resolution QR Code */}
@@ -134,14 +164,24 @@ export default function StandPreviewModal({
               )}
             </div>
 
-            {/* Darija Call to Action */}
+            {/* Call to Action */}
             <div className="mt-3">
               <div className="text-sm font-bold text-[#161514] flex items-center justify-center gap-1">
                 <Sparkles className="w-4 h-4 text-[#F85B04]" />
-                <span>سكاني وخود الكارط ديالك</span>
+                <span>
+                  {locale === "fr"
+                    ? "Scannez et obtenez votre carte"
+                    : locale === "es"
+                      ? "Escanea y obtén tu tarjeta"
+                      : "سكاني وخود الكارط ديالك"}
+                </span>
               </div>
               <p className="text-[11px] text-[#161514]/65 mt-1">
-                خدمة سريعة في ثواني بدون تحميل أي تطبيق
+                {locale === "fr"
+                  ? "Rapide en quelques secondes, sans application requise"
+                  : locale === "es"
+                    ? "Rápido en segundos, sin descargar ninguna app"
+                    : "خدمة سريعة في ثواني بدون تحميل أي تطبيق"}
               </p>
             </div>
 
@@ -158,7 +198,7 @@ export default function StandPreviewModal({
                 />
                 <span>walink.ma</span>
               </span>
-              <span>والينك</span>
+              <span>{locale === "ar" ? "والينك" : "Walink"}</span>
             </div>
           </div>
         </div>
@@ -166,12 +206,16 @@ export default function StandPreviewModal({
         {/* Action Controls */}
         <div className="space-y-3 pt-2">
           {/* NFC Tag URL copy */}
-          <div className="p-3 bg-[#EFEAE4] rounded-2xl border border-[#161514]/10 flex items-center justify-between">
-            <div className="text-right overflow-hidden mr-2">
+          <div className="p-3 bg-[#EFEAE4] rounded-2xl border border-[#161514]/10 flex items-center justify-between gap-2">
+            <div className="text-start overflow-hidden min-w-0">
               <div className="text-xs font-semibold text-[#161514]">
-                رابط برمجة لاصقة NFC (NTAG215)
+                {locale === "fr"
+                  ? "Lien pour tag NFC (NTAG215)"
+                  : locale === "es"
+                    ? "Enlace para etiqueta NFC (NTAG215)"
+                    : "رابط برمجة لاصقة NFC (NTAG215)"}
               </div>
-              <div className="text-[11px] text-[#DA5004] font-mono truncate dir-ltr text-left">
+              <div className="text-[11px] text-[#DA5004] font-mono truncate text-left" dir="ltr">
                 {joinUrl}
               </div>
             </div>
@@ -183,12 +227,24 @@ export default function StandPreviewModal({
               {copied ? (
                 <>
                   <Check className="w-4 h-4 text-emerald-400" />
-                  <span>تم النسخ!</span>
+                  <span>
+                    {locale === "fr"
+                      ? "Copié !"
+                      : locale === "es"
+                        ? "¡Copiado!"
+                        : "تم النسخ!"}
+                  </span>
                 </>
               ) : (
                 <>
                   <Copy className="w-4 h-4" />
-                  <span>نسخ الرابط</span>
+                  <span>
+                    {locale === "fr"
+                      ? "Copier le lien"
+                      : locale === "es"
+                        ? "Copiar enlace"
+                        : "نسخ الرابط"}
+                  </span>
                 </>
               )}
             </button>
@@ -202,14 +258,20 @@ export default function StandPreviewModal({
               className="flex-1 min-h-[44px] py-3 px-4 rounded-xl bg-[#F85B04] hover:bg-[#E25102] text-white font-bold text-sm flex items-center justify-center gap-2 transition shadow-[0_3px_0_#C14703]"
             >
               <Printer className="w-4 h-4" />
-              <span>طباعة الستاند (Print Stand)</span>
+              <span>
+                {locale === "fr"
+                  ? "Imprimer le stand (Print Stand)"
+                  : locale === "es"
+                    ? "Imprimir soporte (Print Stand)"
+                    : "طباعة الستاند (Print Stand)"}
+              </span>
             </button>
             <button
               type="button"
               onClick={onClose}
               className="min-h-[44px] py-3 px-5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] text-[#161514] border border-[#161514]/15 font-semibold text-sm transition"
             >
-              إغلاق
+              {locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
             </button>
           </div>
         </div>

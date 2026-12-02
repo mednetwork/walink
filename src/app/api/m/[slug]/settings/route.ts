@@ -19,6 +19,8 @@ export async function PATCH(
     const { slug } = params;
     const session = await getStoreSessionFromCookies(req.cookies, slug);
     const body = await req.json();
+    const lang: "ar" | "fr" | "es" =
+      body.lang === "fr" || body.lang === "es" ? body.lang : "ar";
 
     if (
       !session ||
@@ -29,7 +31,11 @@ export async function PATCH(
       return NextResponse.json(
         {
           error:
-            "غير مصرح: تعديل إعدادات المتجر ونظام الولاء والفروع محصور بحساب صاحب المشروع فقط.",
+            lang === "fr"
+              ? "Non autorisé : la modification des paramètres est réservée au propriétaire."
+              : lang === "es"
+                ? "No autorizado: la modificación de ajustes es exclusiva del propietario."
+                : "غير مصرح: تعديل إعدادات المتجر ونظام الولاء والفروع محصور بحساب صاحب المشروع فقط.",
         },
         { status: 403 }
       );
@@ -162,7 +168,17 @@ export async function PATCH(
       });
 
       if (!currentMerchant) {
-        return NextResponse.json({ error: "المحل التجاري غير موجود" }, { status: 404 });
+        return NextResponse.json(
+          {
+            error:
+              lang === "fr"
+                ? "Commerce introuvable"
+                : lang === "es"
+                  ? "Comercio no encontrado"
+                  : "المحل التجاري غير موجود",
+          },
+          { status: 404 }
+        );
       }
 
       let branchesArray: Array<{
@@ -193,7 +209,12 @@ export async function PATCH(
       if (branchesArray.length > allowedMaxBranches) {
         return NextResponse.json(
           {
-            error: `لقد تجاوزت الحد الأقصى للفروع المسموح به في باقتك (${allowedMaxBranches}). يرجى التواصل مع الإدارة لترقية باقتك.`,
+            error:
+              lang === "fr"
+                ? `Limite maximale de succursales atteinte (${allowedMaxBranches}). Contactez l'administrateur pour augmenter votre quota.`
+                : lang === "es"
+                  ? `Límite máximo de sucursales alcanzado (${allowedMaxBranches}). Contacte al administrador para ampliar su plan.`
+                  : `لقد تجاوزت الحد الأقصى للفروع المسموح به في باقتك (${allowedMaxBranches}). يرجى التواصل مع الإدارة لترقية باقتك.`,
             code: "MAX_BRANCHES_EXCEEDED",
             maxBranches: allowedMaxBranches,
           },
@@ -208,19 +229,40 @@ export async function PATCH(
           const cleanPin = String(b.pinCode).trim();
           if (!/^\d{4}$/.test(cleanPin)) {
             return NextResponse.json(
-              { error: `رمز PIN للفرع (${b.name || "بدون اسم"}) يجب أن يتكون من 4 أرقام حصراً.` },
+              {
+                error:
+                  lang === "fr"
+                    ? `Le PIN de la succursale (${b.name || "sans nom"}) doit comporter exactement 4 chiffres.`
+                    : lang === "es"
+                      ? `El PIN de la sucursal (${b.name || "sin nombre"}) debe tener exactamente 4 dígitos.`
+                      : `رمز PIN للفرع (${b.name || "بدون اسم"}) يجب أن يتكون من 4 أرقام حصراً.`,
+              },
               { status: 400 }
             );
           }
           if (cleanPin === currentMerchant.pinCode) {
             return NextResponse.json(
-              { error: `رمز PIN للفرع (${b.name}) لا يمكن أن يتطابق مع رمز PIN الرئيسي لصاحب المتجر.` },
+              {
+                error:
+                  lang === "fr"
+                    ? `Le PIN de la succursale (${b.name}) ne peut pas être identique au PIN principal du propriétaire.`
+                    : lang === "es"
+                      ? `El PIN de la sucursal (${b.name}) no puede coincidir con el PIN principal del propietario.`
+                      : `رمز PIN للفرع (${b.name}) لا يمكن أن يتطابق مع رمز PIN الرئيسي لصاحب المتجر.`,
+              },
               { status: 400 }
             );
           }
           if (seenPins.has(cleanPin)) {
             return NextResponse.json(
-              { error: `رمز PIN (${cleanPin}) مكرر في أكثر من فرع. يجب أن يكون لكل فرع رمز دخول فريد.` },
+              {
+                error:
+                  lang === "fr"
+                    ? `Le code PIN (${cleanPin}) est déjà utilisé par une autre succursale.`
+                    : lang === "es"
+                      ? `El código PIN (${cleanPin}) está duplicado en otra sucursal.`
+                      : `رمز PIN (${cleanPin}) مكرر في أكثر من فرع. يجب أن يكون لكل فرع رمز دخول فريد.`,
+              },
               { status: 400 }
             );
           }
@@ -359,12 +401,17 @@ export async function PATCH(
 
     return NextResponse.json({
       success: true,
-      message: "تم حفظ إعدادات الأتمتة بنجاح",
+      message:
+        lang === "fr"
+          ? "Paramètres enregistrés avec succès"
+          : lang === "es"
+            ? "Ajustes guardados con éxito"
+            : "تم حفظ إعدادات الأتمتة بنجاح",
       settings: updated,
     });
   } catch (error: unknown) {
     console.error("Error updating merchant settings:", error);
-    const msg = error instanceof Error ? error.message : "تعذر حفظ الإعدادات";
+    const msg = error instanceof Error ? error.message : "Failed to save settings";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

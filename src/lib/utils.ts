@@ -90,12 +90,33 @@ export function formatMoroccanPhone(phone?: string | null): string {
   return phone;
 }
 
-export function formatTimeAgoArabic(date: Date | string): string {
+/**
+ * Format a relative elapsed time label in Arabic, French, or Spanish.
+ */
+export function formatTimeAgo(date: Date | string, locale: string = "ar"): string {
   const d = typeof date === "string" ? new Date(date) : date;
   const now = new Date();
   const diffInMs = now.getTime() - d.getTime();
-  const diffInHours = Math.floor(diffInMs / (1000 * 60 * 60));
-  const diffInDays = Math.floor(diffInHours / 24);
+  const diffInHours = Math.max(0, Math.floor(diffInMs / (1000 * 60 * 60)));
+  const diffInDays = Math.max(0, Math.floor(diffInHours / 24));
+
+  if (locale === "fr") {
+    if (diffInHours < 1) return "À l'instant";
+    if (diffInHours < 24) return `Il y a ${diffInHours} h`;
+    if (diffInDays === 1) return "Hier";
+    if (diffInDays < 30) return `Il y a ${diffInDays} j`;
+    const diffInMonths = Math.max(1, Math.floor(diffInDays / 30));
+    return `Il y a ${diffInMonths} mois`;
+  }
+
+  if (locale === "es") {
+    if (diffInHours < 1) return "Hace un momento";
+    if (diffInHours < 24) return `Hace ${diffInHours} h`;
+    if (diffInDays === 1) return "Ayer";
+    if (diffInDays < 30) return `Hace ${diffInDays} d`;
+    const diffInMonths = Math.max(1, Math.floor(diffInDays / 30));
+    return diffInMonths === 1 ? "Hace 1 mes" : `Hace ${diffInMonths} meses`;
+  }
 
   if (diffInHours < 1) return "منذ لحظات";
   if (diffInHours < 24) return `منذ ${diffInHours} ساعة`;
@@ -103,8 +124,12 @@ export function formatTimeAgoArabic(date: Date | string): string {
   if (diffInDays === 2) return "منذ يومين";
   if (diffInDays < 10) return `منذ ${diffInDays} أيام`;
   if (diffInDays < 30) return `منذ ${diffInDays} يوماً`;
-  const diffInMonths = Math.floor(diffInDays / 30);
+  const diffInMonths = Math.max(1, Math.floor(diffInDays / 30));
   return `منذ ${diffInMonths} شهر`;
+}
+
+export function formatTimeAgoArabic(date: Date | string): string {
+  return formatTimeAgo(date, "ar");
 }
 
 /**
