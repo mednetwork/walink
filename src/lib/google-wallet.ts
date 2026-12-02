@@ -2,8 +2,8 @@ import crypto from "crypto";
 import { buildDeduplicatedRadarLocations } from "@/lib/radar";
 import { formatStamps, roundStamps } from "@/lib/utils";
 import {
+  formatCashbackBalance,
   formatCashbackRateDisplay,
-  formatCashbackWithEquivalent,
   getEffectiveCashbackRate,
   normalizeCashbackType,
 } from "@/lib/cashback";
@@ -321,9 +321,10 @@ export function buildLoyaltyObject(
     loyaltyPoints = {
       label: pointsLabel,
       balance: {
-        string: formatCashbackWithEquivalent(
+        string: formatCashbackBalance(
           Number(customer.cashbackBalance || 0),
-          merchant,
+          merchant.cashbackType,
+          currency,
           locale
         ),
       },
@@ -452,7 +453,12 @@ export function buildLoyaltyObject(
       defaultValue: {
         language: locale === "fr" ? "fr" : locale === "es" ? "es" : "ar",
         value: isCashback
-          ? `${merchant.name} - ${Number(customer.cashbackBalance || 0).toFixed(2)} ${currency}`
+          ? `${merchant.name} - ${formatCashbackBalance(
+              Number(customer.cashbackBalance || 0),
+              merchant.cashbackType,
+              currency,
+              locale
+            )}`
           : `${merchant.name} - ${formatStamps(isUnactivated ? 0 : roundStamps(customer.stamps || 0))} / ${heroRequired}`,
       },
     },

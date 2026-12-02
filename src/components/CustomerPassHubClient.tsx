@@ -40,7 +40,6 @@ import { formatTimeAgoArabic, formatStamps } from "@/lib/utils";
 import {
   formatCashbackBalance,
   formatCashbackRateDisplay,
-  formatCashbackWithEquivalent,
   formatCleanNumber,
   getPointsUnitLabel,
   normalizeCashbackType,
@@ -1232,7 +1231,7 @@ export default function CustomerPassHubClient({
             const isPoints = normalizeCashbackType(merchant.cashbackType) === "POINTS";
             if (newCashback > oldCashback) {
               const rawGained = Number((newCashback - oldCashback).toFixed(2));
-              const gainedStr = formatCashbackWithEquivalent(rawGained, merchant, locale);
+              const gainedStr = formatCashbackBalance(rawGained, merchant.cashbackType, currency, locale);
               const newBalStr = formatCashbackBalance(newCashback, merchant.cashbackType, currency, locale);
               const rateStr = formatCashbackRateDisplay(cashbackRate, merchant.cashbackType, currency, locale);
               showBanner({
@@ -1269,7 +1268,7 @@ export default function CustomerPassHubClient({
               }, true);
             } else {
               const rawSpent = Number((oldCashback - newCashback).toFixed(2));
-              const spentStr = formatCashbackWithEquivalent(rawSpent, merchant, locale);
+              const spentStr = formatCashbackBalance(rawSpent, merchant.cashbackType, currency, locale);
               const newBalStr = formatCashbackBalance(newCashback, merchant.cashbackType, currency, locale);
               showBanner({
                 id: `cashback-redeemed-${Date.now()}`,
@@ -2426,9 +2425,10 @@ export default function CustomerPassHubClient({
                     {t.pass.balanceAvailable}:
                   </span>
                   <span className="font-mono font-bold text-[#DA5004] tabular-nums block">
-                    {formatCashbackWithEquivalent(
+                    {formatCashbackBalance(
                       Number(customer.cashbackBalance || 0),
-                      merchant,
+                      merchant.cashbackType,
+                      currency,
                       locale
                     )}
                   </span>

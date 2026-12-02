@@ -184,7 +184,12 @@ async function processReferralActivationInTx(
     roundStamps((referrer.stamps || 0) + referralStampBonus)
   );
 
-  const refDisplayAr = formatCashbackWithEquivalent(refBonusDH, merchant, "ar");
+  const refDisplayAr = formatCashbackBalance(
+    refBonusDH,
+    merchant.cashbackType,
+    currency,
+    "ar"
+  );
   const referrerNotifTitle = merchant.name;
   const referrerNotifBody = isReferrerCashback
     ? `🎉 قام صديقك ${referredCustomer.name} بزيارة المتجر وتفعيل بطاقته! تمت إضافة مكافأة الإحالة (+${refDisplayAr}) إلى رصيدك.`
@@ -678,8 +683,18 @@ export async function POST(
         const newBalance = Number(
           ((lockedCustomer.cashbackBalance || 0) + earned).toFixed(2)
         );
-        const earnedDisplayAr = formatCashbackWithEquivalent(earned, merchant, "ar");
-        const newBalanceDisplayAr = formatCashbackWithEquivalent(newBalance, merchant, "ar");
+        const earnedDisplayAr = formatCashbackBalance(
+          earned,
+          merchant.cashbackType,
+          currency,
+          "ar"
+        );
+        const newBalanceDisplayAr = formatCashbackBalance(
+          newBalance,
+          merchant.cashbackType,
+          currency,
+          "ar"
+        );
         const rateLabelAr = formatCashbackRateDisplay(
           effectiveCashbackRate,
           merchant.cashbackType,
@@ -814,14 +829,16 @@ export async function POST(
         }
 
         const remainingBal = Number((currentBal - toRedeem).toFixed(2));
-        const redeemDisplayAr = formatCashbackWithEquivalent(
+        const redeemDisplayAr = formatCashbackBalance(
           toRedeem,
-          merchant,
+          merchant.cashbackType,
+          currency,
           "ar"
         );
-        const remainingDisplayAr = formatCashbackWithEquivalent(
+        const remainingDisplayAr = formatCashbackBalance(
           remainingBal,
-          merchant,
+          merchant.cashbackType,
+          currency,
           "ar"
         );
 

@@ -8,7 +8,6 @@ import { buildDeduplicatedRadarLocations } from "@/lib/radar";
 import { formatStamps, roundStamps, runWithBoundedConcurrency } from "@/lib/utils";
 import { renderStampsStripPng } from "@/lib/stamps-png";
 import {
-  convertPointsToCurrencyValue,
   formatCashbackBalance,
   formatCashbackRateDisplay,
   getEffectiveCashbackRate,
@@ -454,10 +453,10 @@ export async function generateApplePass(
     totalSavedLabel:
       normalizeCashbackType(merchant.cashbackType) === "POINTS"
         ? locale === "ar"
-          ? "القيمة عند الدفع"
+          ? "إجمالي النقاط"
           : locale === "fr"
-            ? "VALEUR REMISE"
-            : "VALOR CANJE"
+            ? "TOTAL POINTS"
+            : "TOTAL PUNTOS"
         : locale === "ar"
           ? "إجمالي التوفير"
           : locale === "fr"
@@ -497,10 +496,10 @@ export async function generateApplePass(
     offerValue: isCashback
       ? normalizeCashbackType(merchant.cashbackType) === "POINTS"
         ? locale === "ar"
-          ? `اجمع ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "ar")} على كل فاتورة (${merchant.pointsConversionPoints || 100} نقطة = ${merchant.pointsConversionAmount || 10} ${currency}).`
+          ? `اجمع ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "ar")} على كل فاتورة.`
           : locale === "fr"
-            ? `Gagnez ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "fr")} sur chaque achat (${merchant.pointsConversionPoints || 100} pts = ${merchant.pointsConversionAmount || 10} ${currency}).`
-            : `Gana ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "es")} en cada compra (${merchant.pointsConversionPoints || 100} pts = ${merchant.pointsConversionAmount || 10} ${currency}).`
+            ? `Gagnez ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "fr")} sur chaque achat.`
+            : `Gana ${formatCashbackRateDisplay(merchant.cashbackRate || 2, "POINTS", currency, "es")} en cada compra.`
         : locale === "ar"
           ? `استرجع ${merchant.cashbackRate || 10}% من قيمة كل فاتورة كرصيد متاح للاستخدام في مشترياتك القادمة.`
           : locale === "fr"
@@ -609,12 +608,13 @@ export async function generateApplePass(
       currency,
       locale
     );
-    const totalSavedOrEquiv = isPointsMode
-      ? `${convertPointsToCurrencyValue(
-          Number(customer.cashbackBalance || 0),
-          merchant.pointsConversionPoints,
-          merchant.pointsConversionAmount
-        ).toFixed(2)} ${currency}`
+    const totalSavedOrTotalPoints = isPointsMode
+      ? formatCashbackBalance(
+          Number(customer.totalCashbackEarned || customer.cashbackBalance || 0),
+          "POINTS",
+          currency,
+          locale
+        )
       : `${Number(
           customer.totalCashbackEarned || customer.cashbackBalance || 0
         ).toFixed(2)} ${currency}`;
@@ -636,7 +636,7 @@ export async function generateApplePass(
     pass.secondaryFields.push({
       key: "total_saved",
       label: passStrings.totalSavedLabel,
-      value: totalSavedOrEquiv,
+      value: totalSavedOrTotalPoints,
       textAlignment: "PKTextAlignmentRight",
     });
   } else {

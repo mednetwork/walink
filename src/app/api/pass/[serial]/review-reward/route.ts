@@ -5,7 +5,7 @@ import { isPhysicalCounterVisit } from "@/lib/metrics";
 import { hasRadarAndReviewsFeature } from "@/lib/pricing";
 import { pushGoogleWalletUpdate } from "@/lib/google-wallet";
 import { sendApplePassUpdate } from "@/lib/apple-wallet";
-import { formatCashbackWithEquivalent } from "@/lib/cashback";
+import { formatCashbackBalance } from "@/lib/cashback";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -141,14 +141,17 @@ export async function POST(
           },
         });
 
-        const rewardTextAr = formatCashbackWithEquivalent(
+        const rewardCurrency = merchant.currency || "DH";
+        const rewardTextAr = formatCashbackBalance(
           rewardAmount,
-          merchant,
+          merchant.cashbackType,
+          rewardCurrency,
           "ar"
         );
-        const rewardTextLocalized = formatCashbackWithEquivalent(
+        const rewardTextLocalized = formatCashbackBalance(
           rewardAmount,
-          merchant,
+          merchant.cashbackType,
+          rewardCurrency,
           lang
         );
 

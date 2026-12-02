@@ -14,7 +14,7 @@ import { getLocalizedRewardName } from "@/lib/i18n/rewards";
 import { Locale } from "@/lib/i18n/translations";
 import { isPhysicalCounterVisit } from "@/lib/metrics";
 import { formatBillingMonth, hasRadarAndReviewsFeature } from "@/lib/pricing";
-import { formatCashbackWithEquivalent } from "@/lib/cashback";
+import { formatCashbackBalance } from "@/lib/cashback";
 
 export type SelfStampErrorCode =
   | "RATE_LIMITED"
@@ -194,7 +194,12 @@ async function activateReferralInTx(
     roundStamps((referrer.stamps || 0) + referralStampBonus)
   );
 
-  const refDisplayAr = formatCashbackWithEquivalent(refBonusDH, merchant, "ar");
+  const refDisplayAr = formatCashbackBalance(
+    refBonusDH,
+    merchant.cashbackType,
+    currency,
+    "ar"
+  );
   const referrerTitle = merchant.name;
   const referrerBody = isReferrerCashback
     ? `🎉 قام صديقك ${referredCustomer.name} بزيارة المتجر وتفعيل بطاقته! تمت إضافة مكافأة الإحالة (+${refDisplayAr}) إلى رصيدك.`

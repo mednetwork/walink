@@ -4,7 +4,6 @@ import React, { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { formatStamps, roundStamps } from "@/lib/utils";
 import {
-  convertPointsToCurrencyValue,
   formatCashbackRateDisplay,
   formatCleanNumber,
   getEffectiveCashbackRate,
@@ -245,13 +244,6 @@ export default function WalletPassPreview({
     currency,
     locale
   );
-  const pointsEquivCurrency = isPointsMode
-    ? convertPointsToCurrencyValue(
-        Number(cashbackBalance || 0),
-        pointsConversionPoints,
-        pointsConversionAmount
-      )
-    : 0;
 
   const isCashback = loyaltyType === "CASHBACK";
   const isRTL = locale === "ar";
@@ -399,21 +391,7 @@ export default function WalletPassPreview({
                   {isPointsMode ? getPointsUnitLabel(locale) : currency}
                 </span>
               </div>
-              {isPointsMode && (
-                <span className="text-[11px] font-mono font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-lg border border-emerald-400/30 tabular-nums">
-                  ≈ {pointsEquivCurrency.toFixed(2)} {currency}
-                </span>
-              )}
             </div>
-            {isPointsMode && (
-              <p className="text-[10px] text-white/70 font-medium tabular-nums">
-                {locale === "fr"
-                  ? `Valeur : ${formatCleanNumber(pointsConversionPoints)} pts = ${formatCleanNumber(pointsConversionAmount)} ${currency}`
-                  : locale === "es"
-                    ? `Valor: ${formatCleanNumber(pointsConversionPoints)} pts = ${formatCleanNumber(pointsConversionAmount)} ${currency}`
-                    : `كل ${formatCleanNumber(pointsConversionPoints)} نقطة = ${formatCleanNumber(pointsConversionAmount)} ${currency} تخفيض`}
-              </p>
-            )}
           </div>
         </div>
       ) : (

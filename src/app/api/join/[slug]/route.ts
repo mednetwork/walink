@@ -8,7 +8,7 @@ import {
   ensureMerchantDailySalt,
   verifyDailyStampCode,
 } from "@/lib/daily-stamp-code";
-import { formatCashbackWithEquivalent } from "@/lib/cashback";
+import { formatCashbackBalance } from "@/lib/cashback";
 import {
   ensureCustomerIdentity,
   readCustomerSessionFromRequest,
@@ -529,9 +529,10 @@ export async function POST(
         },
       });
 
-      const welcomeTextAr = formatCashbackWithEquivalent(
+      const welcomeTextAr = formatCashbackBalance(
         welcomeBonus,
-        merchant,
+        merchant.cashbackType,
+        merchant.currency || "DH",
         "ar"
       );
       await tx.transaction.create({
@@ -559,9 +560,10 @@ export async function POST(
       defaultPassSerial: newCustomer.passSerial,
     });
 
-    const localizedWelcomeText = formatCashbackWithEquivalent(
+    const localizedWelcomeText = formatCashbackBalance(
       welcomeBonus,
-      merchant,
+      merchant.cashbackType,
+      merchant.currency || "DH",
       lang
     );
     const res = NextResponse.json(
