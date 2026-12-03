@@ -47,6 +47,13 @@ declare global {
   var __walinkFcmTokenCache: FcmAccessTokenCacheEntry | undefined;
 }
 
+function reconstructPemBody(body: string, label: string): string {
+  const cleanBody = body.replace(/[^A-Za-z0-9+/=]/g, "");
+  if (!cleanBody) return "";
+  const wrapped = cleanBody.match(/.{1,64}/g)?.join("\n") || cleanBody;
+  return `-----BEGIN ${label}-----\n${wrapped}\n-----END ${label}-----`;
+}
+
 function normalizePemFromEnv(raw?: string | null): string {
   if (!raw) return "";
   let val = raw.trim();
@@ -56,7 +63,32 @@ function normalizePemFromEnv(raw?: string | null): string {
   ) {
     val = val.slice(1, -1);
   }
-  return val.replace(/\\n/g, "\n").trim();
+  val = val.replace(/\\n/g, "\n").trim();
+
+  // Support base64-encoded .p8/.pem env values as well as bare PKCS#8 DER bodies
+  if (!val.includes("PRIVATE KEY") && /^[A-Za-z0-9+/=\s]+$/.test(val)) {
+    const compact = val.replace(/\s+/g, "");
+    try {
+      const decoded = Buffer.from(compact, "base64").toString("utf8");
+      if (decoded.includes("PRIVATE KEY")) {
+        val = decoded.trim();
+      } else if (/^(MIGT|MIGH)/i.test(compact)) {
+        return reconstructPemBody(compact, "PRIVATE KEY");
+      }
+    } catch {
+      // Ignore base64 decode errors
+    }
+  }
+
+  // Reconstruct PEM if newlines were collapsed into spaces by HTML env inputs
+  const pemMatch = val.match(
+    /-----BEGIN ([A-Z0-9 ]+PRIVATE KEY)-----([\s\S]*?)-----END \1-----/
+  );
+  if (pemMatch) {
+    return reconstructPemBody(pemMatch[2], pemMatch[1]);
+  }
+
+  return val;
 }
 
 export function hashPushToken(token: string): string {
@@ -472,12 +504,27 @@ async function sendApnsBatchToHost(
 async function sendApnsNotifications(
   items: Array<{ device: NativePushDeviceRecord; payload: NativePushMessagePayload }>
 ): Promise<{ sent: number; deadTokenHashes: string[] }> {
-  const config = getApnsConfig();
-  if (!config.isConfigured || items.length === 0) {
+  if (items.length === 0) {
     return { sent: 0, deadTokenHashes: [] };
   }
 
-  const jwt = getCachedApnsProviderJwt(config);
+  const config = getApnsConfig();
+  if (!config.isConfigured) {
+    console.warn(
+      `[NativePush APNs] Skipping send (${items.length} device(s)): missing/invalid APNs env (hasKeyId=${Boolean(config.keyId)} hasTeamId=${Boolean(config.teamId)} hasPemHeader=${config.privateKey.includes("PRIVATE KEY")} bundleId=${config.bundleId})`
+    );
+    return { sent: 0, deadTokenHashes: [] };
+  }
+
+  let jwt = "";
+  try {
+    jwt = getCachedApnsProviderJwt(config);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[NativePush APNs] JWT signing failed: ${msg}`);
+    return { sent: 0, deadTokenHashes: [] };
+  }
+
   const prodRes = await sendApnsBatchToHost(APNS_PROD_HOST, items, config, jwt);
   let totalSent = prodRes.sentCount;
   const deadHashes = [...prodRes.deadTokenHashes];
@@ -494,6 +541,9 @@ async function sendApnsNotifications(
     deadHashes.push(...sandboxRes.deadTokenHashes);
   }
 
+  console.log(
+    `[NativePush APNs] Batch completed: delivered=${totalSent}/${items.length} dead=${deadHashes.length}`
+  );
   return { sent: totalSent, deadTokenHashes: deadHashes };
 }
 
