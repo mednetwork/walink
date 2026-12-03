@@ -16,7 +16,7 @@ export async function PATCH(
       );
     }
     const body = await req.json();
-    const { customerId, action, newPin } = body;
+    const { customerId, action } = body;
 
     if (!customerId || typeof customerId !== "string") {
       return NextResponse.json(
@@ -42,6 +42,7 @@ export async function PATCH(
         id: customerId,
         merchantId: merchant.id,
       },
+      select: { id: true },
     });
 
     if (!customer) {
@@ -49,36 +50,6 @@ export async function PATCH(
         { error: "الزبون غير موجود في هذا المتجر" },
         { status: 404 }
       );
-    }
-
-    if (action === "RESET_PIN") {
-      if (!newPin || typeof newPin !== "string" || !/^\d{4}$/.test(newPin.trim())) {
-        return NextResponse.json(
-          { error: "رمز PIN الجديد يجب أن يتكون من 4 أرقام حصراً (مثال: 1234)" },
-          { status: 400 }
-        );
-      }
-
-      const updated = await prisma.customer.update({
-        where: { id: customer.id },
-        data: {
-          securityPin: newPin.trim(),
-          failedPinAttempts: 0,
-          pinLockedUntil: null,
-        },
-        select: {
-          id: true,
-          securityPin: true,
-          failedPinAttempts: true,
-          pinLockedUntil: true,
-        },
-      });
-
-      return NextResponse.json({
-        ok: true,
-        customer: updated,
-        message: `تم إعادة تعيين رمز PIN للزبون بنجاح إلى: ${updated.securityPin}`,
-      });
     }
 
     if (action === "UNLOCK_ACCOUNT") {
@@ -90,7 +61,6 @@ export async function PATCH(
         },
         select: {
           id: true,
-          securityPin: true,
           failedPinAttempts: true,
           pinLockedUntil: true,
         },

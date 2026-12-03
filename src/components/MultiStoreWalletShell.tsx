@@ -6,29 +6,37 @@ import {
   Lock,
   Sparkles,
   Smartphone,
-  Globe,
   ShieldCheck,
   AlertCircle,
   Share2,
   Check,
+  CheckCircle2,
   Copy,
   Download,
   UserPlus,
-  Store,
   LogOut,
   Trash2,
+  Gift,
+  Coins,
+  MapPin,
+  RefreshCw,
 } from "lucide-react";
 import type { CustomerWalletPayload, WalletCardEntry } from "@/lib/customer-session";
 import type { SelfStampSuccessPayload } from "@/components/CustomerQrScannerModal";
 import CustomerQrScannerModal from "@/components/CustomerQrScannerModal";
 import CustomerPassHubClient from "@/components/CustomerPassHubClient";
+import { CustomerLocaleFlagBar } from "@/components/CustomerLocaleFlags";
+import {
+  CUSTOMER_LOCALE_KEY,
+  CUSTOMER_LOCALE_MANUAL_KEY,
+  resolveClientCustomerLocale,
+} from "@/lib/customer-locale";
 import {
   formatPhoneInputValue,
   isValidMoroccanPhone,
   normalizeMoroccanPhone,
 } from "@/lib/utils";
 import { Locale } from "@/lib/i18n/translations";
-import { detectPhoneLocale } from "@/lib/i18n/context";
 import { getInviteUrl } from "@/lib/urls";
 import {
   initNativeShell,
@@ -51,6 +59,7 @@ interface MultiStoreWalletShellProps {
   needsBootstrap?: boolean;
   bootstrapPassSerial?: string | null;
   bootstrapToken?: string | null;
+  initialLocale?: Locale;
 }
 
 export default function MultiStoreWalletShell({
@@ -61,6 +70,7 @@ export default function MultiStoreWalletShell({
   needsBootstrap = false,
   bootstrapPassSerial = null,
   bootstrapToken = null,
+  initialLocale = "fr",
 }: MultiStoreWalletShellProps) {
   const [identity, setIdentity] = useState<CustomerWalletPayload["identity"] | null>(
     initialIdentity
@@ -89,13 +99,18 @@ export default function MultiStoreWalletShell({
   const [activeSerial, setActiveSerial] = useState<string | null>(pickInitialSerial);
   const [pinningDefault, setPinningDefault] = useState(false);
 
-  // Unlock state
-  const [locale, setLocaleState] = useState<Locale>("ar");
+  // Locale state (scoped ONLY to customer wallet/pass; defaults to French when device language is not ar/fr/es)
+  const [locale, setLocaleState] = useState<Locale>(initialLocale);
 
   const handleLocaleChange = (nextLocale: Locale): void => {
     setLocaleState(nextLocale);
     if (typeof window !== "undefined") {
-      localStorage.setItem("walink_customer_locale", nextLocale);
+      try {
+        localStorage.setItem(CUSTOMER_LOCALE_KEY, nextLocale);
+        localStorage.setItem(CUSTOMER_LOCALE_MANUAL_KEY, "1");
+      } catch {
+        // Ignore storage write errors
+      }
       const url = new URL(window.location.href);
       url.searchParams.set("lang", nextLocale);
       window.history.replaceState({}, "", url.toString());
@@ -122,10 +137,14 @@ export default function MultiStoreWalletShell({
   // Registration state
   const [regName, setRegName] = useState("");
   const [regPhone, setRegPhone] = useState("");
-  const [regPin, setRegPin] = useState("");
-  const [regStoreSlug, setRegStoreSlug] = useState("");
-  const [availableStores, setAvailableStores] = useState<PublicWalletStoreSummary[]>([]);
-  const [storesLoading, setStoresLoading] = useState(false);
+  const [scannedStore, setScannedStore] = useState<PublicWalletStoreSummary | null>(
+    null
+  );
+  const [selectedLoyaltyType, setSelectedLoyaltyType] = useState<
+    "STAMPS" | "CASHBACK"
+  >("STAMPS");
+  const [regWithoutQr, setRegWithoutQr] = useState(false);
+  const [regScannerOpen, setRegScannerOpen] = useState(false);
   const [regError, setRegError] = useState<string | null>(null);
   const [regLoading, setRegLoading] = useState(false);
 
@@ -142,18 +161,7 @@ export default function MultiStoreWalletShell({
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const urlLang = params.get("lang") as Locale | null;
-    if (urlLang === "ar" || urlLang === "fr" || urlLang === "es") {
-      setLocaleState(urlLang);
-    } else {
-      const stored = localStorage.getItem("walink_customer_locale") as Locale | null;
-      if (stored === "ar" || stored === "fr" || stored === "es") {
-        setLocaleState(stored);
-      } else {
-        setLocaleState(detectPhoneLocale("fr"));
-      }
-    }
+    setLocaleState(resolveClientCustomerLocale(initialLocale));
 
     const ua = navigator.userAgent || "";
     const nativeRuntime = isCapacitorNative();
@@ -184,6 +192,10 @@ export default function MultiStoreWalletShell({
           }
         },
         onBackButton: () => {
+          if (regScannerOpen) {
+            setRegScannerOpen(false);
+            return true;
+          }
           if (emptyScannerOpen) {
             setEmptyScannerOpen(false);
             return true;
@@ -216,27 +228,7 @@ export default function MultiStoreWalletShell({
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
       cleanupNative?.();
     };
-  }, [deleteConfirmOpen, emptyScannerOpen]);
-
-  useEffect(() => {
-    if (!locked || authTab !== "register" || availableStores.length > 0) return;
-    let cancelled = false;
-    setStoresLoading(true);
-    void fetch("/api/wallet/stores", { signal: AbortSignal.timeout(8000) })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { stores?: PublicWalletStoreSummary[] } | null) => {
-        if (!cancelled && Array.isArray(data?.stores)) {
-          setAvailableStores(data.stores);
-        }
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setStoresLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [authTab, availableStores.length, locked]);
+  }, [deleteConfirmOpen, emptyScannerOpen, initialLocale, regScannerOpen]);
 
   // Silent session cookie bootstrap when opening /pass/[serial] directly with a server-signed bootstrapToken
   useEffect(() => {
@@ -384,7 +376,6 @@ export default function MultiStoreWalletShell({
 
     const cleanName = regName.trim();
     const normalized = normalizeMoroccanPhone(regPhone);
-    const cleanPin = regPin.replace(/\D/g, "").slice(0, 4);
 
     if (cleanName.length < 2) {
       setRegError(
@@ -408,13 +399,13 @@ export default function MultiStoreWalletShell({
       return;
     }
 
-    if (cleanPin.length > 0 && cleanPin.length !== 4) {
+    if (!scannedStore && !regWithoutQr) {
       setRegError(
         locale === "fr"
-          ? "Le code PIN doit contenir exactement 4 chiffres"
+          ? "Scannez le QR du commerce ou choisissez « Créer sans QR »."
           : locale === "es"
-            ? "El PIN debe tener 4 dígitos"
-            : "الرمز السري يجب أن يتكون من 4 أرقام"
+            ? "Escanea el QR de la tienda o elige « Crear sin QR »."
+            : "يرجى مسح رمز QR المتجر أولاً أو اختيار التسجيل بدون رمز."
       );
       return;
     }
@@ -428,8 +419,11 @@ export default function MultiStoreWalletShell({
         body: JSON.stringify({
           name: cleanName,
           phone: normalized,
-          pin: cleanPin || undefined,
-          storeSlug: regStoreSlug || undefined,
+          storeSlug: scannedStore ? scannedStore.slug : undefined,
+          loyaltyType:
+            scannedStore?.loyaltyMode === "BOTH"
+              ? selectedLoyaltyType
+              : undefined,
           lang: locale,
         }),
       });
@@ -570,7 +564,7 @@ export default function MultiStoreWalletShell({
         className="min-h-[100dvh] safe-area-top safe-area-bottom w-full bg-[#EFEAE4] text-[#161514] flex flex-col items-center justify-center px-4 py-8"
       >
         <div className="w-full max-w-md space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-bold shadow-sm border border-[#161514]/10">
               <ShieldCheck className="h-4 w-4 text-[#F85B04]" />
               <span>
@@ -582,23 +576,7 @@ export default function MultiStoreWalletShell({
               </span>
             </div>
 
-            <div className="inline-flex items-center gap-1 rounded-full bg-white p-1 shadow-sm border border-[#161514]/10">
-              <Globe className="h-3.5 w-3.5 text-[#161514]/60 ms-1" />
-              {(["ar", "fr", "es"] as Locale[]).map((l) => (
-                <button
-                  key={l}
-                  type="button"
-                  onClick={() => setLocale(l)}
-                  className={`min-h-[32px] px-2.5 rounded-full text-xs font-bold uppercase cursor-pointer ${
-                    locale === l
-                      ? "bg-[#161514] text-white"
-                      : "text-[#161514]/70"
-                  }`}
-                >
-                  {l}
-                </button>
-              ))}
-            </div>
+            <CustomerLocaleFlagBar locale={locale} onChange={setLocale} />
           </div>
 
           <section className="rounded-3xl bg-white p-5 sm:p-6 shadow-sm border border-[#161514]/10 space-y-5">
@@ -657,10 +635,10 @@ export default function MultiStoreWalletShell({
                   </h1>
                   <p className="text-xs text-[#161514]/70 leading-relaxed">
                     {locale === "fr"
-                      ? "Saisissez votre téléphone puis votre code PIN personnel ou le code du jour (4 chiffres) remis par le caissier."
+                      ? "Saisissez votre téléphone et le code du jour (4 chiffres) remis par le caissier en boutique."
                       : locale === "es"
-                        ? "Introduce tu teléfono y tu PIN personal o el código del día (4 dígitos) del cajero."
-                        : "أدخل رقم هاتفك ثم الرمز السري الشخصي أو كود اليوم (4 أرقام) من الكاشير لفتح جميع بطاقاتك فوراً."}
+                        ? "Introduce tu teléfono y el código del día (4 dígitos) que te dará el cajero en tienda."
+                        : "أدخل رقم هاتفك وكود اليوم (4 أرقام) من الكاشير في أي متجر لاسترجاع جميع بطاقاتك فوراً."}
                   </p>
                 </div>
 
@@ -699,10 +677,10 @@ export default function MultiStoreWalletShell({
                       className="block text-xs font-bold text-[#161514]"
                     >
                       {locale === "fr"
-                        ? "Code du jour ou PIN personnel (4 chiffres)"
+                        ? "Code du jour du caissier (4 chiffres)"
                         : locale === "es"
-                          ? "Código del día o PIN personal (4 dígitos)"
-                          : "كود اليوم من الكاشير أو رمز PIN (4 أرقام)"}
+                          ? "Código del día del cajero (4 dígitos)"
+                          : "كود اليوم من الكاشير (4 أرقام)"}
                     </label>
                     <input
                       id="wallet-unlock-pin"
@@ -766,10 +744,10 @@ export default function MultiStoreWalletShell({
                   </h1>
                   <p className="text-xs text-[#161514]/70 leading-relaxed">
                     {locale === "fr"
-                      ? "Inscrivez-vous en quelques secondes, choisissez un commerce ou scannez son QR code juste après."
+                      ? "Entrez votre nom et téléphone, puis scannez le QR de la boutique pour créer votre portefeuille."
                       : locale === "es"
-                        ? "Regístrate en segundos y elige una tienda o escanea su código QR."
-                        : "سجّل في ثوانٍ باسمك ورقم هاتفك، واختر متجراً للبدء أو امسح QR داخل المحفظة لاحقاً."}
+                        ? "Introduce tu nombre y teléfono, luego escanea el QR de la tienda para crear tu cartera."
+                        : "أدخل اسمك ورقم هاتفك، ثم امسح رمز QR المتجر للتعرف عليه وإنشاء محفظتك فوراً."}
                   </p>
                 </div>
 
@@ -834,72 +812,188 @@ export default function MultiStoreWalletShell({
                     />
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="wallet-reg-pin"
-                      className="block text-xs font-bold text-[#161514]"
-                    >
-                      {locale === "fr"
-                        ? "Code PIN personnel (4 chiffres, optionnel)"
-                        : locale === "es"
-                          ? "PIN personal (4 dígitos, opcional)"
-                          : "رمز PIN شخصي للاسترجاع (4 أرقام - اختياري)"}
-                    </label>
-                    <input
-                      id="wallet-reg-pin"
-                      type="text"
-                      inputMode="numeric"
-                      dir="ltr"
-                      maxLength={4}
-                      value={regPin}
-                      onChange={(e) => {
-                        setRegPin(e.target.value.replace(/\D/g, "").slice(0, 4));
-                        if (regError) setRegError(null);
-                      }}
-                      placeholder="••••"
-                      className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-center tracking-[0.5em] text-base font-mono text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none tabular-nums"
-                    />
-                  </div>
+                  <div className="space-y-2.5">
+                    {scannedStore ? (
+                      <div className="rounded-2xl border border-[#F85B04]/30 bg-[#EFEAE4]/45 p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className="w-10 h-10 rounded-xl text-white font-extrabold text-sm flex items-center justify-center shrink-0 shadow-sm"
+                              style={{
+                                backgroundColor:
+                                  scannedStore.primaryColor || "#F85B04",
+                              }}
+                            >
+                              {scannedStore.name.slice(0, 1).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-extrabold text-[#161514] truncate flex items-center gap-1.5">
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                                <span className="truncate">{scannedStore.name}</span>
+                              </p>
+                              <p className="text-xs text-[#161514]/65 flex items-center gap-1 mt-0.5">
+                                <MapPin className="w-3 h-3 text-[#F85B04] shrink-0" />
+                                <span>{scannedStore.city}</span>
+                              </p>
+                            </div>
+                          </div>
 
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="wallet-reg-store"
-                      className="flex items-center gap-1.5 text-xs font-bold text-[#161514]"
-                    >
-                      <Store className="w-3.5 h-3.5 text-[#F85B04]" />
-                      <span>
-                        {locale === "fr"
-                          ? "Choisir une boutique (optionnel)"
-                          : locale === "es"
-                            ? "Elegir una tienda (opcional)"
-                            : "اختر متجراً للبدء (اختياري)"}
-                      </span>
-                    </label>
-                    <select
-                      id="wallet-reg-store"
-                      value={regStoreSlug}
-                      onChange={(e) => setRegStoreSlug(e.target.value)}
-                      className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-sm text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none"
-                    >
-                      <option value="">
-                        {storesLoading
-                          ? locale === "fr"
-                            ? "Chargement des boutiques..."
-                            : locale === "es"
-                              ? "Cargando tiendas..."
-                              : "جاري تحميل المتاجر..."
-                          : locale === "fr"
-                            ? "— Scanner un QR plus tard —"
-                            : locale === "es"
-                              ? "— Escanear QR más tarde —"
-                              : "— سأمسح رمز QR داخل المتجر لاحقاً —"}
-                      </option>
-                      {availableStores.map((st) => (
-                        <option key={st.id} value={st.slug}>
-                          {st.name} ({st.city})
-                        </option>
-                      ))}
-                    </select>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setScannedStore(null);
+                              setRegScannerOpen(true);
+                            }}
+                            className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-white border border-[#161514]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#161514]/80 hover:text-[#161514] cursor-pointer"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>
+                              {locale === "fr"
+                                ? "Changer"
+                                : locale === "es"
+                                  ? "Cambiar"
+                                  : "تغيير"}
+                            </span>
+                          </button>
+                        </div>
+
+                        <div className="rounded-xl bg-white/85 border border-[#161514]/10 px-3 py-2 text-xs text-[#161514]/80">
+                          {scannedStore.loyaltyMode === "CASHBACK"
+                            ? scannedStore.cashbackType === "POINTS"
+                              ? locale === "fr"
+                                ? `Programme de points • Seuil d'échange : ${scannedStore.minCashbackRedeem} pts`
+                                : locale === "es"
+                                  ? `Programa de puntos • Mínimo canje: ${scannedStore.minCashbackRedeem} pts`
+                                  : `نظام النقاط • الحد الأدنى للاستبدال: ${scannedStore.minCashbackRedeem} نقطة`
+                              : locale === "fr"
+                                ? "Programme Cashback sur vos achats"
+                                : locale === "es"
+                                  ? "Programa Cashback en tus compras"
+                                  : "برنامج كاش باك على مشترياتك"
+                            : scannedStore.loyaltyMode === "BOTH"
+                              ? locale === "fr"
+                                ? `Récompense : ${scannedStore.rewardName}`
+                                : locale === "es"
+                                  ? `Recompensa: ${scannedStore.rewardName}`
+                                  : `المكافأة: ${scannedStore.rewardName}`
+                              : locale === "fr"
+                                ? `Carte à tampons • Cadeau : ${scannedStore.rewardName}`
+                                : locale === "es"
+                                  ? `Tarjeta de sellos • Regalo: ${scannedStore.rewardName}`
+                                  : `بطاقة الأختام • الهدية: ${scannedStore.rewardName}`}
+                        </div>
+
+                        {scannedStore.loyaltyMode === "BOTH" && (
+                          <div className="space-y-1.5 pt-1">
+                            <p className="text-[11px] font-bold text-[#161514]/75">
+                              {locale === "fr"
+                                ? "Choisissez votre programme :"
+                                : locale === "es"
+                                  ? "Elige tu programa:"
+                                  : "اختر نظام البطاقة:"}
+                            </p>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedLoyaltyType("STAMPS")}
+                                className={`min-h-[42px] rounded-xl px-3 text-xs font-extrabold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+                                  selectedLoyaltyType === "STAMPS"
+                                    ? "bg-[#F85B04] text-white border-[#F85B04] shadow-sm"
+                                    : "bg-white text-[#161514]/80 border-[#161514]/15"
+                                }`}
+                              >
+                                <Gift className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {locale === "fr"
+                                    ? "Tampons"
+                                    : locale === "es"
+                                      ? "Sellos"
+                                      : "الأختام"}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedLoyaltyType("CASHBACK")}
+                                className={`min-h-[42px] rounded-xl px-3 text-xs font-extrabold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+                                  selectedLoyaltyType === "CASHBACK"
+                                    ? "bg-[#F85B04] text-white border-[#F85B04] shadow-sm"
+                                    : "bg-white text-[#161514]/80 border-[#161514]/15"
+                                }`}
+                              >
+                                <Coins className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {scannedStore.cashbackType === "POINTS"
+                                    ? locale === "fr"
+                                      ? "Points"
+                                      : locale === "es"
+                                        ? "Puntos"
+                                        : "النقاط"
+                                    : "Cashback"}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl border border-dashed border-[#F85B04]/40 bg-[#EFEAE4]/40 p-3.5 space-y-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegWithoutQr(false);
+                            setRegError(null);
+                            setRegScannerOpen(true);
+                          }}
+                          className="w-full min-h-[52px] rounded-2xl bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] hover:to-[#E25102] text-white font-extrabold text-sm shadow-md shadow-[#F85B04]/25 flex items-center justify-center gap-2 transition cursor-pointer"
+                        >
+                          <Camera className="w-5 h-5 shrink-0" />
+                          <span>
+                            {locale === "fr"
+                              ? "Ouvrir la caméra pour scanner le QR"
+                              : locale === "es"
+                                ? "Abrir cámara para escanear QR"
+                                : "فتح الكاميرا لمسح QR المتجر"}
+                          </span>
+                        </button>
+
+                        {regWithoutQr ? (
+                          <div className="flex items-center justify-between gap-2 rounded-xl bg-white border border-emerald-200 px-3 py-2 text-[11px] font-bold text-emerald-800">
+                            <span className="flex items-center gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span>
+                                {locale === "fr"
+                                  ? "Portefeuille créé sans QR (vous scannerez plus tard)."
+                                  : locale === "es"
+                                    ? "Cartera lista sin QR (podrás escanear luego)."
+                                    : "تم التجهيز بدون QR — يمكنك مسح أي متجر لاحقاً."}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setRegWithoutQr(false)}
+                              className="text-[#161514]/60 underline shrink-0 cursor-pointer"
+                            >
+                              {locale === "fr" ? "Annuler" : locale === "es" ? "Quitar" : "تراجع"}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRegWithoutQr(true);
+                              setRegError(null);
+                            }}
+                            className="w-full py-1.5 text-center text-[11px] font-bold text-[#161514]/65 hover:text-[#161514] underline underline-offset-2 cursor-pointer"
+                          >
+                            {locale === "fr"
+                              ? "Pas de QR sous la main — créer sans QR pour l'instant"
+                              : locale === "es"
+                                ? "Sin QR ahora — crear sin QR por ahora"
+                                : "ليس أمامي رمز QR الآن — أنشئ المحفظة وسأمسح لاحقاً"}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {regError && (
@@ -914,8 +1008,8 @@ export default function MultiStoreWalletShell({
 
                   <button
                     type="submit"
-                    disabled={regLoading}
-                    className="w-full min-h-[50px] rounded-2xl bg-[#161514] hover:bg-[#2A2826] text-white font-extrabold text-sm shadow-lg disabled:opacity-60 transition cursor-pointer"
+                    disabled={regLoading || (!scannedStore && !regWithoutQr)}
+                    className="w-full min-h-[50px] rounded-2xl bg-[#161514] hover:bg-[#2A2826] text-white font-extrabold text-sm shadow-lg disabled:opacity-45 disabled:cursor-not-allowed transition cursor-pointer"
                   >
                     {regLoading
                       ? locale === "fr"
@@ -961,6 +1055,22 @@ export default function MultiStoreWalletShell({
             </div>
           </section>
         </div>
+
+        <CustomerQrScannerModal
+          isOpen={regScannerOpen}
+          onClose={() => setRegScannerOpen(false)}
+          locale={locale}
+          walletCards={[]}
+          onStampSuccess={handleCardStamped}
+          onStoreDiscovered={(store) => {
+            setScannedStore(store);
+            setSelectedLoyaltyType(
+              store.loyaltyMode === "CASHBACK" ? "CASHBACK" : "STAMPS"
+            );
+            setRegWithoutQr(false);
+            setRegError(null);
+          }}
+        />
       </main>
     );
   }
@@ -992,22 +1102,7 @@ export default function MultiStoreWalletShell({
               </span>
             </div>
 
-            <div className="inline-flex items-center gap-1 rounded-full bg-white p-1 shadow-sm border border-[#161514]/10">
-              {(["ar", "fr", "es"] as Locale[]).map((l) => (
-                <button
-                  key={l}
-                  type="button"
-                  onClick={() => setLocale(l)}
-                  className={`min-h-[30px] px-2.5 rounded-full text-[11px] font-bold uppercase ${
-                    locale === l
-                      ? "bg-[#161514] text-white"
-                      : "text-[#161514]/70"
-                  }`}
-                >
-                  {l}
-                </button>
-              ))}
-            </div>
+            <CustomerLocaleFlagBar locale={locale} onChange={setLocale} compact />
           </div>
 
           <section className="rounded-3xl bg-white p-6 shadow-sm border border-[#161514]/10 text-center space-y-5">

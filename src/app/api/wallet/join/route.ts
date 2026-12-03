@@ -104,7 +104,6 @@ export async function POST(req: NextRequest) {
         where: { phone: session.phone },
         select: {
           name: true,
-          securityPin: true,
           pushSubscription: true,
         },
       }),
@@ -146,10 +145,6 @@ export async function POST(req: NextRequest) {
         });
       }
     }
-
-    const inheritedPin =
-      siblingCards.find((s) => /^\d{4}$/.test(String(s.securityPin || "")))
-        ?.securityPin || crypto.randomInt(1000, 10000).toString();
 
     const inheritedPush =
       siblingCards.find((s) => isValidWebPushJson(s.pushSubscription))
@@ -200,7 +195,6 @@ export async function POST(req: NextRequest) {
           referredByCode: referralInfo.referrerMemberCode,
           walletType: "WEBPASS",
           pushSubscription: inheritedPush,
-          securityPin: inheritedPin,
         },
       });
 

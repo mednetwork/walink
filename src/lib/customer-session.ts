@@ -249,7 +249,6 @@ export interface WalletCardEntry {
     lastVisitAt: string;
     walletType: string;
     pushSubscription: string | null;
-    securityPin: string;
     failedPinAttempts: number;
     pinLockedUntil: string | null;
     createdAt: string;
@@ -489,7 +488,6 @@ export async function loadCustomerWalletPayload(
       lastVisitAt: c.lastVisitAt.toISOString(),
       walletType: c.walletType,
       pushSubscription: c.pushSubscription,
-      securityPin: c.securityPin,
       failedPinAttempts: c.failedPinAttempts,
       pinLockedUntil: c.pinLockedUntil ? c.pinLockedUntil.toISOString() : null,
       createdAt: c.createdAt.toISOString(),

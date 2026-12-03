@@ -31,6 +31,7 @@ import {
   Trash2,
 } from "lucide-react";
 import WalletPassPreview, { getMerchantLucideIcon } from "@/components/WalletPassPreview";
+import { CustomerLocaleFlagBar } from "@/components/CustomerLocaleFlags";
 import CustomerQrScannerModal, {
   SelfStampSuccessPayload,
   WalletCardSummary,
@@ -50,7 +51,11 @@ import { getLocalizedRewardName } from "@/lib/i18n/rewards";
 
 const MERCHANT_PLACEHOLDER = "{merchant}";
 const REWARD_PLACEHOLDER = "{reward}";
-import { detectPhoneLocale } from "@/lib/i18n/context";
+import {
+  CUSTOMER_LOCALE_KEY,
+  CUSTOMER_LOCALE_MANUAL_KEY,
+  resolveClientCustomerLocale,
+} from "@/lib/customer-locale";
 import { getInviteUrl, getJoinUrl } from "@/lib/urls";
 
 interface CustomerData {
@@ -74,7 +79,6 @@ interface CustomerData {
   lastVisitAt: string | Date;
   walletType: string;
   pushSubscription: string | null;
-  securityPin?: string;
   failedPinAttempts?: number;
   pinLockedUntil?: string | null;
   createdAt?: string | Date;
@@ -561,25 +565,8 @@ export default function CustomerPassHubClient({
       }
       return;
     }
-    let initialLocale: Locale = "ar";
+    const initialLocale: Locale = resolveClientCustomerLocale("fr");
     if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const urlLang = params.get("lang") as Locale | null;
-      if (urlLang && (urlLang === "ar" || urlLang === "fr" || urlLang === "es")) {
-        initialLocale = urlLang;
-      } else {
-        const stored = localStorage.getItem("walink_customer_locale") as Locale | null;
-        if (stored && (stored === "ar" || stored === "fr" || stored === "es")) {
-          initialLocale = stored;
-        } else {
-          initialLocale = detectPhoneLocale("fr");
-        }
-      }
-      try {
-        localStorage.setItem("walink_customer_locale", initialLocale);
-      } catch (err) {
-        console.warn("localStorage locale error:", err);
-      }
       document.documentElement.lang = initialLocale;
       document.documentElement.dir = initialLocale === "ar" ? "rtl" : "ltr";
     }
@@ -591,7 +578,8 @@ export default function CustomerPassHubClient({
     walletContext?.onLocaleChange?.(newLocale);
     if (typeof window !== "undefined") {
       try {
-        localStorage.setItem("walink_customer_locale", newLocale);
+        localStorage.setItem(CUSTOMER_LOCALE_KEY, newLocale);
+        localStorage.setItem(CUSTOMER_LOCALE_MANUAL_KEY, "1");
         document.documentElement.lang = newLocale;
         document.documentElement.dir = newLocale === "ar" ? "rtl" : "ltr";
         const url = new URL(window.location.href);
@@ -1942,39 +1930,8 @@ export default function CustomerPassHubClient({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {/* Corner Language Selector Pill (Matched to Walink Warm Editorial Identity) */}
-            <div className="flex items-center gap-1 bg-[#EFEAE4] border border-[#161514]/10 rounded-full p-0.5 text-[11px] font-bold">
-              <button
-                type="button"
-                onClick={() => changeLocale("ar")}
-                className={`px-2.5 py-0.5 rounded-full transition ${locale === "ar"
-                  ? "bg-[#F85B04] text-white shadow-sm"
-                  : "text-[#161514]/65 hover:text-[#161514]"
-                  }`}
-              >
-                عربي
-              </button>
-              <button
-                type="button"
-                onClick={() => changeLocale("fr")}
-                className={`px-2 py-0.5 rounded-full transition ${locale === "fr"
-                  ? "bg-[#F85B04] text-white shadow-sm"
-                  : "text-[#161514]/65 hover:text-[#161514]"
-                  }`}
-              >
-                FR
-              </button>
-              <button
-                type="button"
-                onClick={() => changeLocale("es")}
-                className={`px-2 py-0.5 rounded-full transition ${locale === "es"
-                  ? "bg-[#F85B04] text-white shadow-sm"
-                  : "text-[#161514]/65 hover:text-[#161514]"
-                  }`}
-              >
-                ES
-              </button>
-            </div>
+            {/* Corner Flag Language Selector Pill (Matched to Walink Warm Editorial Identity) */}
+            <CustomerLocaleFlagBar locale={locale} onChange={changeLocale} compact />
           </div>
         </div>
 

@@ -12,22 +12,6 @@ import { isValidMoroccanPhone, normalizeMoroccanPhone } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-const WEAK_PINS = new Set([
-  "0000",
-  "1111",
-  "2222",
-  "3333",
-  "4444",
-  "5555",
-  "6666",
-  "7777",
-  "8888",
-  "9999",
-  "1234",
-  "4321",
-  "2580",
-]);
-
 function getClientIp(req: NextRequest): string {
   const fwd = req.headers.get("x-forwarded-for");
   if (fwd) {
@@ -51,7 +35,6 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as {
       name?: string;
       phone?: string;
-      pin?: string;
       storeSlug?: string;
       loyaltyType?: string;
       lang?: string;
@@ -88,36 +71,6 @@ export async function POST(req: NextRequest) {
         },
         { status: 400 }
       );
-    }
-
-    const rawPin = typeof body.pin === "string" ? body.pin.trim() : "";
-    if (rawPin.length > 0) {
-      if (!/^\d{4}$/.test(rawPin)) {
-        return NextResponse.json(
-          {
-            error:
-              lang === "fr"
-                ? "Le code PIN doit contenir exactement 4 chiffres"
-                : lang === "es"
-                  ? "El PIN debe contener exactamente 4 dígitos"
-                  : "الرمز السري يجب أن يتكون من 4 أرقام حصراً",
-          },
-          { status: 400 }
-        );
-      }
-      if (WEAK_PINS.has(rawPin)) {
-        return NextResponse.json(
-          {
-            error:
-              lang === "fr"
-                ? "Choisissez un code PIN plus sécurisé (évitez 0000, 1234, etc.)"
-                : lang === "es"
-                  ? "Elige un PIN más seguro (evita 0000, 1234, etc.)"
-                  : "يرجى اختيار رمز سري أقوى (تجنب 0000 أو 1111 أو 1234)",
-          },
-          { status: 400 }
-        );
-      }
     }
 
     // Prevent takeover: reject phones already owning a CustomerIdentity or Customer card
@@ -192,7 +145,6 @@ export async function POST(req: NextRequest) {
       const createdCard = await prisma.$transaction(async (tx) => {
         const memberCode = await generateUniqueMemberCode(merchant.id, tx);
         const passSerial = crypto.randomUUID();
-        const pinToSave = rawPin || memberCode;
 
         const customer = await tx.customer.create({
           data: {
@@ -201,7 +153,6 @@ export async function POST(req: NextRequest) {
             phone: normalizedPhone,
             memberCode,
             passSerial,
-            securityPin: pinToSave,
             failedPinAttempts: 0,
             loyaltyType: effectiveLoyaltyType,
             stamps: 0,

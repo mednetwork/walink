@@ -130,7 +130,6 @@ export async function POST(
       phone: string;
       memberCode: string;
       passSerial: string;
-      securityPin: string;
       loyaltyType: string;
       stamps: number;
       cashbackBalance: number;
@@ -166,7 +165,6 @@ export async function POST(
         phone: candidate.phone,
         memberCode,
         passSerial,
-        securityPin: memberCode,
         loyaltyType: isCashback ? "CASHBACK" : "STAMPS",
         stamps: isCashback ? 0 : 1,
         cashbackBalance: welcomeBonus,

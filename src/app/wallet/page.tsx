@@ -1,9 +1,14 @@
 import React from "react";
 import { Metadata } from "next";
+import { headers } from "next/headers";
 import {
   loadCustomerWalletPayload,
   readCustomerSessionFromCookies,
 } from "@/lib/customer-session";
+import {
+  isSupportedCustomerLocale,
+  resolveDeviceLocaleFromString,
+} from "@/lib/customer-locale";
 import MultiStoreWalletShell from "@/components/MultiStoreWalletShell";
 
 export const dynamic = "force-dynamic";
@@ -25,8 +30,13 @@ export const metadata: Metadata = {
 export default async function UnifiedWalletPage({
   searchParams,
 }: {
-  searchParams?: { store?: string };
+  searchParams?: { store?: string; lang?: string };
 }) {
+  const headerList = headers();
+  const initialLocale = isSupportedCustomerLocale(searchParams?.lang)
+    ? searchParams.lang
+    : resolveDeviceLocaleFromString(headerList.get("accept-language"));
+
   const session = await readCustomerSessionFromCookies();
 
   if (!session?.phone) {
@@ -35,6 +45,7 @@ export default async function UnifiedWalletPage({
         initialIdentity={null}
         initialCards={[]}
         needsUnlock={true}
+        initialLocale={initialLocale}
       />
     );
   }
@@ -49,6 +60,7 @@ export default async function UnifiedWalletPage({
         initialIdentity={null}
         initialCards={[]}
         needsUnlock={true}
+        initialLocale={initialLocale}
       />
     );
   }
@@ -59,6 +71,7 @@ export default async function UnifiedWalletPage({
       initialCards={wallet.cards}
       initialActiveSerial={searchParams?.store ?? null}
       needsUnlock={false}
+      initialLocale={initialLocale}
     />
   );
 }

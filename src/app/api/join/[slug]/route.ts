@@ -53,7 +53,6 @@ export async function POST(
       name,
       phone,
       loyaltyType: requestedLoyaltyType,
-      securityPin,
       dailyCode,
       lang: rawLang,
     } = body;
@@ -141,7 +140,6 @@ export async function POST(
         phone: true,
         loyaltyType: true,
         memberCode: true,
-        securityPin: true,
         failedPinAttempts: true,
         pinLockedUntil: true,
         passSerial: true,
@@ -191,9 +189,7 @@ export async function POST(
       const providedCode =
         typeof dailyCode === "string" && dailyCode.trim()
           ? dailyCode.trim()
-          : typeof securityPin === "string"
-            ? securityPin.trim()
-            : "";
+          : "";
 
       if (providedCode.length > 0) {
         const recoverRate = checkJoinLookupRateLimit(
@@ -380,7 +376,6 @@ export async function POST(
 
     let effectiveName = typeof name === "string" ? name.trim() : "";
     let inheritedPush: string | null = null;
-    let inheritedPin: string | null = null;
 
     if (walletSession?.phone === normalizedPhone) {
       const [identityRow, siblingCards] = await Promise.all([
@@ -390,7 +385,7 @@ export async function POST(
         }),
         prisma.customer.findMany({
           where: { phone: normalizedPhone },
-          select: { name: true, securityPin: true, pushSubscription: true },
+          select: { name: true, pushSubscription: true },
         }),
       ]);
       if (!effectiveName) {
@@ -399,9 +394,6 @@ export async function POST(
           siblingCards.find((s) => s.name && s.name !== "زبون")?.name ||
           "زبون";
       }
-      inheritedPin =
-        siblingCards.find((s) => /^\d{4}$/.test(String(s.securityPin || "")))
-          ?.securityPin || null;
       inheritedPush =
         siblingCards.find(
           (s) => s.pushSubscription && s.pushSubscription !== "browser-active"
@@ -493,14 +485,6 @@ export async function POST(
     const isCashback = effectiveLoyaltyType === "CASHBACK";
     const isReferred = Boolean(referrerCustomer);
 
-    // Determine custom security PIN, inherited PIN, or default to 4-digit memberCode
-    const customPin =
-      securityPin &&
-      typeof securityPin === "string" &&
-      /^\d{4}$/.test(securityPin.trim())
-        ? securityPin.trim()
-        : inheritedPin || memberCode;
-
     // All self-registered cards start unactivated (0 balance / 0 stamps) until first store activation.
     const initialStamps = 0;
     const initialCashback = 0;
@@ -513,7 +497,6 @@ export async function POST(
           name: effectiveName,
           phone: normalizedPhone,
           memberCode,
-          securityPin: customPin,
           failedPinAttempts: 0,
           loyaltyType: effectiveLoyaltyType,
           stamps: initialStamps,

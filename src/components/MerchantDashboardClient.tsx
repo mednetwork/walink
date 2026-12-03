@@ -209,7 +209,6 @@ interface CustomerData {
   totalVisits: number;
   rewardsRedeemed: number;
   lastVisitAt: string | Date;
-  securityPin?: string;
   failedPinAttempts?: number;
   pinLockedUntil?: string | null;
   isActivated?: boolean;
@@ -480,8 +479,7 @@ export default function MerchantDashboardClient({
               Math.abs(Number(cur.cashbackBalance || 0) - Number(inc.cashbackBalance || 0)) >= 0.01 ||
               cur.totalVisits !== inc.totalVisits ||
               cur.rewardsRedeemed !== inc.rewardsRedeemed ||
-              cur.isActivated !== inc.isActivated ||
-              cur.securityPin !== inc.securityPin
+              cur.isActivated !== inc.isActivated
             ) {
               hasDataChanged = true;
               break;

@@ -291,7 +291,6 @@ export default async function MerchantDashboardPage({ params }: MerchantPageProp
         totalVisits: c.totalVisits,
         rewardsRedeemed: c.rewardsRedeemed,
         isActivated: c.isActivated ?? true,
-        securityPin: c.securityPin || c.memberCode,
         failedPinAttempts: c.failedPinAttempts || 0,
         pinLockedUntil: c.pinLockedUntil ? c.pinLockedUntil.toISOString() : null,
         lastVisitAt: c.lastVisitAt.toISOString(),

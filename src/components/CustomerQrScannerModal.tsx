@@ -19,6 +19,7 @@ import { Locale } from "@/lib/i18n/translations";
 import { parseWalinkQrValue } from "@/lib/qr-parse";
 import { soundEngine } from "@/lib/sound";
 import type { WalletCardEntry } from "@/lib/customer-session";
+import type { PublicWalletStoreSummary } from "@/app/api/wallet/stores/route";
 
 interface BarcodeDetectorResult {
   rawValue: string;
@@ -103,6 +104,7 @@ interface CustomerQrScannerModalProps {
   onStampSuccess: (payload: SelfStampSuccessPayload) => void;
   onWalletCardAdded?: (card: WalletCardEntry) => void;
   onSelectExistingCard?: (passSerial: string) => void;
+  onStoreDiscovered?: (store: PublicWalletStoreSummary) => void;
 }
 
 type ModalPhase = "SCANNING" | "ADDING" | "CHOOSE_LOYALTY" | "ENTER_CODE" | "RESULT";
@@ -117,6 +119,7 @@ export default function CustomerQrScannerModal({
   onStampSuccess,
   onWalletCardAdded,
   onSelectExistingCard,
+  onStoreDiscovered,
 }: CustomerQrScannerModalProps) {
   const isRTL = locale === "ar";
   const hasAnyCard = Boolean(customer || walletCards.length > 0);
@@ -191,6 +194,59 @@ export default function CustomerQrScannerModal({
     scanLockRef.current = false;
     onClose();
   }, [stopCamera, onClose]);
+
+  const executeStoreDiscovery = useCallback(
+    async (queryParams: { slug?: string; standCode?: string }) => {
+      stopCamera();
+      setScanError(null);
+      setPhase("ADDING");
+      try {
+        const qs = queryParams.standCode
+          ? `standCode=${encodeURIComponent(queryParams.standCode)}`
+          : `slug=${encodeURIComponent(queryParams.slug || "")}`;
+        const res = await fetch(`/api/wallet/stores?${qs}`, {
+          signal: AbortSignal.timeout(8000),
+        });
+        const data = (await res.json()) as {
+          store?: PublicWalletStoreSummary;
+          error?: string;
+        };
+
+        if (!res.ok || !data.store) {
+          soundEngine.playAlert();
+          setOutcome({
+            kind: "ERROR",
+            message:
+              data.error ||
+              (locale === "fr"
+                ? "Commerce introuvable ou inactif."
+                : locale === "es"
+                  ? "Tienda no encontrada o inactiva."
+                  : "لم يتم العثور على المتجر أو أنه غير مفعل."),
+          });
+          setPhase("RESULT");
+          return;
+        }
+
+        soundEngine.playStampChime();
+        onStoreDiscovered?.(data.store);
+        handleClose();
+      } catch {
+        soundEngine.playAlert();
+        setOutcome({
+          kind: "ERROR",
+          message:
+            locale === "fr"
+              ? "Erreur réseau, veuillez réessayer."
+              : locale === "es"
+                ? "Error de red, inténtalo de nuevo."
+                : "تعذر الاتصال بالخادم، حاول مجدداً.",
+        });
+        setPhase("RESULT");
+      }
+    },
+    [handleClose, locale, onStoreDiscovered, stopCamera]
+  );
 
   const executeWalletJoin = useCallback(
     async (
@@ -358,6 +414,15 @@ export default function CustomerQrScannerModal({
         navigator.vibrate([40, 60, 40]);
       }
 
+      if (onStoreDiscovered) {
+        if (parsed.kind === "STAND") {
+          void executeStoreDiscovery({ standCode: parsed.code });
+        } else {
+          void executeStoreDiscovery({ slug: parsed.slug });
+        }
+        return;
+      }
+
       if (parsed.kind === "STAND") {
         void executeWalletJoin({ standCode: parsed.code }, trimmed);
         return;
@@ -427,10 +492,12 @@ export default function CustomerQrScannerModal({
     },
     [
       customer,
+      executeStoreDiscovery,
       executeWalletJoin,
       locale,
       merchant,
       onSelectExistingCard,
+      onStoreDiscovered,
       stopCamera,
       walletCards,
     ]
@@ -850,11 +917,17 @@ export default function CustomerQrScannerModal({
               <p className="text-[11px] text-[#161514]/65">
                 {targetCard?.merchantName ||
                   merchant?.name ||
-                  (locale === "fr"
-                    ? "Portefeuille multi-enseignes"
-                    : locale === "es"
-                      ? "Cartera multitienda"
-                      : "بطاقاتي • كل المتاجر")}
+                  (onStoreDiscovered
+                    ? locale === "fr"
+                      ? "Identifier la boutique"
+                      : locale === "es"
+                        ? "Identificar tienda"
+                        : "التعرف على المتجر للتسجيل"
+                    : locale === "fr"
+                      ? "Portefeuille multi-enseignes"
+                      : locale === "es"
+                        ? "Cartera multitienda"
+                        : "بطاقاتي • كل المتاجر")}
               </p>
             </div>
           </div>
@@ -1286,11 +1359,17 @@ export default function CustomerQrScannerModal({
                   onClick={handleClose}
                   className="flex-1 min-h-[48px] py-3 px-5 rounded-full bg-[#161514] text-white text-xs font-bold cursor-pointer"
                 >
-                  {locale === "fr"
-                    ? "Retour à ma carte"
-                    : locale === "es"
-                      ? "Volver a mi tarjeta"
-                      : "العودة إلى بطاقتي"}
+                  {onStoreDiscovered
+                    ? locale === "fr"
+                      ? "Fermer"
+                      : locale === "es"
+                        ? "Cerrar"
+                        : "إغلاق"
+                    : locale === "fr"
+                      ? "Retour à ma carte"
+                      : locale === "es"
+                        ? "Volver a mi tarjeta"
+                        : "العودة إلى بطاقتي"}
                 </button>
               </div>
             </div>
