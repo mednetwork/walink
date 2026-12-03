@@ -14,6 +14,10 @@ import {
   getEffectiveCashbackRate,
   normalizeCashbackType,
 } from "@/lib/cashback";
+import {
+  isRealExternalUrl,
+  sanitizeSafeExternalHref,
+} from "@/lib/social-links";
 
 export interface AppleWalletConfig {
   isConfigured: boolean;
@@ -78,6 +82,9 @@ export interface MerchantPassData {
   googleMapsUrl?: string | null;
   menuUrl?: string | null;
   instagramUrl?: string | null;
+  facebookUrl?: string | null;
+  tiktokUrl?: string | null;
+  whatsappUrl?: string | null;
   termsText?: string | null;
 }
 
@@ -888,19 +895,56 @@ export async function generateApplePass(
     value: `https://wjoin.walink.ma/join/${merchant.slug}?ref=${customer.memberCode}`,
   });
 
-  if (merchant.menuUrl) {
+  const safeMenuUrl = isRealExternalUrl(merchant.menuUrl)
+    ? sanitizeSafeExternalHref(merchant.menuUrl)
+    : null;
+  if (safeMenuUrl) {
     pass.backFields.push({
       key: "digital_menu",
       label: "Menu",
-      value: merchant.menuUrl,
+      value: safeMenuUrl,
     });
   }
 
-  if (merchant.instagramUrl) {
+  const safeWhatsappUrl = sanitizeSafeExternalHref(merchant.whatsappUrl);
+  if (safeWhatsappUrl) {
+    pass.backFields.push({
+      key: "whatsapp",
+      label: "WhatsApp",
+      value: safeWhatsappUrl,
+    });
+  }
+
+  const safeInstagramUrl = isRealExternalUrl(merchant.instagramUrl)
+    ? sanitizeSafeExternalHref(merchant.instagramUrl)
+    : null;
+  if (safeInstagramUrl) {
     pass.backFields.push({
       key: "instagram",
       label: "Instagram",
-      value: merchant.instagramUrl,
+      value: safeInstagramUrl,
+    });
+  }
+
+  const safeFacebookUrl = isRealExternalUrl(merchant.facebookUrl)
+    ? sanitizeSafeExternalHref(merchant.facebookUrl)
+    : null;
+  if (safeFacebookUrl) {
+    pass.backFields.push({
+      key: "facebook",
+      label: "Facebook",
+      value: safeFacebookUrl,
+    });
+  }
+
+  const safeTiktokUrl = isRealExternalUrl(merchant.tiktokUrl)
+    ? sanitizeSafeExternalHref(merchant.tiktokUrl)
+    : null;
+  if (safeTiktokUrl) {
+    pass.backFields.push({
+      key: "tiktok",
+      label: "TikTok",
+      value: safeTiktokUrl,
     });
   }
 

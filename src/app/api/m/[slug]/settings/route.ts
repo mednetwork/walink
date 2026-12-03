@@ -10,6 +10,10 @@ import {
   normalizeCashbackType,
   normalizePointsConversion,
 } from "@/lib/cashback";
+import {
+  normalizeSocialUrl,
+  normalizeWhatsAppUrl,
+} from "@/lib/social-links";
 
 export async function PATCH(
   req: NextRequest,
@@ -98,12 +102,69 @@ export async function PATCH(
       updateData.radarZones = body.radarZones;
     }
 
-    if (body.menuUrl !== undefined) {
-      updateData.menuUrl = body.menuUrl ? String(body.menuUrl).trim() : null;
+    const socialFields: Array<{
+      key: "menuUrl" | "instagramUrl" | "facebookUrl" | "tiktokUrl";
+      platform: "menu" | "instagram" | "facebook" | "tiktok";
+      labels: { ar: string; fr: string; es: string };
+    }> = [
+      {
+        key: "menuUrl",
+        platform: "menu",
+        labels: { ar: "الموقع / المنيو", fr: "Menu / Site web", es: "Menú / Web" },
+      },
+      {
+        key: "instagramUrl",
+        platform: "instagram",
+        labels: { ar: "إنستغرام", fr: "Instagram", es: "Instagram" },
+      },
+      {
+        key: "facebookUrl",
+        platform: "facebook",
+        labels: { ar: "فيسبوك", fr: "Facebook", es: "Facebook" },
+      },
+      {
+        key: "tiktokUrl",
+        platform: "tiktok",
+        labels: { ar: "تيك توك", fr: "TikTok", es: "TikTok" },
+      },
+    ];
+
+    for (const field of socialFields) {
+      if (field.key in body && body[field.key] !== undefined) {
+        const res = normalizeSocialUrl(body[field.key], field.platform);
+        if (!res.ok) {
+          return NextResponse.json(
+            {
+              error:
+                lang === "fr"
+                  ? `Lien invalide pour ${field.labels.fr}. Utilisez une URL https:// valide.`
+                  : lang === "es"
+                    ? `Enlace no válido para ${field.labels.es}. Usa una URL https:// válida.`
+                    : `رابط غير صالح في حقل ${field.labels.ar}. يرجى إدخال رابط صحيح يبدأ بـ https://`,
+            },
+            { status: 400 }
+          );
+        }
+        updateData[field.key] = res.value;
+      }
     }
 
-    if (body.instagramUrl !== undefined) {
-      updateData.instagramUrl = body.instagramUrl ? String(body.instagramUrl).trim() : null;
+    if ("whatsappUrl" in body && body.whatsappUrl !== undefined) {
+      const waRes = normalizeWhatsAppUrl(body.whatsappUrl);
+      if (!waRes.ok) {
+        return NextResponse.json(
+          {
+            error:
+              lang === "fr"
+                ? "Numéro ou lien WhatsApp invalide."
+                : lang === "es"
+                  ? "Número o enlace de WhatsApp no válido."
+                  : "رقم أو رابط الواتساب غير صالح.",
+          },
+          { status: 400 }
+        );
+      }
+      updateData.whatsappUrl = waRes.value;
     }
 
     if (body.termsText !== undefined && typeof body.termsText === "string") {
@@ -372,6 +433,9 @@ export async function PATCH(
         radarZones: true,
         menuUrl: true,
         instagramUrl: true,
+        facebookUrl: true,
+        tiktokUrl: true,
+        whatsappUrl: true,
         termsText: true,
         vipVisitsThreshold: true,
         vipCashbackBonus: true,

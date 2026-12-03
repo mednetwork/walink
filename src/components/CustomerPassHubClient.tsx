@@ -29,6 +29,7 @@ import {
   Plus,
   LogOut,
   Trash2,
+  Globe,
 } from "lucide-react";
 import WalletPassPreview, { getMerchantLucideIcon } from "@/components/WalletPassPreview";
 import { CustomerLocaleFlagBar } from "@/components/CustomerLocaleFlags";
@@ -48,6 +49,7 @@ import {
 import { soundEngine } from "@/lib/sound";
 import { Locale, translations, TranslationDictionary } from "@/lib/i18n/translations";
 import { getLocalizedRewardName } from "@/lib/i18n/rewards";
+import { isRealExternalUrl, sanitizeSafeExternalHref } from "@/lib/social-links";
 
 const MERCHANT_PLACEHOLDER = "{merchant}";
 const REWARD_PLACEHOLDER = "{reward}";
@@ -114,6 +116,9 @@ interface MerchantData {
   radarZones?: string;
   menuUrl?: string | null;
   instagramUrl?: string | null;
+  facebookUrl?: string | null;
+  tiktokUrl?: string | null;
+  whatsappUrl?: string | null;
   termsText?: string;
   plan?: string;
   autoReview: boolean;
@@ -542,7 +547,7 @@ export default function CustomerPassHubClient({
   useEffect(() => {
     customerRef.current = customer;
   }, [customer]);
-  const [merchant] = useState<MerchantData>(initialMerchant);
+  const [merchant, setMerchant] = useState<MerchantData>(initialMerchant);
   const [transactions, setTransactions] =
     useState<TransactionData[]>(initialTransactions);
   const [latestCampaign, setLatestCampaign] =
@@ -1644,6 +1649,40 @@ export default function CustomerPassHubClient({
             setCustomer(data.customer);
           }
 
+          if (data.merchant) {
+            setMerchant((prev) => {
+              const incoming = data.merchant as Partial<MerchantData>;
+              const nextMenu = incoming.menuUrl ?? prev.menuUrl;
+              const nextIg = incoming.instagramUrl ?? prev.instagramUrl;
+              const nextFb = incoming.facebookUrl ?? prev.facebookUrl;
+              const nextTt = incoming.tiktokUrl ?? prev.tiktokUrl;
+              const nextWa = incoming.whatsappUrl ?? prev.whatsappUrl;
+              const nextMaps = incoming.googleMapsUrl ?? prev.googleMapsUrl;
+              const nextTerms = incoming.termsText ?? prev.termsText;
+              if (
+                nextMenu === prev.menuUrl &&
+                nextIg === prev.instagramUrl &&
+                nextFb === prev.facebookUrl &&
+                nextTt === prev.tiktokUrl &&
+                nextWa === prev.whatsappUrl &&
+                nextMaps === prev.googleMapsUrl &&
+                nextTerms === prev.termsText
+              ) {
+                return prev;
+              }
+              return {
+                ...prev,
+                menuUrl: nextMenu,
+                instagramUrl: nextIg,
+                facebookUrl: nextFb,
+                tiktokUrl: nextTt,
+                whatsappUrl: nextWa,
+                googleMapsUrl: nextMaps,
+                termsText: nextTerms,
+              };
+            });
+          }
+
           if (data.transactions && Array.isArray(data.transactions) && data.transactions.length > 0) {
             const incomingLatestId = data.transactions[0].id;
             setTransactions((currentTx) => {
@@ -2273,62 +2312,167 @@ export default function CustomerPassHubClient({
         </div>
 
         {/* Back-of-Pass Smart Interactive Tiles */}
-        <div className={`p-4 rounded-2xl bg-white border border-[#161514]/10 space-y-3 shadow-sm ${isRTL ? "text-right" : "text-left"}`}>
-          <div className="flex items-center gap-2 text-[#161514] font-bold text-xs">
-            <Compass className="w-4 h-4 text-[#DA5004]" />
-            <span>{t.walletEnterprise.backPass.flipPass}</span>
-          </div>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            {merchant.menuUrl && (
-              <a
-                href={merchant.menuUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-2.5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/10 flex items-center gap-2 transition text-[#161514] font-medium"
-              >
-                <span>{t.walletEnterprise.backPass.menu}</span>
-                <ExternalLink className="w-3 h-3 text-[#161514]/65 ms-auto" />
-              </a>
-            )}
-            {merchant.phone && (
-              <a
-                href={`https://wa.me/${merchant.phone.replace(/\D/g, "")}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-2.5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/10 flex items-center gap-2 transition text-[#161514] font-medium"
-              >
-                <span>{t.walletEnterprise.backPass.whatsapp}</span>
-                <ExternalLink className="w-3 h-3 text-[#161514]/65 ms-auto" />
-              </a>
-            )}
-            {merchant.instagramUrl && (
-              <a
-                href={merchant.instagramUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-2.5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/10 flex items-center gap-2 transition text-[#161514] font-medium"
-              >
-                <span>{t.walletEnterprise.backPass.instagram}</span>
-                <ExternalLink className="w-3 h-3 text-[#161514]/65 ms-auto" />
-              </a>
-            )}
-            <a
-              href={merchant.googleMapsUrl || `https://maps.google.com/?q=${merchant.latitude || 33.5731},${merchant.longitude || -7.5898}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="p-2.5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/10 flex items-center gap-2 transition text-[#161514] font-medium"
+        {(() => {
+          const safeMenuUrl = isRealExternalUrl(merchant.menuUrl)
+            ? sanitizeSafeExternalHref(merchant.menuUrl)
+            : null;
+          const safeWhatsappUrl = sanitizeSafeExternalHref(merchant.whatsappUrl);
+          const safeInstagramUrl = isRealExternalUrl(merchant.instagramUrl)
+            ? sanitizeSafeExternalHref(merchant.instagramUrl)
+            : null;
+          const safeFacebookUrl = isRealExternalUrl(merchant.facebookUrl)
+            ? sanitizeSafeExternalHref(merchant.facebookUrl)
+            : null;
+          const safeTiktokUrl = isRealExternalUrl(merchant.tiktokUrl)
+            ? sanitizeSafeExternalHref(merchant.tiktokUrl)
+            : null;
+          const safeMapsUrl =
+            sanitizeSafeExternalHref(merchant.googleMapsUrl) ||
+            (merchant.latitude && merchant.longitude
+              ? `https://maps.google.com/?q=${merchant.latitude},${merchant.longitude}`
+              : null);
+          const hasTerms = Boolean(merchant.termsText?.trim());
+
+          const hasAnyInfoOrLink = Boolean(
+            safeMenuUrl ||
+              safeWhatsappUrl ||
+              safeInstagramUrl ||
+              safeFacebookUrl ||
+              safeTiktokUrl ||
+              safeMapsUrl ||
+              hasTerms
+          );
+
+          if (!hasAnyInfoOrLink) {
+            return null;
+          }
+
+          return (
+            <div
+              className={`p-4 rounded-2xl bg-white border border-[#161514]/10 space-y-3 shadow-sm ${
+                isRTL ? "text-right" : "text-left"
+              }`}
             >
-              <span>{t.walletEnterprise.backPass.directions}</span>
-              <ExternalLink className="w-3 h-3 text-[#161514]/65 ms-auto" />
-            </a>
-          </div>
-          {merchant.termsText && (
-            <div className="pt-2 text-[11px] text-[#161514]/65 leading-relaxed border-t border-[#161514]/10">
-              <span className="font-semibold text-[#161514] block mb-0.5">{t.walletEnterprise.backPass.terms}:</span>
-              {merchant.termsText}
+              <div className="flex items-center gap-2 text-[#161514] font-bold text-xs">
+                <Compass className="w-4 h-4 text-[#DA5004]" />
+                <span>{t.walletEnterprise.backPass.flipPass}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                {safeWhatsappUrl && (
+                  <a
+                    href={safeWhatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] p-2.5 rounded-xl bg-[#25D366]/10 hover:bg-[#25D366]/15 border border-[#25D366]/30 flex items-center gap-2 transition text-[#116E5E] font-semibold"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      className="w-4 h-4 shrink-0 fill-current text-[#128C7E]"
+                    >
+                      <path d="M12.04 2C6.51 2 2 6.51 2 12.04c0 1.77.46 3.5 1.34 5.02L2 22l5.08-1.33a9.98 9.98 0 0 0 4.96 1.31h.01c5.53 0 10.04-4.51 10.04-10.04C22.09 6.51 17.57 2 12.04 2Zm5.84 14.23c-.25.7-1.45 1.34-2.01 1.41-.51.06-1.15.09-1.85-.14-.43-.14-.98-.32-1.69-.63-2.97-1.28-4.9-4.29-5.05-4.49-.15-.2-1.21-1.61-1.21-3.07 0-1.46.76-2.18 1.03-2.48.27-.29.59-.37.79-.37.2 0 .39.01.56.01.18 0 .42-.07.66.5.25.59.84 2.05.91 2.2.07.15.12.32.02.52-.1.2-.15.32-.3.5-.15.17-.31.38-.44.51-.15.15-.3.31-.13.61.17.29.77 1.27 1.65 2.06 1.13 1.01 2.09 1.32 2.38 1.47.3.15.47.12.64-.07.18-.2.74-.86.94-1.16.2-.29.39-.25.67-.15.27.1 1.74.82 2.04.97.3.15.49.22.56.34.07.12.07.7-.18 1.4Z" />
+                    </svg>
+                    <span className="truncate">{t.walletEnterprise.backPass.whatsapp}</span>
+                    <ExternalLink className="w-3 h-3 opacity-65 ms-auto shrink-0" />
+                  </a>
+                )}
+                {safeInstagramUrl && (
+                  <a
+                    href={safeInstagramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] p-2.5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/10 flex items-center gap-2 transition text-[#161514] font-semibold"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      className="w-4 h-4 shrink-0 text-[#E1306C]"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+                      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                      <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+                    </svg>
+                    <span className="truncate">{t.walletEnterprise.backPass.instagram}</span>
+                    <ExternalLink className="w-3 h-3 text-[#161514]/65 ms-auto shrink-0" />
+                  </a>
+                )}
+                {safeFacebookUrl && (
+                  <a
+                    href={safeFacebookUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] p-2.5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/10 flex items-center gap-2 transition text-[#161514] font-semibold"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      className="w-4 h-4 shrink-0 fill-current text-[#1877F2]"
+                    >
+                      <path d="M13.5 22v-8h2.7l.4-3.1h-3.1V8.9c0-.9.3-1.5 1.6-1.5h1.7V4.6c-.3 0-1.3-.1-2.4-.1-2.4 0-4 1.4-4 4.1v2.3H7.7V14h2.7v8h3.1Z" />
+                    </svg>
+                    <span className="truncate">{t.walletEnterprise.backPass.facebook}</span>
+                    <ExternalLink className="w-3 h-3 text-[#161514]/65 ms-auto shrink-0" />
+                  </a>
+                )}
+                {safeTiktokUrl && (
+                  <a
+                    href={safeTiktokUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] p-2.5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/10 flex items-center gap-2 transition text-[#161514] font-semibold"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      className="w-4 h-4 shrink-0 fill-current text-[#161514]"
+                    >
+                      <path d="M16.6 5.82s.51.5 0 0A4.28 4.28 0 0 1 15.54 3h-3.09v12.4a2.59 2.59 0 0 1-2.59 2.5c-1.42 0-2.6-1.16-2.6-2.6 0-1.72 1.66-3.01 3.37-2.48V9.66c-3.45-.46-6.47 2.22-6.47 5.64 0 3.33 2.76 5.7 5.69 5.7 3.14 0 5.69-2.55 5.69-5.7V9.01a7.35 7.35 0 0 0 4.3 1.38V7.3s-1.88.09-3.24-1.48Z" />
+                    </svg>
+                    <span className="truncate">{t.walletEnterprise.backPass.tiktok}</span>
+                    <ExternalLink className="w-3 h-3 text-[#161514]/65 ms-auto shrink-0" />
+                  </a>
+                )}
+                {safeMenuUrl && (
+                  <a
+                    href={safeMenuUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] p-2.5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/10 flex items-center gap-2 transition text-[#161514] font-semibold"
+                  >
+                    <Globe className="w-4 h-4 text-[#F85B04] shrink-0" />
+                    <span className="truncate">{t.walletEnterprise.backPass.menu}</span>
+                    <ExternalLink className="w-3 h-3 text-[#161514]/65 ms-auto shrink-0" />
+                  </a>
+                )}
+                {safeMapsUrl && (
+                  <a
+                    href={safeMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] p-2.5 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/10 flex items-center gap-2 transition text-[#161514] font-semibold"
+                  >
+                    <MapPin className="w-4 h-4 text-[#F85B04] shrink-0" />
+                    <span className="truncate">{t.walletEnterprise.backPass.directions}</span>
+                    <ExternalLink className="w-3 h-3 text-[#161514]/65 ms-auto shrink-0" />
+                  </a>
+                )}
+              </div>
+              {hasTerms && (
+                <div className="pt-2 text-[11px] text-[#161514]/65 leading-relaxed border-t border-[#161514]/10">
+                  <span className="font-semibold text-[#161514] block mb-0.5">
+                    {t.walletEnterprise.backPass.terms}:
+                  </span>
+                  {merchant.termsText}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          );
+        })()}
 
         {/* Pass Details & Recent Activity Drawer */}
         <div

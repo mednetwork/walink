@@ -275,6 +275,11 @@ interface MerchantDashboardClientProps {
     longitude?: number;
     googleMapsUrl?: string;
     radarMessage?: string;
+    menuUrl?: string;
+    instagramUrl?: string;
+    facebookUrl?: string;
+    tiktokUrl?: string;
+    whatsappUrl?: string;
     phone?: string;
     promoTemplates?: string;
     branches?: string;
@@ -525,6 +530,11 @@ export default function MerchantDashboardClient({
           const nextMapsUrl = data.merchant.googleMapsUrl || "";
           const nextRadarMsg =
             data.merchant.radarMessage || "";
+          const nextMenuUrl = data.merchant.menuUrl || "";
+          const nextInstagramUrl = data.merchant.instagramUrl || "";
+          const nextFacebookUrl = data.merchant.facebookUrl || "";
+          const nextTiktokUrl = data.merchant.tiktokUrl || "";
+          const nextWhatsappUrl = data.merchant.whatsappUrl || "";
 
           setMerchant((prev) => ({
             ...prev,
@@ -538,6 +548,11 @@ export default function MerchantDashboardClient({
             longitude: nextLng,
             googleMapsUrl: nextMapsUrl,
             radarMessage: nextRadarMsg,
+            menuUrl: nextMenuUrl,
+            instagramUrl: nextInstagramUrl,
+            facebookUrl: nextFacebookUrl,
+            tiktokUrl: nextTiktokUrl,
+            whatsappUrl: nextWhatsappUrl,
             ...(typeof data.merchant.loyaltyMode === "string"
               ? { loyaltyMode: data.merchant.loyaltyMode }
               : {}),
@@ -587,6 +602,13 @@ export default function MerchantDashboardClient({
             setMerchantLongitude(nextLng ?? "");
             setMerchantGoogleMapsUrl(nextMapsUrl);
             setMerchantRadarMessage(data.merchant.radarMessage || "");
+          }
+          if (!hasSocialUnsavedRef.current) {
+            setMerchantMenuUrl(nextMenuUrl);
+            setMerchantInstagramUrl(nextInstagramUrl);
+            setMerchantFacebookUrl(nextFacebookUrl);
+            setMerchantTiktokUrl(nextTiktokUrl);
+            setMerchantWhatsappUrl(nextWhatsappUrl);
           }
         }
         if (data.merchant?.branches) {
@@ -1410,6 +1432,16 @@ export default function MerchantDashboardClient({
   const [merchantLongitude, setMerchantLongitude] = useState<number | string>(merchant.longitude ?? "");
   const [merchantGoogleMapsUrl, setMerchantGoogleMapsUrl] = useState(merchant.googleMapsUrl || "");
   const [merchantRadarMessage, setMerchantRadarMessage] = useState(merchant.radarMessage || "");
+  const [merchantMenuUrl, setMerchantMenuUrl] = useState(merchant.menuUrl || "");
+  const [merchantInstagramUrl, setMerchantInstagramUrl] = useState(merchant.instagramUrl || "");
+  const [merchantFacebookUrl, setMerchantFacebookUrl] = useState(merchant.facebookUrl || "");
+  const [merchantTiktokUrl, setMerchantTiktokUrl] = useState(merchant.tiktokUrl || "");
+  const [merchantWhatsappUrl, setMerchantWhatsappUrl] = useState(merchant.whatsappUrl || "");
+  const [savingSocialLinks, setSavingSocialLinks] = useState(false);
+  const [socialSaveStatus, setSocialSaveStatus] = useState<{
+    type: "success" | "error";
+    msg: string;
+  } | null>(null);
 
   const [savingSettings, setSavingSettings] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
@@ -1494,6 +1526,18 @@ export default function MerchantDashboardClient({
   useEffect(() => {
     hasLocationUnsavedRef.current = hasLocationUnsavedChanges;
   }, [hasLocationUnsavedChanges]);
+
+  const hasSocialUnsavedChanges =
+    merchantMenuUrl !== (merchant.menuUrl || "") ||
+    merchantInstagramUrl !== (merchant.instagramUrl || "") ||
+    merchantFacebookUrl !== (merchant.facebookUrl || "") ||
+    merchantTiktokUrl !== (merchant.tiktokUrl || "") ||
+    merchantWhatsappUrl !== (merchant.whatsappUrl || "");
+
+  const hasSocialUnsavedRef = useRef<boolean>(false);
+  useEffect(() => {
+    hasSocialUnsavedRef.current = hasSocialUnsavedChanges;
+  }, [hasSocialUnsavedChanges]);
 
   const hasUnsavedChanges = hasLocationUnsavedChanges;
 
@@ -1601,6 +1645,91 @@ export default function MerchantDashboardClient({
       });
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleSaveSocialLinks = async () => {
+    if (!isOwner) return;
+    setSavingSocialLinks(true);
+    setSocialSaveStatus(null);
+    try {
+      const res = await fetch(`/api/m/${merchant.slug}/settings`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({
+          actorRole: authRole,
+          menuUrl: merchantMenuUrl.trim(),
+          instagramUrl: merchantInstagramUrl.trim(),
+          facebookUrl: merchantFacebookUrl.trim(),
+          tiktokUrl: merchantTiktokUrl.trim(),
+          whatsappUrl: merchantWhatsappUrl.trim(),
+          lang: locale,
+        }),
+      });
+      const data = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+        settings?: {
+          menuUrl?: string | null;
+          instagramUrl?: string | null;
+          facebookUrl?: string | null;
+          tiktokUrl?: string | null;
+          whatsappUrl?: string | null;
+        };
+      };
+
+      if (!res.ok || !data.success) {
+        setSocialSaveStatus({
+          type: "error",
+          msg:
+            data.error ||
+            (locale === "fr"
+              ? "Erreur lors de l'enregistrement des liens"
+              : locale === "es"
+                ? "Error al guardar los enlaces"
+                : "تعذر حفظ الروابط، تأكد من صحة المدخلات"),
+        });
+        return;
+      }
+
+      const savedMenu = data.settings?.menuUrl || "";
+      const savedIg = data.settings?.instagramUrl || "";
+      const savedFb = data.settings?.facebookUrl || "";
+      const savedTt = data.settings?.tiktokUrl || "";
+      const savedWa = data.settings?.whatsappUrl || "";
+
+      setMerchant((m) => ({
+        ...m,
+        menuUrl: savedMenu,
+        instagramUrl: savedIg,
+        facebookUrl: savedFb,
+        tiktokUrl: savedTt,
+        whatsappUrl: savedWa,
+      }));
+      setMerchantMenuUrl(savedMenu);
+      setMerchantInstagramUrl(savedIg);
+      setMerchantFacebookUrl(savedFb);
+      setMerchantTiktokUrl(savedTt);
+      setMerchantWhatsappUrl(savedWa);
+
+      setSocialSaveStatus({
+        type: "success",
+        msg: t.demo.savedSuccess,
+      });
+      setTimeout(() => setSocialSaveStatus(null), 3500);
+    } catch {
+      setSocialSaveStatus({
+        type: "error",
+        msg:
+          locale === "fr"
+            ? "Erreur réseau, veuillez réessayer"
+            : locale === "es"
+              ? "Error de red, inténtalo de nuevo"
+              : "تعذر الاتصال بالخادم، حاول مجدداً",
+      });
+    } finally {
+      setSavingSocialLinks(false);
     }
   };
 
@@ -1770,6 +1899,11 @@ export default function MerchantDashboardClient({
             const nextLng = storeData.merchant.longitude ?? undefined;
             const nextMapsUrl = storeData.merchant.googleMapsUrl || "";
             const nextRadarMsg = storeData.merchant.radarMessage || "";
+            const nextMenuUrl = storeData.merchant.menuUrl || "";
+            const nextInstagramUrl = storeData.merchant.instagramUrl || "";
+            const nextFacebookUrl = storeData.merchant.facebookUrl || "";
+            const nextTiktokUrl = storeData.merchant.tiktokUrl || "";
+            const nextWhatsappUrl = storeData.merchant.whatsappUrl || "";
 
             setMerchant((prev) => ({
               ...prev,
@@ -1778,11 +1912,21 @@ export default function MerchantDashboardClient({
               longitude: nextLng,
               googleMapsUrl: nextMapsUrl,
               radarMessage: nextRadarMsg,
+              menuUrl: nextMenuUrl,
+              instagramUrl: nextInstagramUrl,
+              facebookUrl: nextFacebookUrl,
+              tiktokUrl: nextTiktokUrl,
+              whatsappUrl: nextWhatsappUrl,
             }));
             setMerchantLatitude(nextLat ?? "");
             setMerchantLongitude(nextLng ?? "");
             setMerchantGoogleMapsUrl(nextMapsUrl);
             setMerchantRadarMessage(nextRadarMsg);
+            setMerchantMenuUrl(nextMenuUrl);
+            setMerchantInstagramUrl(nextInstagramUrl);
+            setMerchantFacebookUrl(nextFacebookUrl);
+            setMerchantTiktokUrl(nextTiktokUrl);
+            setMerchantWhatsappUrl(nextWhatsappUrl);
           }
         }
       } catch (hydrateErr) {
@@ -4932,6 +5076,199 @@ export default function MerchantDashboardClient({
                 </div>
               </div>
             ) : null}
+
+            {/* Store WhatsApp & Social Links Card (OWNER ONLY) */}
+            {isOwner && (
+              <div className="p-3.5 rounded-2xl bg-white border border-[#161514]/10 shadow-sm space-y-3">
+                <div className="flex items-center justify-between pb-2 border-b border-[#161514]/10">
+                  <span className="font-bold text-xs text-[#161514] flex items-center gap-1.5">
+                    <Globe className="w-4 h-4 text-[#F85B04]" />
+                    <span>
+                      {locale === "fr"
+                        ? "Réseaux sociaux & WhatsApp"
+                        : locale === "es"
+                          ? "Redes sociales y WhatsApp"
+                          : "روابط التواصل الاجتماعي والواتساب"}
+                    </span>
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-[#161514]/65 leading-relaxed">
+                  {locale === "fr"
+                    ? "Les liens ajoutés ici s'affichent directement sur la carte de fidélité de vos clients (laissez vide pour masquer)."
+                    : locale === "es"
+                      ? "Los enlaces añadidos aquí aparecen en la tarjeta de tus clientes (déjalo vacío para ocultar)."
+                      : "تظهر الروابط المضافة هنا مباشرة في بطاقة الوفاء عند الزبائن (اترك أي حقل فارغاً لإخفائه)."}
+                </p>
+
+                <div className="space-y-2.5">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="social-whatsapp-input"
+                      className="text-[11px] text-[#161514]/75 font-bold block"
+                    >
+                      {locale === "fr"
+                        ? "WhatsApp du commerce (numéro ou lien wa.me)"
+                        : locale === "es"
+                          ? "WhatsApp del negocio (número o enlace wa.me)"
+                          : "واتساب المتجر (رقم الهاتف أو رابط wa.me)"}
+                    </label>
+                    <input
+                      id="social-whatsapp-input"
+                      type="text"
+                      dir="ltr"
+                      maxLength={300}
+                      value={merchantWhatsappUrl}
+                      onChange={(e) => {
+                        setMerchantWhatsappUrl(e.target.value);
+                        if (socialSaveStatus) setSocialSaveStatus(null);
+                      }}
+                      placeholder="06XXXXXXXX / https://wa.me/2126XXXXXXXX"
+                      className="w-full min-h-[44px] py-2 px-3 text-base sm:text-sm rounded-xl border border-[#161514]/15 bg-[#EFEAE4]/30 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#F85B04] text-[#161514]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="social-instagram-input"
+                      className="text-[11px] text-[#161514]/75 font-bold block"
+                    >
+                      Instagram
+                    </label>
+                    <input
+                      id="social-instagram-input"
+                      type="text"
+                      dir="ltr"
+                      maxLength={300}
+                      value={merchantInstagramUrl}
+                      onChange={(e) => {
+                        setMerchantInstagramUrl(e.target.value);
+                        if (socialSaveStatus) setSocialSaveStatus(null);
+                      }}
+                      placeholder="@mon_compte / https://instagram.com/..."
+                      className="w-full min-h-[44px] py-2 px-3 text-base sm:text-sm rounded-xl border border-[#161514]/15 bg-[#EFEAE4]/30 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#F85B04] text-[#161514]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="social-facebook-input"
+                      className="text-[11px] text-[#161514]/75 font-bold block"
+                    >
+                      Facebook
+                    </label>
+                    <input
+                      id="social-facebook-input"
+                      type="text"
+                      dir="ltr"
+                      maxLength={300}
+                      value={merchantFacebookUrl}
+                      onChange={(e) => {
+                        setMerchantFacebookUrl(e.target.value);
+                        if (socialSaveStatus) setSocialSaveStatus(null);
+                      }}
+                      placeholder="https://facebook.com/..."
+                      className="w-full min-h-[44px] py-2 px-3 text-base sm:text-sm rounded-xl border border-[#161514]/15 bg-[#EFEAE4]/30 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#F85B04] text-[#161514]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="social-tiktok-input"
+                      className="text-[11px] text-[#161514]/75 font-bold block"
+                    >
+                      TikTok
+                    </label>
+                    <input
+                      id="social-tiktok-input"
+                      type="text"
+                      dir="ltr"
+                      maxLength={300}
+                      value={merchantTiktokUrl}
+                      onChange={(e) => {
+                        setMerchantTiktokUrl(e.target.value);
+                        if (socialSaveStatus) setSocialSaveStatus(null);
+                      }}
+                      placeholder="@mon_compte / https://tiktok.com/@..."
+                      className="w-full min-h-[44px] py-2 px-3 text-base sm:text-sm rounded-xl border border-[#161514]/15 bg-[#EFEAE4]/30 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#F85B04] text-[#161514]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="social-menu-input"
+                      className="text-[11px] text-[#161514]/75 font-bold block"
+                    >
+                      {locale === "fr"
+                        ? "Menu / Site web"
+                        : locale === "es"
+                          ? "Menú / Sitio web"
+                          : "الموقع الإلكتروني / المنيو الرقمي"}
+                    </label>
+                    <input
+                      id="social-menu-input"
+                      type="text"
+                      dir="ltr"
+                      maxLength={300}
+                      value={merchantMenuUrl}
+                      onChange={(e) => {
+                        setMerchantMenuUrl(e.target.value);
+                        if (socialSaveStatus) setSocialSaveStatus(null);
+                      }}
+                      placeholder="https://mon-site.com"
+                      className="w-full min-h-[44px] py-2 px-3 text-base sm:text-sm rounded-xl border border-[#161514]/15 bg-[#EFEAE4]/30 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#F85B04] text-[#161514]"
+                    />
+                  </div>
+                </div>
+
+                {socialSaveStatus && (
+                  <div
+                    role={socialSaveStatus.type === "error" ? "alert" : "status"}
+                    className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-2 ${
+                      socialSaveStatus.type === "success"
+                        ? "bg-emerald-50 border border-emerald-200 text-emerald-800"
+                        : "bg-red-50 border border-red-200 text-red-700"
+                    }`}
+                  >
+                    {socialSaveStatus.type === "success" ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{socialSaveStatus.msg}</span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={savingSocialLinks}
+                  onClick={handleSaveSocialLinks}
+                  className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition shadow-sm cursor-pointer disabled:opacity-50 ${
+                    hasSocialUnsavedChanges
+                      ? "bg-gradient-to-r from-[#F9742A] to-[#F85B04] text-white hover:opacity-95 shadow-md shadow-[#F85B04]/20"
+                      : "bg-[#161514] text-white hover:bg-[#2A2826]"
+                  }`}
+                >
+                  {savingSocialLinks ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>{t.demo.saving}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-3.5 h-3.5" />
+                      <span>
+                        {locale === "fr"
+                          ? "Enregistrer les liens"
+                          : locale === "es"
+                            ? "Guardar enlaces"
+                            : "حفظ روابط التواصل والواتساب"}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
 
             {/* Smart Automations Toggles Card (OWNER ONLY) */}
             {isOwner && (

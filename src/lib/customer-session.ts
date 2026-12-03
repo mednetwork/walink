@@ -284,6 +284,9 @@ export interface WalletCardEntry {
     radarZones: string;
     menuUrl: string | null;
     instagramUrl: string | null;
+    facebookUrl: string | null;
+    tiktokUrl: string | null;
+    whatsappUrl: string | null;
     termsText: string;
     plan: string;
     autoReview: boolean;
@@ -377,6 +380,9 @@ export async function loadCustomerWalletPayload(
             radarZones: true,
             menuUrl: true,
             instagramUrl: true,
+            facebookUrl: true,
+            tiktokUrl: true,
+            whatsappUrl: true,
             termsText: true,
             plan: true,
             autoReview: true,

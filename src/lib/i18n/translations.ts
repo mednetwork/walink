@@ -536,6 +536,8 @@ export interface TranslationDictionary {
       menu: string;
       whatsapp: string;
       instagram: string;
+      facebook: string;
+      tiktok: string;
       directions: string;
       terms: string;
       flipPass: string;
@@ -1273,12 +1275,14 @@ export const translations: Record<Locale, TranslationDictionary> = {
         pendingGiftBanner: "🎁 للاستفادة من الهدية الأولى المرجو زيارتنا",
       },
       backPass: {
-        menu: "📖 القائمة / المنيو الرقمي",
-        whatsapp: "💬 تواصل عبر واتساب",
-        instagram: "📸 حساب إنستغرام",
+        menu: "🌐 الموقع / المنيو الرقمي",
+        whatsapp: "واتساب المتجر",
+        instagram: "إنستغرام",
+        facebook: "فيسبوك",
+        tiktok: "تيك توك",
         directions: "📍 الموقع والاتجاهات",
         terms: "📜 شروط الاستخدام",
-        flipPass: "🔄 تفاصيل وروابط المتجر",
+        flipPass: "🔄 معلومات وروابط المتجر",
       },
       security: {
         dynamicQr: "🔒 رمز QR مشفر ومتجدد كل 60 ثانية (محمي ضد تصوير الشاشة)",
@@ -2012,12 +2016,14 @@ export const translations: Record<Locale, TranslationDictionary> = {
         pendingGiftBanner: "🎁 Pour profiter de votre premier cadeau, veuillez nous rendre visite",
       },
       backPass: {
-        menu: "📖 Carte & Menu digital",
-        whatsapp: "💬 Contact WhatsApp",
-        instagram: "📸 Page Instagram",
+        menu: "🌐 Menu / Site web",
+        whatsapp: "WhatsApp",
+        instagram: "Instagram",
+        facebook: "Facebook",
+        tiktok: "TikTok",
         directions: "📍 Itinéraire Google Maps",
         terms: "📜 Conditions d'utilisation",
-        flipPass: "🔄 Infos & Liens utiles",
+        flipPass: "🔄 Infos & Liens de la boutique",
       },
       security: {
         dynamicQr: "🔒 QR code sécurisé renouvelé toutes les 60s (anti-capture d'écran)",
@@ -2751,9 +2757,11 @@ export const translations: Record<Locale, TranslationDictionary> = {
         pendingGiftBanner: "🎁 Para disfrutar de tu primer regalo, por favor visítanos",
       },
       backPass: {
-        menu: "📖 Menú digital",
-        whatsapp: "💬 Contacto WhatsApp",
-        instagram: "📸 Página de Instagram",
+        menu: "🌐 Menú / Sitio web",
+        whatsapp: "WhatsApp",
+        instagram: "Instagram",
+        facebook: "Facebook",
+        tiktok: "TikTok",
         directions: "📍 Cómo llegar (Google Maps)",
         terms: "📜 Términos y condiciones",
         flipPass: "🔄 Detalles y enlaces",

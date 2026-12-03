@@ -41,8 +41,11 @@ model Merchant {
   radarZones         String        @default("[]") @db.Text   // JSON array of up to 10 { name, lat, lng, message } zones
   promoTemplates     String?       @default("[]") @db.Text   // JSON array of custom promo templates { id, label, text }
   branches           String?       @default("[]") @db.Text   // JSON array of branch locations { id, name, city, latitude, longitude, googleMapsUrl, radarMessage, isMain }
-  menuUrl            String?       @default("https://instagram.com")
-  instagramUrl       String?       @default("https://instagram.com")
+  menuUrl            String?
+  instagramUrl       String?
+  facebookUrl        String?
+  tiktokUrl          String?
+  whatsappUrl        String?
   termsText          String        @default("البطاقة صالحة في جميع فروع المتجر. لا يمكن استبدال المكافآت نقداً.") @db.Text
   plan            String        @default("GROWTH") // STARTER, GROWTH, MULTI
   maxBranches     Int           @default(1)       // Maximum allowed branches controlled by Super Admin

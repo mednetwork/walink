@@ -7,6 +7,10 @@ import {
   getEffectiveCashbackRate,
   normalizeCashbackType,
 } from "@/lib/cashback";
+import {
+  isRealExternalUrl,
+  sanitizeSafeExternalHref,
+} from "@/lib/social-links";
 
 export interface GoogleWalletConfig {
   isConfigured: boolean;
@@ -119,6 +123,9 @@ export interface MerchantPassModel {
   googleMapsUrl?: string | null;
   menuUrl?: string | null;
   instagramUrl?: string | null;
+  facebookUrl?: string | null;
+  tiktokUrl?: string | null;
+  whatsappUrl?: string | null;
   phone?: string | null;
   termsText?: string | null;
 }
@@ -185,17 +192,48 @@ export function buildLoyaltyClass(
           : "موقعنا في خرائط Google",
     });
   }
-  if (merchant.menuUrl) {
+  const safeMenuUrl = isRealExternalUrl(merchant.menuUrl)
+    ? sanitizeSafeExternalHref(merchant.menuUrl)
+    : null;
+  if (safeMenuUrl) {
     linksList.push({
-      uri: merchant.menuUrl,
+      uri: safeMenuUrl,
       description:
         locale === "fr" ? "Menu Digital" : locale === "es" ? "Menú Digital" : "قائمة الطلبات",
     });
   }
-  if (merchant.instagramUrl) {
+  const safeWhatsappUrl = sanitizeSafeExternalHref(merchant.whatsappUrl);
+  if (safeWhatsappUrl) {
     linksList.push({
-      uri: merchant.instagramUrl,
+      uri: safeWhatsappUrl,
+      description: "WhatsApp",
+    });
+  }
+  const safeInstagramUrl = isRealExternalUrl(merchant.instagramUrl)
+    ? sanitizeSafeExternalHref(merchant.instagramUrl)
+    : null;
+  if (safeInstagramUrl) {
+    linksList.push({
+      uri: safeInstagramUrl,
       description: "Instagram",
+    });
+  }
+  const safeFacebookUrl = isRealExternalUrl(merchant.facebookUrl)
+    ? sanitizeSafeExternalHref(merchant.facebookUrl)
+    : null;
+  if (safeFacebookUrl) {
+    linksList.push({
+      uri: safeFacebookUrl,
+      description: "Facebook",
+    });
+  }
+  const safeTiktokUrl = isRealExternalUrl(merchant.tiktokUrl)
+    ? sanitizeSafeExternalHref(merchant.tiktokUrl)
+    : null;
+  if (safeTiktokUrl) {
+    linksList.push({
+      uri: safeTiktokUrl,
+      description: "TikTok",
     });
   }
 
