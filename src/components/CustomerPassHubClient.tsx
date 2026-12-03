@@ -38,7 +38,12 @@ import CustomerQrScannerModal, {
   WalletCardSummary,
 } from "@/components/CustomerQrScannerModal";
 import type { CustomerWalletPayload, WalletCardEntry } from "@/lib/customer-session";
-import { isCapacitorNative, triggerNativeHaptic } from "@/lib/native-bridge";
+import {
+  getCapacitorPlatform,
+  isCapacitorNative,
+  triggerNativeHaptic,
+  type CapacitorPlatform,
+} from "@/lib/native-bridge";
 import { formatTimeAgo, formatStamps } from "@/lib/utils";
 import {
   formatCashbackBalance,
@@ -666,6 +671,7 @@ export default function CustomerPassHubClient({
   const [isIosNonSafari, setIsIosNonSafari] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
   const [isNativeApp, setIsNativeApp] = useState(false);
+  const [nativePlatform, setNativePlatform] = useState<CapacitorPlatform>("web");
   const [isDeleteAccountModalOpen, setIsDeleteAccountModalOpen] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [copiedPassLink, setCopiedPassLink] = useState(false);
@@ -766,6 +772,7 @@ export default function CustomerPassHubClient({
       // Detect standalone display mode across Capacitor native, iOS WebClips, and PWAs
       const nativeRuntime = isCapacitorNative();
       setIsNativeApp(nativeRuntime);
+      setNativePlatform(getCapacitorPlatform());
       const isStandaloneMode =
         nativeRuntime ||
         Boolean(window.matchMedia?.("(display-mode: standalone)")?.matches) ||
@@ -1728,9 +1735,15 @@ export default function CustomerPassHubClient({
   // Handle Add to Apple Wallet (.pkpass)
   const handleOpenWalletModal = () => {
     setIsAppleWalletLoading(true);
-    // Direct navigation to signed .pkpass binary endpoint:
-    // On iOS Safari, this triggers Apple Wallet's native "Add" sheet in 1 tap!
-    window.location.href = `/api/pass/${customer.passSerial}/pkpass?lang=${locale}`;
+    const pkpassPath = `/api/pass/${encodeURIComponent(customer.passSerial)}/pkpass?lang=${encodeURIComponent(locale)}`;
+    if (isNativeApp && typeof window !== "undefined") {
+      // Inside Capacitor iOS WKWebView, window.open(_blank) invokes createWebViewWith -> UIApplication.shared.open,
+      // launching Safari directly so PassKit presents the native "Add to Apple Wallet" sheet without trapping the WebView.
+      const absoluteUrl = new URL(pkpassPath, window.location.origin).toString();
+      window.open(absoluteUrl, "_blank", "noopener,noreferrer");
+    } else {
+      window.location.href = pkpassPath;
+    }
     setTimeout(() => setIsAppleWalletLoading(false), 2000);
   };
 
@@ -2117,53 +2130,66 @@ export default function CustomerPassHubClient({
           />
         </div>
 
-        {/* Official Full-Width Wallet Action Buttons (Apple Wallet + Google Wallet + Home Screen) */}
-        <div className="space-y-3 pt-1">
-          {/* Apple Wallet Official Full-Width Button */}
-          <button
-            type="button"
-            disabled={isAppleWalletLoading}
-            onClick={handleOpenWalletModal}
-            className="w-full h-[58px] rounded-2xl bg-black hover:bg-neutral-900 text-white flex items-center justify-center gap-3.5 border border-white/20 shadow-md transition-all active:scale-[0.98] disabled:opacity-60"
-            dir="ltr"
-          >
-            {isAppleWalletLoading ? (
-              <div className="w-5 h-5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-            ) : (
-              <OfficialAppleWalletIcon className="w-10 h-8 flex-shrink-0" />
-            )}
-            <div className="flex flex-col text-left leading-tight text-white select-none">
-              <span className="text-[11px] font-normal tracking-tight text-neutral-300">
-                {locale === "ar" ? "إضافة إلى" : locale === "fr" ? "Ajouter à" : locale === "es" ? "Añadir a" : "Add to"}
-              </span>
-              <span className="text-[17px] font-bold tracking-tight text-white -mt-0.5">
-                Apple Wallet
-              </span>
-            </div>
-          </button>
+        {/* Official Full-Width Wallet Action Buttons (Platform-Aware Apple Wallet + Google Wallet + Home Screen) */}
+        {(() => {
+          const showAppleWalletButton = isNativeApp
+            ? nativePlatform === "ios"
+            : !isAndroid;
+          const showGoogleWalletButton = isNativeApp
+            ? nativePlatform === "android"
+            : !isIos;
 
-          {/* Google Wallet Official Full-Width Pill Button */}
-          <button
-            type="button"
-            disabled={isGoogleWalletLoading}
-            onClick={handleAddToGoogleWallet}
-            className="w-full h-[58px] rounded-full bg-black hover:bg-neutral-900 text-white flex items-center justify-center gap-3.5 border border-white/20 shadow-md transition-all active:scale-[0.98] disabled:opacity-60"
-            dir="ltr"
-          >
-            {isGoogleWalletLoading ? (
-              <div className="w-5 h-5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-            ) : (
-              <OfficialGoogleWalletIcon className="w-10 h-8 flex-shrink-0" />
-            )}
-            <div className="flex flex-col text-left leading-tight text-white select-none">
-              <span className="text-[11px] font-normal tracking-tight text-neutral-300">
-                {locale === "ar" ? "إضافة إلى" : locale === "fr" ? "Ajouter à" : locale === "es" ? "Añadir a" : "Add to"}
-              </span>
-              <span className="text-[17px] font-bold tracking-tight text-white -mt-0.5">
-                Google Wallet
-              </span>
-            </div>
-          </button>
+          return (
+            <div className="space-y-3 pt-1">
+              {/* Apple Wallet Official Full-Width Button */}
+              {showAppleWalletButton && (
+                <button
+                  type="button"
+                  disabled={isAppleWalletLoading}
+                  onClick={handleOpenWalletModal}
+                  className="w-full h-[58px] rounded-2xl bg-black hover:bg-neutral-900 text-white flex items-center justify-center gap-3.5 border border-white/20 shadow-md transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer"
+                  dir="ltr"
+                >
+                  {isAppleWalletLoading ? (
+                    <div className="w-5 h-5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
+                  ) : (
+                    <OfficialAppleWalletIcon className="w-10 h-8 flex-shrink-0" />
+                  )}
+                  <div className="flex flex-col text-left leading-tight text-white select-none">
+                    <span className="text-[11px] font-normal tracking-tight text-neutral-300">
+                      {locale === "ar" ? "إضافة إلى" : locale === "fr" ? "Ajouter à" : locale === "es" ? "Añadir a" : "Add to"}
+                    </span>
+                    <span className="text-[17px] font-bold tracking-tight text-white -mt-0.5">
+                      Apple Wallet
+                    </span>
+                  </div>
+                </button>
+              )}
+
+              {/* Google Wallet Official Full-Width Pill Button */}
+              {showGoogleWalletButton && (
+                <button
+                  type="button"
+                  disabled={isGoogleWalletLoading}
+                  onClick={handleAddToGoogleWallet}
+                  className="w-full h-[58px] rounded-full bg-black hover:bg-neutral-900 text-white flex items-center justify-center gap-3.5 border border-white/20 shadow-md transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer"
+                  dir="ltr"
+                >
+                  {isGoogleWalletLoading ? (
+                    <div className="w-5 h-5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
+                  ) : (
+                    <OfficialGoogleWalletIcon className="w-10 h-8 flex-shrink-0" />
+                  )}
+                  <div className="flex flex-col text-left leading-tight text-white select-none">
+                    <span className="text-[11px] font-normal tracking-tight text-neutral-300">
+                      {locale === "ar" ? "إضافة إلى" : locale === "fr" ? "Ajouter à" : locale === "es" ? "Añadir a" : "Add to"}
+                    </span>
+                    <span className="text-[17px] font-bold tracking-tight text-white -mt-0.5">
+                      Google Wallet
+                    </span>
+                  </div>
+                </button>
+              )}
 
           {/* Direct Home Screen Installation Button (Web/Browser only; hidden in native App Store/Play builds) */}
           {!isNativeApp && (
@@ -2217,7 +2243,9 @@ export default function CustomerPassHubClient({
               </p>
             </>
           )}
-        </div>
+            </div>
+          );
+        })()}
 
         {/* Viral Customer Referral Card */}
         <div className={`p-4 rounded-2xl bg-white border border-[#161514]/10 space-y-3 shadow-sm ${isRTL ? "text-right" : "text-left"}`}>
@@ -2960,7 +2988,8 @@ export default function CustomerPassHubClient({
       )}
 
       {/* Google Wallet Modal (Diagnostic & Direct Save Link) */}
-      {googleWalletModal.isOpen && (
+      {(!isNativeApp || nativePlatform !== "ios") &&
+        googleWalletModal.isOpen && (
         <div
           dir={isRTL ? "rtl" : "ltr"}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
