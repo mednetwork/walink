@@ -174,16 +174,10 @@ export function buildLoyaltyClass(
 
   // Public Links Module
   const linksList: Array<{ uri: string; description: string }> = [];
-  if (merchant.phone) {
+  const safeGoogleMapsUrl = sanitizeSafeExternalHref(merchant.googleMapsUrl);
+  if (safeGoogleMapsUrl) {
     linksList.push({
-      uri: `https://wa.me/${merchant.phone.replace(/\D/g, "")}`,
-      description:
-        locale === "fr" ? "WhatsApp" : locale === "es" ? "WhatsApp" : "محادثة واتساب",
-    });
-  }
-  if (merchant.googleMapsUrl) {
-    linksList.push({
-      uri: merchant.googleMapsUrl,
+      uri: safeGoogleMapsUrl,
       description:
         locale === "fr"
           ? "Google Maps"
