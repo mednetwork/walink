@@ -36,6 +36,7 @@ mobile/android/app/build/
 mobile/android/build/
 mobile/android/.gradle/
 mobile/android/local.properties
+mobile/android/app/google-services.json
 
 # debug
 npm-debug.log*

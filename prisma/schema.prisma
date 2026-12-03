@@ -261,3 +261,17 @@ model SystemSetting {
   value     String   @db.Text
   updatedAt DateTime @updatedAt
 }
+
+model NativePushDevice {
+  id           String   @id @default(cuid())
+  phone        String
+  platform     String   // "ios" | "android"
+  tokenHash    String   @unique // SHA-256 hex digest (safe for MySQL utf8mb4 index)
+  token        String   @db.Text
+  locale       String   @default("ar")
+  lastActiveAt DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  @@index([phone, platform])
+  @@index([lastActiveAt])
+}

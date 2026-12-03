@@ -42,6 +42,10 @@ export async function DELETE(req: NextRequest) {
         });
       }
 
+      await tx.nativePushDevice.deleteMany({
+        where: { phone: session.phone },
+      });
+
       await tx.customerIdentity.deleteMany({
         where: { phone: session.phone },
       });

@@ -34,6 +34,15 @@ interface PushNotificationsPlugin {
   checkPermissions?: () => Promise<{ receive?: string }>;
   requestPermissions?: () => Promise<{ receive?: string }>;
   register?: () => Promise<void>;
+  createChannel?: (opts: {
+    id: string;
+    name: string;
+    description?: string;
+    importance?: number;
+    visibility?: number;
+    sound?: string;
+    vibration?: boolean;
+  }) => Promise<void>;
   addListener?: (
     eventName: string,
     listenerFunc: (event: Record<string, unknown>) => void
@@ -120,18 +129,65 @@ export async function triggerNativeHaptic(
   }
 }
 
-export async function registerNativePushNotifications(): Promise<{
+export interface NativePushDeviceInfo {
+  platform: "ios" | "android";
+  token: string;
+}
+
+let cachedNativePushDevice: NativePushDeviceInfo | null = null;
+let listenersInitialized = false;
+let latestTokenCallback: ((device: NativePushDeviceInfo) => void) | null = null;
+
+export function getCachedNativePushDevice(): NativePushDeviceInfo | null {
+  return cachedNativePushDevice;
+}
+
+export function isValidRelativeAppUrl(rawUrl: unknown): rawUrl is string {
+  return (
+    typeof rawUrl === "string" &&
+    rawUrl.startsWith("/") &&
+    !rawUrl.startsWith("//")
+  );
+}
+
+export async function registerNativePushNotifications(
+  onToken?: (device: NativePushDeviceInfo) => void
+): Promise<{
   granted: boolean;
+  platform?: "ios" | "android";
   token?: string;
 }> {
+  if (onToken) {
+    latestTokenCallback = onToken;
+  }
   if (!isCapacitorNative()) {
     return { granted: false };
   }
+  const platform = getCapacitorPlatform();
+  if (platform !== "ios" && platform !== "android") {
+    return { granted: false };
+  }
+
   const push = getCapacitorRuntime()?.Plugins?.PushNotifications;
   if (!push?.requestPermissions || !push?.register) {
     return { granted: false };
   }
+
   try {
+    if (platform === "android" && push.createChannel) {
+      await push
+        .createChannel({
+          id: "walink_loyalty",
+          name: "Walink Loyalty",
+          description: "Stamps, cashback, rewards, and store updates",
+          importance: 4,
+          visibility: 1,
+          sound: "default",
+          vibration: true,
+        })
+        .catch(() => {});
+    }
+
     let status = await push.checkPermissions?.();
     if (status?.receive !== "granted") {
       status = await push.requestPermissions();
@@ -139,33 +195,96 @@ export async function registerNativePushNotifications(): Promise<{
     if (status?.receive !== "granted") {
       return { granted: false };
     }
+
+    if (cachedNativePushDevice) {
+      latestTokenCallback?.(cachedNativePushDevice);
+      return {
+        granted: true,
+        platform: cachedNativePushDevice.platform,
+        token: cachedNativePushDevice.token,
+      };
+    }
+
     const tokenPromise = new Promise<string | undefined>((resolve) => {
-      const timer = window.setTimeout(() => resolve(undefined), 3500);
-      void Promise.resolve(
-        push.addListener?.("registration", (ev) => {
-          window.clearTimeout(timer);
-          const val = Reflect.get(ev, "value");
-          resolve(typeof val === "string" ? val : undefined);
-        })
-      );
-      void Promise.resolve(
-        push.addListener?.("registrationError", () => {
-          window.clearTimeout(timer);
-          resolve(undefined);
-        })
-      );
+      const timer = window.setTimeout(() => resolve(undefined), 5000);
+      if (!listenersInitialized) {
+        listenersInitialized = true;
+        void Promise.resolve(
+          push.addListener?.("registration", (ev) => {
+            window.clearTimeout(timer);
+            const val = Reflect.get(ev, "value");
+            if (typeof val === "string" && val.trim().length >= 32) {
+              const info: NativePushDeviceInfo = {
+                platform,
+                token: val.trim(),
+              };
+              cachedNativePushDevice = info;
+              latestTokenCallback?.(info);
+              resolve(info.token);
+            } else {
+              resolve(undefined);
+            }
+          })
+        );
+        void Promise.resolve(
+          push.addListener?.("registrationError", () => {
+            window.clearTimeout(timer);
+            resolve(undefined);
+          })
+        );
+      }
     });
+
     await push.register();
     const token = await tokenPromise;
-    return { granted: true, token };
+    return { granted: true, platform, token };
   } catch {
     return { granted: false };
+  }
+}
+
+export async function syncNativePushTokenToServer(
+  locale: string,
+  explicitDevice?: NativePushDeviceInfo | null
+): Promise<boolean> {
+  if (!isCapacitorNative()) return false;
+  const device = explicitDevice || cachedNativePushDevice;
+  if (!device?.token) return false;
+  try {
+    const res = await fetch("/api/wallet/push-device", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({
+        platform: device.platform,
+        token: device.token,
+        locale,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function unregisterNativePushTokenFromServer(): Promise<void> {
+  if (!isCapacitorNative() || !cachedNativePushDevice?.token) return;
+  try {
+    await fetch("/api/wallet/push-device", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({ token: cachedNativePushDevice.token }),
+    });
+  } catch {
+    // Non-fatal on logout
   }
 }
 
 export async function initNativeShell(handlers?: {
   onDeepLink?: (url: string) => void;
   onBackButton?: () => boolean;
+  onPushTap?: (relativePath: string) => void;
 }): Promise<() => void> {
   if (!isCapacitorNative()) {
     return () => {};
@@ -219,6 +338,27 @@ export async function initNativeShell(handlers?: {
       } catch {
         // ignore listener failure
       }
+    }
+  }
+
+  if (plugins?.PushNotifications?.addListener && handlers?.onPushTap) {
+    try {
+      const handle = await plugins.PushNotifications.addListener(
+        "pushNotificationActionPerformed",
+        (event) => {
+          const notification = Reflect.get(event, "notification");
+          if (!notification || typeof notification !== "object") return;
+          const data = Reflect.get(notification as object, "data");
+          if (!data || typeof data !== "object") return;
+          const rawUrl = Reflect.get(data as object, "url");
+          if (isValidRelativeAppUrl(rawUrl)) {
+            handlers.onPushTap?.(rawUrl);
+          }
+        }
+      );
+      if (handle) handles.push(handle);
+    } catch {
+      // Ignore notification tap listener error
     }
   }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Camera,
   Lock,
@@ -39,10 +39,13 @@ import {
 import { Locale } from "@/lib/i18n/translations";
 import { getInviteUrl } from "@/lib/urls";
 import {
+  getCachedNativePushDevice,
   initNativeShell,
   isCapacitorNative,
   registerNativePushNotifications,
+  syncNativePushTokenToServer,
   triggerNativeHaptic,
+  unregisterNativePushTokenFromServer,
 } from "@/lib/native-bridge";
 import type { PublicWalletStoreSummary } from "@/app/api/wallet/stores/route";
 
@@ -159,6 +162,30 @@ export default function MultiStoreWalletShell({
   const [isStandaloneMode, setIsStandaloneMode] = useState(false);
   const [isNativeApp, setIsNativeApp] = useState(false);
 
+  const lockedRef = useRef<boolean>(locked);
+  const localeRef = useRef<Locale>(locale);
+  const modalStateRef = useRef({
+    regScannerOpen: false,
+    emptyScannerOpen: false,
+    deleteConfirmOpen: false,
+  });
+
+  useEffect(() => {
+    lockedRef.current = locked;
+  }, [locked]);
+
+  useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
+
+  useEffect(() => {
+    modalStateRef.current = {
+      regScannerOpen,
+      emptyScannerOpen,
+      deleteConfirmOpen,
+    };
+  }, [deleteConfirmOpen, emptyScannerOpen, regScannerOpen]);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     setLocaleState(resolveClientCustomerLocale(initialLocale));
@@ -175,7 +202,11 @@ export default function MultiStoreWalletShell({
 
     let cleanupNative: (() => void) | null = null;
     if (nativeRuntime) {
-      void registerNativePushNotifications();
+      void registerNativePushNotifications((device) => {
+        if (!lockedRef.current) {
+          void syncNativePushTokenToServer(localeRef.current, device);
+        }
+      });
       void initNativeShell({
         onDeepLink: (incomingUrl) => {
           try {
@@ -191,16 +222,19 @@ export default function MultiStoreWalletShell({
             // ignore malformed deep links
           }
         },
+        onPushTap: (relativePath) => {
+          window.location.assign(relativePath);
+        },
         onBackButton: () => {
-          if (regScannerOpen) {
+          if (modalStateRef.current.regScannerOpen) {
             setRegScannerOpen(false);
             return true;
           }
-          if (emptyScannerOpen) {
+          if (modalStateRef.current.emptyScannerOpen) {
             setEmptyScannerOpen(false);
             return true;
           }
-          if (deleteConfirmOpen) {
+          if (modalStateRef.current.deleteConfirmOpen) {
             setDeleteConfirmOpen(false);
             return true;
           }
@@ -228,7 +262,22 @@ export default function MultiStoreWalletShell({
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
       cleanupNative?.();
     };
-  }, [deleteConfirmOpen, emptyScannerOpen, initialLocale, regScannerOpen]);
+  }, [initialLocale]);
+
+  // Ensure any cached native APNs/FCM token syncs to DB immediately once a wallet session becomes active
+  useEffect(() => {
+    if (!isNativeApp || locked || !identity?.phone) return;
+    const cached = getCachedNativePushDevice();
+    if (cached) {
+      void syncNativePushTokenToServer(locale, cached);
+    } else {
+      void registerNativePushNotifications((device) => {
+        if (!lockedRef.current) {
+          void syncNativePushTokenToServer(localeRef.current, device);
+        }
+      });
+    }
+  }, [identity?.phone, isNativeApp, locale, locked]);
 
   // Silent session cookie bootstrap when opening /pass/[serial] directly with a server-signed bootstrapToken
   useEffect(() => {
@@ -339,6 +388,7 @@ export default function MultiStoreWalletShell({
   }, []);
 
   const handleLogout = useCallback(async () => {
+    await unregisterNativePushTokenFromServer();
     try {
       await fetch("/api/wallet/session", {
         method: "DELETE",
