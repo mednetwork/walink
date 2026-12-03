@@ -142,6 +142,8 @@ export function getCachedNativePushDevice(): NativePushDeviceInfo | null {
   return cachedNativePushDevice;
 }
 
+export const NATIVE_PUSH_RECEIVED_EVENT = "walink:native-push-received";
+
 export function isValidRelativeAppUrl(rawUrl: unknown): rawUrl is string {
   return (
     typeof rawUrl === "string" &&
@@ -341,24 +343,42 @@ export async function initNativeShell(handlers?: {
     }
   }
 
-  if (plugins?.PushNotifications?.addListener && handlers?.onPushTap) {
+  if (plugins?.PushNotifications?.addListener) {
     try {
-      const handle = await plugins.PushNotifications.addListener(
-        "pushNotificationActionPerformed",
-        (event) => {
-          const notification = Reflect.get(event, "notification");
-          if (!notification || typeof notification !== "object") return;
-          const data = Reflect.get(notification as object, "data");
-          if (!data || typeof data !== "object") return;
-          const rawUrl = Reflect.get(data as object, "url");
-          if (isValidRelativeAppUrl(rawUrl)) {
-            handlers.onPushTap?.(rawUrl);
-          }
+      const recvHandle = await plugins.PushNotifications.addListener(
+        "pushNotificationReceived",
+        (notification) => {
+          window.dispatchEvent(
+            new CustomEvent(NATIVE_PUSH_RECEIVED_EVENT, {
+              detail: notification,
+            })
+          );
         }
       );
-      if (handle) handles.push(handle);
+      if (recvHandle) handles.push(recvHandle);
     } catch {
-      // Ignore notification tap listener error
+      // Ignore foreground push listener error
+    }
+
+    if (handlers?.onPushTap) {
+      try {
+        const handle = await plugins.PushNotifications.addListener(
+          "pushNotificationActionPerformed",
+          (event) => {
+            const notification = Reflect.get(event, "notification");
+            if (!notification || typeof notification !== "object") return;
+            const data = Reflect.get(notification as object, "data");
+            if (!data || typeof data !== "object") return;
+            const rawUrl = Reflect.get(data as object, "url");
+            if (isValidRelativeAppUrl(rawUrl)) {
+              handlers.onPushTap?.(rawUrl);
+            }
+          }
+        );
+        if (handle) handles.push(handle);
+      } catch {
+        // Ignore notification tap listener error
+      }
     }
   }
 

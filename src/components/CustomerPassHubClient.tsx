@@ -39,6 +39,7 @@ import CustomerQrScannerModal, {
 } from "@/components/CustomerQrScannerModal";
 import type { CustomerWalletPayload, WalletCardEntry } from "@/lib/customer-session";
 import {
+  NATIVE_PUSH_RECEIVED_EVENT,
   getCapacitorPlatform,
   isCapacitorNative,
   triggerNativeHaptic,
@@ -713,24 +714,26 @@ export default function CustomerPassHubClient({
         merchant.stampsRequired - payload.customer.stamps
       );
 
-      setActiveBanner({
-        id: `selfstamp-${payload.transaction.id}`,
-        icon: payload.isRewardUnlocked ? "reward" : "stamp",
-        title: merchant.name,
-        message: payload.message,
-        time: new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-        meta: {
-          kind: payload.isRewardUnlocked ? "reward_unlocked" : "stamp_added",
-          params: {
-            stampsLeft,
-            rewardName: merchant.rewardName,
-            merchantName: merchant.name,
+      if (!isNativeApp && !isCapacitorNative()) {
+        setActiveBanner({
+          id: `selfstamp-${payload.transaction.id}`,
+          icon: payload.isRewardUnlocked ? "reward" : "stamp",
+          title: merchant.name,
+          message: payload.message,
+          time: new Date().toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          meta: {
+            kind: payload.isRewardUnlocked ? "reward_unlocked" : "stamp_added",
+            params: {
+              stampsLeft,
+              rewardName: merchant.rewardName,
+              merchantName: merchant.name,
+            },
           },
-        },
-      });
+        });
+      }
 
       if (
         merchant.plan !== "STARTER" &&
@@ -744,6 +747,7 @@ export default function CustomerPassHubClient({
       }
     },
     [
+      isNativeApp,
       merchant.autoReview,
       merchant.googleMapsUrl,
       merchant.name,
@@ -999,6 +1003,12 @@ export default function CustomerPassHubClient({
   // Trigger floating iOS 18 glass notification banner + Native OS notification sync (Background only)
   const showBanner = useCallback(
     (banner: NotificationBanner, isExternalRealtimeEvent = false) => {
+      if (isExternalRealtimeEvent && (isNativeApp || isCapacitorNative())) {
+        // Inside the native iOS/Android Capacitor shell, APNs/FCM presents the real OS
+        // system notification banner in both foreground and lock screen; skip the web HTML toast.
+        return;
+      }
+
       setActiveBanner(banner);
       if (banner.icon === "reward" || banner.icon === "cashback") {
         soundEngine.playRewardChime();
@@ -1046,7 +1056,7 @@ export default function CustomerPassHubClient({
         setActiveBanner((current) => (current?.id === banner.id ? null : current));
       }, 6000);
     },
-    [locale, merchant, t]
+    [isNativeApp, locale, merchant, t]
   );
 
   // Handle Push Permission (Explicit Click Flow + iOS/Android Standalone Support)
@@ -1711,11 +1721,22 @@ export default function CustomerPassHubClient({
       }
     };
 
+    const handleNativePushReceived = () => {
+      void fetchLatestPass();
+    };
+    window.addEventListener(
+      NATIVE_PUSH_RECEIVED_EVENT,
+      handleNativePushReceived
+    );
     const interval = setInterval(fetchLatestPass, 2500);
 
     return () => {
       isMounted = false;
       controller.abort();
+      window.removeEventListener(
+        NATIVE_PUSH_RECEIVED_EVENT,
+        handleNativePushReceived
+      );
       clearInterval(interval);
     };
   }, [

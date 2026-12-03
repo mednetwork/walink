@@ -350,6 +350,10 @@ function sendSingleApnsRequest(
           reason = "";
         }
 
+        console.warn(
+          `[NativePush APNs] Delivery rejected: status=${statusCode} reason=${reason || "unknown"}`
+        );
+
         const isUnregistered =
           statusCode === 410 ||
           reason === "Unregistered" ||
@@ -551,6 +555,9 @@ async function sendFcmNotifications(
       }
 
       if (res.status === 404) {
+        console.warn(
+          "[NativePush FCM] Delivery rejected: status=404 reason=UNREGISTERED"
+        );
         deadTokenHashes.push(device.tokenHash);
         return;
       }
@@ -563,6 +570,9 @@ async function sendFcmNotifications(
           };
         };
         const fcmErrorCode = errJson.error?.details?.find((d) => d.errorCode)?.errorCode;
+        console.warn(
+          `[NativePush FCM] Delivery rejected: status=${res.status} reason=${fcmErrorCode || errJson.error?.status || "unknown"}`
+        );
         if (
           fcmErrorCode === "UNREGISTERED" ||
           errJson.error?.status === "NOT_FOUND"
@@ -570,7 +580,9 @@ async function sendFcmNotifications(
           deadTokenHashes.push(device.tokenHash);
         }
       } catch {
-        // Ignore unparseable FCM error JSON
+        console.warn(
+          `[NativePush FCM] Delivery rejected: status=${res.status} reason=unparseable_response`
+        );
       }
     } catch (err) {
       console.warn("[NativePush FCM] Send request error:", err);
