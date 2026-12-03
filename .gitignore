@@ -18,6 +18,7 @@
 .DS_Store
 # certificates & keys
 certificates/
+Secrets and variables/
 *.p12
 *.key
 *.csr
