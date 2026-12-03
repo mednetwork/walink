@@ -13,6 +13,10 @@ import {
   Check,
   Copy,
   Download,
+  UserPlus,
+  Store,
+  LogOut,
+  Trash2,
 } from "lucide-react";
 import type { CustomerWalletPayload, WalletCardEntry } from "@/lib/customer-session";
 import type { SelfStampSuccessPayload } from "@/components/CustomerQrScannerModal";
@@ -26,6 +30,13 @@ import {
 import { Locale } from "@/lib/i18n/translations";
 import { detectPhoneLocale } from "@/lib/i18n/context";
 import { getInviteUrl } from "@/lib/urls";
+import {
+  initNativeShell,
+  isCapacitorNative,
+  registerNativePushNotifications,
+  triggerNativeHaptic,
+} from "@/lib/native-bridge";
+import type { PublicWalletStoreSummary } from "@/app/api/wallet/stores/route";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -102,18 +113,32 @@ export default function MultiStoreWalletShell({
     document.documentElement.lang = locale;
     document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
   }, [locale]);
+  const [authTab, setAuthTab] = useState<"unlock" | "register">("unlock");
   const [unlockPhone, setUnlockPhone] = useState("");
   const [unlockPin, setUnlockPin] = useState("");
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [unlockLoading, setUnlockLoading] = useState(false);
 
-  // Empty wallet state
+  // Registration state
+  const [regName, setRegName] = useState("");
+  const [regPhone, setRegPhone] = useState("");
+  const [regPin, setRegPin] = useState("");
+  const [regStoreSlug, setRegStoreSlug] = useState("");
+  const [availableStores, setAvailableStores] = useState<PublicWalletStoreSummary[]>([]);
+  const [storesLoading, setStoresLoading] = useState(false);
+  const [regError, setRegError] = useState<string | null>(null);
+  const [regLoading, setRegLoading] = useState(false);
+
+  // Empty wallet & native shell state
   const [emptyScannerOpen, setEmptyScannerOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [isIosDevice, setIsIosDevice] = useState(false);
   const [isStandaloneMode, setIsStandaloneMode] = useState(false);
+  const [isNativeApp, setIsNativeApp] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -131,11 +156,48 @@ export default function MultiStoreWalletShell({
     }
 
     const ua = navigator.userAgent || "";
+    const nativeRuntime = isCapacitorNative();
+    setIsNativeApp(nativeRuntime);
     setIsIosDevice(/iPad|iPhone|iPod/i.test(ua));
     setIsStandaloneMode(
-      window.matchMedia?.("(display-mode: standalone)").matches ||
+      nativeRuntime ||
+        window.matchMedia?.("(display-mode: standalone)").matches ||
         Boolean((navigator as Navigator & { standalone?: boolean }).standalone)
     );
+
+    let cleanupNative: (() => void) | null = null;
+    if (nativeRuntime) {
+      void registerNativePushNotifications();
+      void initNativeShell({
+        onDeepLink: (incomingUrl) => {
+          try {
+            const parsed = new URL(incomingUrl);
+            if (
+              parsed.hostname === "wclient.walink.ma" ||
+              parsed.hostname === "wjoin.walink.ma" ||
+              parsed.hostname === "walink.ma"
+            ) {
+              window.location.assign(parsed.toString());
+            }
+          } catch {
+            // ignore malformed deep links
+          }
+        },
+        onBackButton: () => {
+          if (emptyScannerOpen) {
+            setEmptyScannerOpen(false);
+            return true;
+          }
+          if (deleteConfirmOpen) {
+            setDeleteConfirmOpen(false);
+            return true;
+          }
+          return false;
+        },
+      }).then((fn) => {
+        cleanupNative = fn;
+      });
+    }
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -143,7 +205,7 @@ export default function MultiStoreWalletShell({
     };
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
 
-    if ("serviceWorker" in navigator) {
+    if (!nativeRuntime && "serviceWorker" in navigator) {
       navigator.serviceWorker
         .register("/api/sw", { scope: "/", updateViaCache: "none" })
         .then((reg) => reg.update().catch(() => {}))
@@ -152,8 +214,29 @@ export default function MultiStoreWalletShell({
 
     return () => {
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      cleanupNative?.();
     };
-  }, []);
+  }, [deleteConfirmOpen, emptyScannerOpen]);
+
+  useEffect(() => {
+    if (!locked || authTab !== "register" || availableStores.length > 0) return;
+    let cancelled = false;
+    setStoresLoading(true);
+    void fetch("/api/wallet/stores", { signal: AbortSignal.timeout(8000) })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { stores?: PublicWalletStoreSummary[] } | null) => {
+        if (!cancelled && Array.isArray(data?.stores)) {
+          setAvailableStores(data.stores);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setStoresLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authTab, availableStores.length, locked]);
 
   // Silent session cookie bootstrap when opening /pass/[serial] directly with a server-signed bootstrapToken
   useEffect(() => {
@@ -171,6 +254,7 @@ export default function MultiStoreWalletShell({
 
   const handleSelectCard = useCallback((serial: string) => {
     setActiveSerial(serial);
+    void triggerNativeHaptic("light");
     if (typeof window !== "undefined" && window.location.pathname === "/wallet") {
       try {
         const url = new URL(window.location.href);
@@ -262,6 +346,136 @@ export default function MultiStoreWalletShell({
     );
   }, []);
 
+  const handleLogout = useCallback(async () => {
+    try {
+      await fetch("/api/wallet/session", {
+        method: "DELETE",
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch {
+      // Clear local UI state regardless of transient errors
+    }
+    setIdentity(null);
+    setCards([]);
+    setActiveSerial(null);
+    setLocked(true);
+    setAuthTab("unlock");
+  }, []);
+
+  const handleDeleteAccount = useCallback(async () => {
+    const res = await fetch("/api/wallet/account", {
+      method: "DELETE",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      throw new Error("Delete account failed");
+    }
+    void triggerNativeHaptic("warning");
+    setIdentity(null);
+    setCards([]);
+    setActiveSerial(null);
+    setLocked(true);
+    setAuthTab("register");
+  }, []);
+
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegError(null);
+
+    const cleanName = regName.trim();
+    const normalized = normalizeMoroccanPhone(regPhone);
+    const cleanPin = regPin.replace(/\D/g, "").slice(0, 4);
+
+    if (cleanName.length < 2) {
+      setRegError(
+        locale === "fr"
+          ? "Veuillez saisir votre nom complet"
+          : locale === "es"
+            ? "Introduce tu nombre completo"
+            : "يرجى إدخال الاسم الكامل"
+      );
+      return;
+    }
+
+    if (!isValidMoroccanPhone(normalized)) {
+      setRegError(
+        locale === "fr"
+          ? "Numéro de téléphone marocain invalide"
+          : locale === "es"
+            ? "Número de teléfono inválido"
+            : "يرجى إدخال رقم هاتف مغربي صحيح"
+      );
+      return;
+    }
+
+    if (cleanPin.length > 0 && cleanPin.length !== 4) {
+      setRegError(
+        locale === "fr"
+          ? "Le code PIN doit contenir exactement 4 chiffres"
+          : locale === "es"
+            ? "El PIN debe tener 4 dígitos"
+            : "الرمز السري يجب أن يتكون من 4 أرقام"
+      );
+      return;
+    }
+
+    setRegLoading(true);
+    try {
+      const res = await fetch("/api/wallet/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(10000),
+        body: JSON.stringify({
+          name: cleanName,
+          phone: normalized,
+          pin: cleanPin || undefined,
+          storeSlug: regStoreSlug || undefined,
+          lang: locale,
+        }),
+      });
+      const data = (await res.json()) as {
+        success?: boolean;
+        requiresUnlock?: boolean;
+        identity?: CustomerWalletPayload["identity"] | null;
+        cards?: WalletCardEntry[];
+        error?: string;
+      };
+
+      if (res.status === 409 && data.requiresUnlock) {
+        setUnlockPhone(formatPhoneInputValue(normalized));
+        setUnlockError(data.error || null);
+        setAuthTab("unlock");
+        setRegLoading(false);
+        return;
+      }
+
+      if (!res.ok || !data.success) {
+        setRegError(data.error || "تعذر التسجيل حالياً");
+        setRegLoading(false);
+        return;
+      }
+
+      const nextCards = data.cards || [];
+      setIdentity(data.identity || null);
+      setCards(nextCards);
+      setActiveSerial(
+        data.identity?.defaultPassSerial || nextCards[0]?.customer.passSerial || null
+      );
+      setLocked(false);
+      void triggerNativeHaptic("success");
+    } catch {
+      setRegError(
+        locale === "fr"
+          ? "Impossible de contacter le serveur, veuillez réessayer"
+          : locale === "es"
+            ? "No se pudo conectar con el servidor, inténtalo de nuevo"
+            : "تعذر الاتصال بالخادم، يرجى المحاولة مجدداً"
+      );
+    } finally {
+      setRegLoading(false);
+    }
+  };
+
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setUnlockError(null);
@@ -331,6 +545,7 @@ export default function MultiStoreWalletShell({
         data.identity?.defaultPassSerial || nextCards[0]?.customer.passSerial || null
       );
       setLocked(false);
+      void triggerNativeHaptic("success");
     } catch {
       setUnlockError(
         locale === "fr"
@@ -346,13 +561,13 @@ export default function MultiStoreWalletShell({
 
   const isRtl = locale === "ar";
 
-  // 1. WALLET UNLOCK SCREEN (No active cookie)
+  // 1. WALLET AUTH HUB (Registration + Recovery when no active session cookie)
   if (locked) {
     return (
       <main
         dir={isRtl ? "rtl" : "ltr"}
         lang={locale}
-        className="min-h-[100dvh] w-full bg-[#EFEAE4] text-[#161514] flex flex-col items-center justify-center px-4 py-8"
+        className="min-h-[100dvh] safe-area-top safe-area-bottom w-full bg-[#EFEAE4] text-[#161514] flex flex-col items-center justify-center px-4 py-8"
       >
         <div className="w-full max-w-md space-y-4">
           <div className="flex items-center justify-between">
@@ -360,10 +575,10 @@ export default function MultiStoreWalletShell({
               <ShieldCheck className="h-4 w-4 text-[#F85B04]" />
               <span>
                 {locale === "fr"
-                  ? "Mon Portefeuille"
+                  ? "Walink • Mon Portefeuille"
                   : locale === "es"
-                    ? "Mi Cartera"
-                    : "بطاقاتي • فتح المحفظة"}
+                    ? "Walink • Mi Cartera"
+                    : "Walink • بطاقاتي"}
               </span>
             </div>
 
@@ -374,7 +589,7 @@ export default function MultiStoreWalletShell({
                   key={l}
                   type="button"
                   onClick={() => setLocale(l)}
-                  className={`min-h-[32px] px-2.5 rounded-full text-xs font-bold uppercase ${
+                  className={`min-h-[32px] px-2.5 rounded-full text-xs font-bold uppercase cursor-pointer ${
                     locale === l
                       ? "bg-[#161514] text-white"
                       : "text-[#161514]/70"
@@ -386,113 +601,364 @@ export default function MultiStoreWalletShell({
             </div>
           </div>
 
-          <section className="rounded-3xl bg-white p-6 shadow-sm border border-[#161514]/10 space-y-5">
-            <div className="text-center space-y-2">
-              <div className="mx-auto w-12 h-12 rounded-2xl bg-[#F85B04]/10 text-[#F85B04] flex items-center justify-center">
-                <Lock className="w-6 h-6" />
-              </div>
-              <h1 className="text-xl font-extrabold text-[#161514]">
-                {locale === "fr"
-                  ? "Récupérer vos cartes en boutique"
-                  : locale === "es"
-                    ? "Recuperar tus tarjetas en tienda"
-                    : "استرجاع محفظة بطاقاتك"}
-              </h1>
-              <p className="text-xs text-[#161514]/70 leading-relaxed">
-                {locale === "fr"
-                  ? "Saisissez votre téléphone puis demandez le code du jour (4 chiffres) au caissier d'un de vos magasins pour ouvrir toutes vos cartes."
-                  : locale === "es"
-                    ? "Introduce tu teléfono y pide el código del día (4 dígitos) al cajero de cualquiera de tus tiendas para abrir todas tus tarjetas."
-                    : "أدخل رقم هاتفك ثم اطلب كود اليوم (4 أرقام) من الكاشير داخل أي متجر مشترك لفتح جميع بطاقاتك فوراً."}
-              </p>
+          <section className="rounded-3xl bg-white p-5 sm:p-6 shadow-sm border border-[#161514]/10 space-y-5">
+            {/* Switch between Recovery and New Registration */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#EFEAE4] p-1">
+              <button
+                type="button"
+                onClick={() => setAuthTab("unlock")}
+                className={`min-h-[42px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  authTab === "unlock"
+                    ? "bg-white text-[#161514] shadow-sm"
+                    : "text-[#161514]/65 hover:text-[#161514]"
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5 text-[#F85B04]" />
+                <span>
+                  {locale === "fr"
+                    ? "Récupérer mes cartes"
+                    : locale === "es"
+                      ? "Recuperar tarjetas"
+                      : "استرجاع بطاقاتي"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthTab("register")}
+                className={`min-h-[42px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  authTab === "register"
+                    ? "bg-white text-[#161514] shadow-sm"
+                    : "text-[#161514]/65 hover:text-[#161514]"
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5 text-[#F85B04]" />
+                <span>
+                  {locale === "fr"
+                    ? "Nouveau compte"
+                    : locale === "es"
+                      ? "Nuevo registro"
+                      : "تسجيل جديد"}
+                </span>
+              </button>
             </div>
 
-            <form onSubmit={handleUnlockSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="wallet-unlock-phone"
-                  className="block text-xs font-bold text-[#161514]"
-                >
-                  {locale === "fr"
-                    ? "Téléphone"
-                    : locale === "es"
-                      ? "Teléfono"
-                      : "رقم الهاتف"}
-                </label>
-                <input
-                  id="wallet-unlock-phone"
-                  type="tel"
-                  inputMode="tel"
-                  dir="ltr"
-                  required
-                  maxLength={22}
-                  value={unlockPhone}
-                  onChange={(e) => {
-                    setUnlockPhone(formatPhoneInputValue(e.target.value));
-                    if (unlockError) setUnlockError(null);
-                  }}
-                  placeholder="06XXXXXXXX"
-                  className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-base text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="wallet-unlock-pin"
-                  className="block text-xs font-bold text-[#161514]"
-                >
-                  {locale === "fr"
-                    ? "Code du jour du caissier (4 chiffres)"
-                    : locale === "es"
-                      ? "Código del día en caja (4 dígitos)"
-                      : "كود اليوم من الكاشير (4 أرقام)"}
-                </label>
-                <input
-                  id="wallet-unlock-pin"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  dir="ltr"
-                  required
-                  maxLength={4}
-                  value={unlockPin}
-                  onChange={(e) => {
-                    setUnlockPin(e.target.value.replace(/\D/g, "").slice(0, 4));
-                    if (unlockError) setUnlockError(null);
-                  }}
-                  placeholder="••••"
-                  className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-center tracking-[0.5em] text-base font-mono text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none tabular-nums"
-                />
-              </div>
-
-              {unlockError && (
-                <div
-                  role="alert"
-                  className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-bold text-red-700 flex items-center gap-2"
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{unlockError}</span>
+            {authTab === "unlock" ? (
+              <>
+                <div className="text-center space-y-2">
+                  <div className="mx-auto w-12 h-12 rounded-2xl bg-[#F85B04]/10 text-[#F85B04] flex items-center justify-center">
+                    <Lock className="w-6 h-6" />
+                  </div>
+                  <h1 className="text-xl font-extrabold text-[#161514]">
+                    {locale === "fr"
+                      ? "Récupérer vos cartes en boutique"
+                      : locale === "es"
+                        ? "Recuperar tus tarjetas en tienda"
+                        : "استرجاع محفظة بطاقاتك"}
+                  </h1>
+                  <p className="text-xs text-[#161514]/70 leading-relaxed">
+                    {locale === "fr"
+                      ? "Saisissez votre téléphone puis votre code PIN personnel ou le code du jour (4 chiffres) remis par le caissier."
+                      : locale === "es"
+                        ? "Introduce tu teléfono y tu PIN personal o el código del día (4 dígitos) del cajero."
+                        : "أدخل رقم هاتفك ثم الرمز السري الشخصي أو كود اليوم (4 أرقام) من الكاشير لفتح جميع بطاقاتك فوراً."}
+                  </p>
                 </div>
-              )}
 
-              <button
-                type="submit"
-                disabled={unlockLoading}
-                className="w-full min-h-[50px] rounded-2xl bg-[#F85B04] hover:bg-[#e05203] text-white font-extrabold text-sm shadow-lg shadow-[#F85B04]/25 disabled:opacity-60 transition cursor-pointer"
+                <form onSubmit={handleUnlockSubmit} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="wallet-unlock-phone"
+                      className="block text-xs font-bold text-[#161514]"
+                    >
+                      {locale === "fr"
+                        ? "Téléphone"
+                        : locale === "es"
+                          ? "Teléfono"
+                          : "رقم الهاتف"}
+                    </label>
+                    <input
+                      id="wallet-unlock-phone"
+                      type="tel"
+                      inputMode="tel"
+                      dir="ltr"
+                      required
+                      maxLength={22}
+                      value={unlockPhone}
+                      onChange={(e) => {
+                        setUnlockPhone(formatPhoneInputValue(e.target.value));
+                        if (unlockError) setUnlockError(null);
+                      }}
+                      placeholder="06XXXXXXXX"
+                      className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-base text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="wallet-unlock-pin"
+                      className="block text-xs font-bold text-[#161514]"
+                    >
+                      {locale === "fr"
+                        ? "Code du jour ou PIN personnel (4 chiffres)"
+                        : locale === "es"
+                          ? "Código del día o PIN personal (4 dígitos)"
+                          : "كود اليوم من الكاشير أو رمز PIN (4 أرقام)"}
+                    </label>
+                    <input
+                      id="wallet-unlock-pin"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      dir="ltr"
+                      required
+                      maxLength={4}
+                      value={unlockPin}
+                      onChange={(e) => {
+                        setUnlockPin(e.target.value.replace(/\D/g, "").slice(0, 4));
+                        if (unlockError) setUnlockError(null);
+                      }}
+                      placeholder="••••"
+                      className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-center tracking-[0.5em] text-base font-mono text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none tabular-nums"
+                    />
+                  </div>
+
+                  {unlockError && (
+                    <div
+                      role="alert"
+                      className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-bold text-red-700 flex items-center gap-2"
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{unlockError}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={unlockLoading}
+                    className="w-full min-h-[50px] rounded-2xl bg-[#F85B04] hover:bg-[#e05203] text-white font-extrabold text-sm shadow-lg shadow-[#F85B04]/25 disabled:opacity-60 transition cursor-pointer"
+                  >
+                    {unlockLoading
+                      ? locale === "fr"
+                        ? "Vérification..."
+                        : locale === "es"
+                          ? "Verificando..."
+                          : "جاري التحقق..."
+                      : locale === "fr"
+                        ? "Ouvrir mon portefeuille"
+                        : locale === "es"
+                          ? "Abrir mi cartera"
+                          : "فتح محفظتي"}
+                  </button>
+                </form>
+              </>
+            ) : (
+              <>
+                <div className="text-center space-y-2">
+                  <div className="mx-auto w-12 h-12 rounded-2xl bg-[#F85B04]/10 text-[#F85B04] flex items-center justify-center">
+                    <UserPlus className="w-6 h-6" />
+                  </div>
+                  <h1 className="text-xl font-extrabold text-[#161514]">
+                    {locale === "fr"
+                      ? "Créer votre portefeuille fidélité"
+                      : locale === "es"
+                        ? "Crear tu cartera de fidelidad"
+                        : "إنشاء محفظة بطاقات جديدة"}
+                  </h1>
+                  <p className="text-xs text-[#161514]/70 leading-relaxed">
+                    {locale === "fr"
+                      ? "Inscrivez-vous en quelques secondes, choisissez un commerce ou scannez son QR code juste après."
+                      : locale === "es"
+                        ? "Regístrate en segundos y elige una tienda o escanea su código QR."
+                        : "سجّل في ثوانٍ باسمك ورقم هاتفك، واختر متجراً للبدء أو امسح QR داخل المحفظة لاحقاً."}
+                  </p>
+                </div>
+
+                <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="wallet-reg-name"
+                      className="block text-xs font-bold text-[#161514]"
+                    >
+                      {locale === "fr"
+                        ? "Nom complet"
+                        : locale === "es"
+                          ? "Nombre completo"
+                          : "الاسم الكامل"}
+                    </label>
+                    <input
+                      id="wallet-reg-name"
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={regName}
+                      onChange={(e) => {
+                        setRegName(e.target.value);
+                        if (regError) setRegError(null);
+                      }}
+                      placeholder={
+                        locale === "fr"
+                          ? "Ex: Karim Benali"
+                          : locale === "es"
+                            ? "Ej: Karim Benali"
+                            : "مثال: كريم بناني"
+                      }
+                      className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-base text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="wallet-reg-phone"
+                      className="block text-xs font-bold text-[#161514]"
+                    >
+                      {locale === "fr"
+                        ? "Téléphone"
+                        : locale === "es"
+                          ? "Teléfono"
+                          : "رقم الهاتف"}
+                    </label>
+                    <input
+                      id="wallet-reg-phone"
+                      type="tel"
+                      inputMode="tel"
+                      dir="ltr"
+                      required
+                      maxLength={22}
+                      value={regPhone}
+                      onChange={(e) => {
+                        setRegPhone(formatPhoneInputValue(e.target.value));
+                        if (regError) setRegError(null);
+                      }}
+                      placeholder="06XXXXXXXX"
+                      className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-base text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="wallet-reg-pin"
+                      className="block text-xs font-bold text-[#161514]"
+                    >
+                      {locale === "fr"
+                        ? "Code PIN personnel (4 chiffres, optionnel)"
+                        : locale === "es"
+                          ? "PIN personal (4 dígitos, opcional)"
+                          : "رمز PIN شخصي للاسترجاع (4 أرقام - اختياري)"}
+                    </label>
+                    <input
+                      id="wallet-reg-pin"
+                      type="text"
+                      inputMode="numeric"
+                      dir="ltr"
+                      maxLength={4}
+                      value={regPin}
+                      onChange={(e) => {
+                        setRegPin(e.target.value.replace(/\D/g, "").slice(0, 4));
+                        if (regError) setRegError(null);
+                      }}
+                      placeholder="••••"
+                      className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-center tracking-[0.5em] text-base font-mono text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none tabular-nums"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="wallet-reg-store"
+                      className="flex items-center gap-1.5 text-xs font-bold text-[#161514]"
+                    >
+                      <Store className="w-3.5 h-3.5 text-[#F85B04]" />
+                      <span>
+                        {locale === "fr"
+                          ? "Choisir une boutique (optionnel)"
+                          : locale === "es"
+                            ? "Elegir una tienda (opcional)"
+                            : "اختر متجراً للبدء (اختياري)"}
+                      </span>
+                    </label>
+                    <select
+                      id="wallet-reg-store"
+                      value={regStoreSlug}
+                      onChange={(e) => setRegStoreSlug(e.target.value)}
+                      className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-sm text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none"
+                    >
+                      <option value="">
+                        {storesLoading
+                          ? locale === "fr"
+                            ? "Chargement des boutiques..."
+                            : locale === "es"
+                              ? "Cargando tiendas..."
+                              : "جاري تحميل المتاجر..."
+                          : locale === "fr"
+                            ? "— Scanner un QR plus tard —"
+                            : locale === "es"
+                              ? "— Escanear QR más tarde —"
+                              : "— سأمسح رمز QR داخل المتجر لاحقاً —"}
+                      </option>
+                      {availableStores.map((st) => (
+                        <option key={st.id} value={st.slug}>
+                          {st.name} ({st.city})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {regError && (
+                    <div
+                      role="alert"
+                      className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-bold text-red-700 flex items-center gap-2"
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{regError}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={regLoading}
+                    className="w-full min-h-[50px] rounded-2xl bg-[#161514] hover:bg-[#2A2826] text-white font-extrabold text-sm shadow-lg disabled:opacity-60 transition cursor-pointer"
+                  >
+                    {regLoading
+                      ? locale === "fr"
+                        ? "Création..."
+                        : locale === "es"
+                          ? "Creando..."
+                          : "جاري الإنشاء..."
+                      : locale === "fr"
+                        ? "Créer mon portefeuille"
+                        : locale === "es"
+                          ? "Crear mi cartera"
+                          : "إنشاء المحفظة الآن"}
+                  </button>
+                </form>
+              </>
+            )}
+
+            <div className="pt-2 border-t border-[#161514]/10 flex items-center justify-center gap-4 text-[11px] text-[#161514]/60">
+              <a
+                href="https://walink.ma/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline hover:text-[#161514]"
               >
-                {unlockLoading
-                  ? locale === "fr"
-                    ? "Vérification..."
-                    : locale === "es"
-                      ? "Verificando..."
-                      : "جاري التحقق..."
-                  : locale === "fr"
-                    ? "Ouvrir mon portefeuille"
-                    : locale === "es"
-                      ? "Abrir mi cartera"
-                      : "فتح محفظتي"}
-              </button>
-            </form>
+                {locale === "fr"
+                  ? "Politique de confidentialité"
+                  : locale === "es"
+                    ? "Política de privacidad"
+                    : "سياسة الخصوصية"}
+              </a>
+              <a
+                href="https://walink.ma/support"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline hover:text-[#161514]"
+              >
+                {locale === "fr"
+                  ? "Assistance"
+                  : locale === "es"
+                    ? "Soporte"
+                    : "الدعم والمساعدة"}
+              </a>
+            </div>
           </section>
         </div>
       </main>
@@ -582,8 +1048,8 @@ export default function MultiStoreWalletShell({
             </button>
           </section>
 
-          {/* Home Screen Install Helper */}
-          {!isStandaloneMode && (
+          {/* Home Screen Install Helper (Browser only; never shown inside native iOS/Android apps) */}
+          {!isNativeApp && !isStandaloneMode && (
             <section className="rounded-2xl bg-white p-4 border border-[#161514]/10 shadow-sm space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-bold text-[#161514]">
                 <Smartphone className="w-4 h-4 text-[#F85B04]" />
@@ -663,6 +1129,37 @@ export default function MultiStoreWalletShell({
               </div>
             </section>
           )}
+          {/* Account Controls (Logout & Permanent Account Deletion for Apple/Google compliance) */}
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-[11px] font-bold text-[#161514] border border-[#161514]/15 hover:bg-[#EFEAE4] cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>
+                {locale === "fr"
+                  ? "Se déconnecter"
+                  : locale === "es"
+                    ? "Cerrar sesión"
+                    : "تسجيل الخروج"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDeleteConfirmOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3.5 py-2 text-[11px] font-bold text-red-700 border border-red-200 hover:bg-red-100 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>
+                {locale === "fr"
+                  ? "Supprimer mon compte"
+                  : locale === "es"
+                    ? "Eliminar mi cuenta"
+                    : "حذف الحساب"}
+              </span>
+            </button>
+          </div>
         </div>
 
         <nav
@@ -691,6 +1188,80 @@ export default function MultiStoreWalletShell({
           onWalletCardAdded={handleWalletCardAdded}
           onSelectExistingCard={handleSelectCard}
         />
+
+        {deleteConfirmOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="wallet-delete-account-title"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          >
+            <button
+              type="button"
+              aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
+              onClick={() => !deletingAccount && setDeleteConfirmOpen(false)}
+              className="fixed inset-0 bg-black/60 backdrop-blur-sm cursor-default"
+            />
+            <div
+              dir={isRtl ? "rtl" : "ltr"}
+              className="relative z-10 w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border border-[#161514]/10 space-y-4 text-[#161514]"
+            >
+              <div className="flex items-center gap-2.5 text-red-700">
+                <Trash2 className="w-5 h-5 shrink-0" />
+                <h2 id="wallet-delete-account-title" className="text-base font-extrabold">
+                  {locale === "fr"
+                    ? "Supprimer définitivement le compte ?"
+                    : locale === "es"
+                      ? "¿Eliminar tu cuenta permanentemente?"
+                      : "هل تريد حذف حسابك نهائياً؟"}
+                </h2>
+              </div>
+              <p className="text-xs text-[#161514]/75 leading-relaxed">
+                {locale === "fr"
+                  ? "Votre portefeuille et toutes vos données associées seront supprimés définitivement."
+                  : locale === "es"
+                    ? "Tu cartera y todos los datos asociados se eliminarán permanentemente."
+                    : "سيتم حذف محفظتك وبياناتها بشكل نهائي لا يمكن التراجع عنه."}
+              </p>
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={deletingAccount}
+                  onClick={() => setDeleteConfirmOpen(false)}
+                  className="flex-1 min-h-[44px] rounded-2xl bg-[#EFEAE4] text-[#161514] text-xs font-bold cursor-pointer"
+                >
+                  {locale === "fr" ? "Annuler" : locale === "es" ? "Cancelar" : "إلغاء"}
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingAccount}
+                  onClick={async () => {
+                    setDeletingAccount(true);
+                    try {
+                      await handleDeleteAccount();
+                      setDeleteConfirmOpen(false);
+                    } finally {
+                      setDeletingAccount(false);
+                    }
+                  }}
+                  className="flex-1 min-h-[44px] rounded-2xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold disabled:opacity-60 cursor-pointer"
+                >
+                  {deletingAccount
+                    ? locale === "fr"
+                      ? "Suppression..."
+                      : locale === "es"
+                        ? "Eliminando..."
+                        : "جاري الحذف..."
+                    : locale === "fr"
+                      ? "Confirmer"
+                      : locale === "es"
+                        ? "Confirmar"
+                        : "تأكيد الحذف"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
     );
   }
@@ -719,6 +1290,8 @@ export default function MultiStoreWalletShell({
         onWalletCardAdded: handleWalletCardAdded,
         onCardStamped: handleCardStamped,
         onPushSynced: handlePushSynced,
+        onLogout: handleLogout,
+        onDeleteAccount: handleDeleteAccount,
       }}
     />
   );

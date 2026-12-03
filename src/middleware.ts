@@ -44,12 +44,17 @@ export async function middleware(req: NextRequest) {
   const isLocalhost = isLoopbackHost;
 
   // -------------------------------------------------------------
-  // 0. UNIVERSAL PASSKIT & GOOGLE WALLET MEDIA BYPASS
-  // Required so iPhones calling webServiceURL (/api/apple/v1/...) and Google Wallet
-  // fetching /api/pass/*/stamps-image or /api/pass/*/pkpass on ANY domain
-  // (walink.ma, www.walink.ma, wclient.walink.ma) never hit Stealth 404!
+  // 0. UNIVERSAL PASSKIT, GOOGLE WALLET MEDIA & DEEP-LINK VERIFICATION
+  // Required so iPhones/Android calling webServiceURL (/api/apple/v1/...),
+  // Google Wallet fetching /api/pass/*/stamps-image, and Universal/App Links
+  // (/.well-known/*) on ANY Walink domain never hit Stealth 404!
   // -------------------------------------------------------------
-  if (pathname.startsWith("/api/apple/") || pathname.startsWith("/api/pass/")) {
+  if (
+    pathname.startsWith("/api/apple/") ||
+    pathname.startsWith("/api/pass/") ||
+    pathname === "/.well-known/apple-app-site-association" ||
+    pathname === "/.well-known/assetlinks.json"
+  ) {
     return NextResponse.next();
   }
 

@@ -1,0 +1,89 @@
+name: Android Google Play Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_to_play:
+        description: "Upload AAB to Google Play internal track (requires GOOGLE_PLAY_SERVICE_ACCOUNT_JSON secret)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+  push:
+    tags:
+      - "android-v*"
+
+jobs:
+  build_android:
+    name: Build Android AAB & APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Install mobile dependencies & sync Capacitor Android
+        working-directory: mobile
+        run: |
+          npm ci || npm install
+          npx cap sync android
+
+      - name: Decode Android upload keystore (if configured)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/walink-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/walink-release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; building unsigned/debug-signed artifacts for preview only."
+          fi
+
+      - name: Build Android AAB (bundleRelease) & APK (assembleRelease)
+        working-directory: mobile/android
+        env:
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_KEYSTORE_PATH: ${{ env.ANDROID_KEYSTORE_PATH }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew bundleRelease assembleRelease
+
+      - name: Upload AAB and APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: walink-wallet-android-release
+          path: |
+            mobile/android/app/build/outputs/bundle/release/*.aab
+            mobile/android/app/build/outputs/apk/release/*.apk
+          retention-days: 14
+
+      - name: Upload AAB to Google Play Console (Internal Track)
+        if: ${{ (github.event_name == 'push' || inputs.upload_to_play == 'true') && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' && secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ma.walink.wallet
+          releaseFiles: mobile/android/app/build/outputs/bundle/release/*.aab
+          track: internal
+          status: completed
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/walink-release.jks" || true

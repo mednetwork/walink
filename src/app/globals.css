@@ -453,3 +453,18 @@ html {
     object-fit: contain !important;
   }
 }
+
+/* Native Capacitor iOS / Android Safe-Area & Overscroll Support */
+.safe-area-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-area-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@supports (overscroll-behavior-y: contain) {
+  body {
+    overscroll-behavior-y: contain;
+  }
+}

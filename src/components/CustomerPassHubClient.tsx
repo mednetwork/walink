@@ -27,6 +27,8 @@ import {
   History,
   Pin,
   Plus,
+  LogOut,
+  Trash2,
 } from "lucide-react";
 import WalletPassPreview, { getMerchantLucideIcon } from "@/components/WalletPassPreview";
 import CustomerQrScannerModal, {
@@ -34,6 +36,7 @@ import CustomerQrScannerModal, {
   WalletCardSummary,
 } from "@/components/CustomerQrScannerModal";
 import type { CustomerWalletPayload, WalletCardEntry } from "@/lib/customer-session";
+import { isCapacitorNative, triggerNativeHaptic } from "@/lib/native-bridge";
 import { formatTimeAgo, formatStamps } from "@/lib/utils";
 import {
   formatCashbackBalance,
@@ -167,6 +170,8 @@ export interface CustomerWalletContext {
   onWalletCardAdded: (card: WalletCardEntry) => void;
   onCardStamped: (payload: SelfStampSuccessPayload) => void;
   onPushSynced?: (subscriptionJson: string) => void;
+  onLogout?: () => void;
+  onDeleteAccount?: () => Promise<void>;
 }
 
 interface CustomerPassHubClientProps {
@@ -667,6 +672,9 @@ export default function CustomerPassHubClient({
   const [isIos, setIsIos] = useState(false);
   const [isIosNonSafari, setIsIosNonSafari] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
+  const [isNativeApp, setIsNativeApp] = useState(false);
+  const [isDeleteAccountModalOpen, setIsDeleteAccountModalOpen] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [copiedPassLink, setCopiedPassLink] = useState(false);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
@@ -699,6 +707,7 @@ export default function CustomerPassHubClient({
       });
 
       walletContext?.onCardStamped(payload);
+      void triggerNativeHaptic("success");
 
       const stampsLeft = Math.max(
         0,
@@ -761,8 +770,11 @@ export default function CustomerPassHubClient({
       setIsIos(isIosDevice);
       setIsIosNonSafari(isNonSafariIos);
 
-      // Detect standalone display mode across iOS WebClips and Android/Desktop PWAs
+      // Detect standalone display mode across Capacitor native, iOS WebClips, and PWAs
+      const nativeRuntime = isCapacitorNative();
+      setIsNativeApp(nativeRuntime);
       const isStandaloneMode =
+        nativeRuntime ||
         Boolean(window.matchMedia?.("(display-mode: standalone)")?.matches) ||
         (isStandaloneNavigator(navigator) && navigator.standalone === true);
       setIsStandalone(isStandaloneMode);
@@ -1251,6 +1263,7 @@ export default function CustomerPassHubClient({
   // Trigger 2-second Push Notification Popup once per session when notifications are not enabled
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (isNativeApp) return;
     if (notificationsEnabled || pushPermissionDenied) return;
     if (pushPermission === "unsupported" && !(isIos && !isStandalone)) return;
     if (
@@ -1296,6 +1309,7 @@ export default function CustomerPassHubClient({
     googleWalletModal.isOpen,
     isAndroidInstallModalOpen,
     isIos,
+    isNativeApp,
     isQrScannerOpen,
     isStandalone,
     isWalletModalOpen,
@@ -1372,7 +1386,7 @@ export default function CustomerPassHubClient({
             if (isPhysicalEarnTransaction(latestTx)) {
               triggerReviewPopupForTx(
                 latestTx?.id ||
-                  `stamp-${data.customer.passSerial}-${newStamps}-${data.customer.totalVisits}`,
+                `stamp-${data.customer.passSerial}-${newStamps}-${data.customer.totalVisits}`,
                 data.customer
               );
             }
@@ -1470,7 +1484,7 @@ export default function CustomerPassHubClient({
               if (isPhysicalEarnTransaction(latestTx)) {
                 triggerReviewPopupForTx(
                   latestTx?.id ||
-                    `cashback-${data.customer.passSerial}-${newCashback}-${data.customer.totalVisits}`,
+                  `cashback-${data.customer.passSerial}-${newCashback}-${data.customer.totalVisits}`,
                   data.customer
                 );
               }
@@ -2056,9 +2070,8 @@ export default function CustomerPassHubClient({
 
         {customer.isActivated === false && (
           <div
-            className={`p-3.5 rounded-2xl bg-[#FFFBEB] border border-[#FCD34D] text-[#92400E] text-xs font-semibold flex items-start gap-2.5 shadow-sm ${
-              isRTL ? "text-right" : "text-left"
-            }`}
+            className={`p-3.5 rounded-2xl bg-[#FFFBEB] border border-[#FCD34D] text-[#92400E] text-xs font-semibold flex items-start gap-2.5 shadow-sm ${isRTL ? "text-right" : "text-left"
+              }`}
           >
             <Gift className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
             <p className="leading-relaxed">
@@ -2156,54 +2169,58 @@ export default function CustomerPassHubClient({
             </div>
           </button>
 
-          {/* Direct Home Screen Installation Button (All Devices: iPhone & Android) */}
-          <button
-            type="button"
-            onClick={handleInstallHomeScreen}
-            aria-label={
-              locale === "fr"
-                ? "Ajouter à l'écran d'accueil sans Wallet"
-                : locale === "es"
-                  ? "Añadir a la pantalla de inicio sin Wallet"
-                  : "إضافة البطاقة إلى الشاشة الرئيسية بدون Wallet"
-            }
-            className="w-full min-h-[58px] px-4 py-2 rounded-2xl bg-[#161514] hover:bg-[#2A2826] hover:opacity-95 text-white flex items-center justify-center gap-3.5 border border-[#F85B04]/30 shadow-md transition-all active:scale-[0.98] cursor-pointer"
-          >
-            <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0 border border-white/20">
-              <Smartphone className="w-5 h-5 text-emerald-100" />
-            </div>
-            <div className="flex flex-col text-start leading-tight select-none">
-              <span className="text-[11px] font-normal tracking-tight text-emerald-100">
-                {locale === "ar"
-                  ? "تثبيت البطاقة كتطبيق بدون Wallet"
-                  : locale === "fr"
-                    ? "Installer l'application sans Wallet"
-                    : "Instalar aplicación sin Wallet"}
-              </span>
-              <span className="text-[15px] font-bold tracking-tight text-white -mt-0.5">
-                {isInstalled
-                  ? locale === "ar"
-                    ? "✅ البطاقة مثبتة في شاشتك الرئيسية"
-                    : locale === "fr"
-                      ? "✅ Carte installée sur l'écran d'accueil"
-                      : "✅ Tarjeta instalada en inicio"
-                  : locale === "ar"
-                    ? "📲 إضافة إلى الشاشة الرئيسية"
-                    : locale === "fr"
-                      ? "📲 Ajouter à l'écran d'accueil"
-                      : "📲 Añadir a la pantalla de inicio"}
-              </span>
-            </div>
-          </button>
+          {/* Direct Home Screen Installation Button (Web/Browser only; hidden in native App Store/Play builds) */}
+          {!isNativeApp && (
+            <>
+              <button
+                type="button"
+                onClick={handleInstallHomeScreen}
+                aria-label={
+                  locale === "fr"
+                    ? "Ajouter à l'écran d'accueil sans Wallet"
+                    : locale === "es"
+                      ? "Añadir a la pantalla de inicio sin Wallet"
+                      : "إضافة البطاقة إلى الشاشة الرئيسية بدون Wallet"
+                }
+                className="w-full min-h-[58px] px-4 py-2 rounded-2xl bg-[#161514] hover:bg-[#2A2826] hover:opacity-95 text-white flex items-center justify-center gap-3.5 border border-[#F85B04]/30 shadow-md transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0 border border-white/20">
+                  <Smartphone className="w-5 h-5 text-emerald-100" />
+                </div>
+                <div className="flex flex-col text-start leading-tight select-none">
+                  <span className="text-[11px] font-normal tracking-tight text-emerald-100">
+                    {locale === "ar"
+                      ? "تثبيت البطاقة كتطبيق بدون Wallet"
+                      : locale === "fr"
+                        ? "Installer l'application sans Wallet"
+                        : "Instalar aplicación sin Wallet"}
+                  </span>
+                  <span className="text-[15px] font-bold tracking-tight text-white -mt-0.5">
+                    {isInstalled
+                      ? locale === "ar"
+                        ? "✅ البطاقة مثبتة في شاشتك الرئيسية"
+                        : locale === "fr"
+                          ? "✅ Carte installée sur l'écran d'accueil"
+                          : "✅ Tarjeta instalada en inicio"
+                      : locale === "ar"
+                        ? "📲 إضافة إلى الشاشة الرئيسية"
+                        : locale === "fr"
+                          ? "📲 Ajouter à l'écran d'accueil"
+                          : "📲 Añadir a la pantalla de inicio"}
+                  </span>
+                </div>
+              </button>
 
-          {/* Dual-Choice Reassurance Note */}
-          <p className="text-[11px] text-[#161514]/65 bg-[#EFEAE4] border border-[#161514]/10 rounded-2xl px-3.5 py-2.5 leading-relaxed text-center">
-            {locale === "fr"
-              ? "✨ Choisissez votre mode préféré : ajoutez la carte à Apple / Google Wallet, à l'écran d'accueil, ou aux deux ensemble — vos tampons et alertes restent synchronisés."
-              : locale === "es"
-                ? "✨ Elige tu forma favorita: añade la tarjeta a Apple / Google Wallet, a la pantalla de inicio o a ambos a la vez — tu saldo y alertas se sincronizan automáticamente."
-                : "✨ اختر الطريقة التي تناسبك: أضف البطاقة إلى Apple / Google Wallet، أو إلى الشاشة الرئيسية، أو إليهما معاً — رصيدك وإشعاراتك يتزامنان تلقائياً."}
-          </p>
+              {/* Dual-Choice Reassurance Note */}
+              <p className="text-[11px] text-[#161514]/65 bg-[#EFEAE4] border border-[#161514]/10 rounded-2xl px-3.5 py-2.5 leading-relaxed text-center">
+                {locale === "fr"
+                  ? "✨ Choisissez votre mode préféré : ajoutez la carte à Apple / Google Wallet, à l'écran d'accueil, ou aux deux ensemble — vos tampons et alertes restent synchronisés."
+                  : locale === "es"
+                    ? "✨ Elige tu forma favorita: añade la tarjeta a Apple / Google Wallet, a la pantalla de inicio o a ambos a la vez — tu saldo y alertas se sincronizan automáticamente."
+                    : "✨ اختر الطريقة التي تناسبك: أضف البطاقة إلى Apple / Google Wallet، أو إلى الشاشة الرئيسية، أو إليهما معاً — رصيدك وإشعاراتك يتزامنان تلقائياً."}
+              </p>
+            </>
+          )}
         </div>
 
         {/* Viral Customer Referral Card */}
@@ -2582,7 +2599,137 @@ export default function CustomerPassHubClient({
               ? `Tarjeta digital oficial de ${merchant.name}`
               : `البطاقة الرقمية الرسمية لـ ${merchant.name}`}
         </p>
+
+        {walletContext && (walletContext.onLogout || walletContext.onDeleteAccount) && (
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+            {walletContext.onLogout && (
+              <button
+                type="button"
+                onClick={walletContext.onLogout}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-[11px] font-bold text-[#161514] border border-[#161514]/15 hover:bg-[#EFEAE4] cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>
+                  {locale === "fr"
+                    ? "Se déconnecter"
+                    : locale === "es"
+                      ? "Cerrar sesión"
+                      : "تسجيل الخروج"}
+                </span>
+              </button>
+            )}
+            {walletContext.onDeleteAccount && (
+              <button
+                type="button"
+                onClick={() => setIsDeleteAccountModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3.5 py-2 text-[11px] font-bold text-red-700 border border-red-200 hover:bg-red-100 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {locale === "fr"
+                    ? "Supprimer mon compte"
+                    : locale === "es"
+                      ? "Eliminar mi cuenta"
+                      : "حذف الحساب"}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="pt-1 flex items-center justify-center gap-4 text-[11px] text-[#161514]/60">
+          <a
+            href="https://walink.ma/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline hover:text-[#161514]"
+          >
+            {locale === "fr" ? "Confidentialité" : locale === "es" ? "Privacidad" : "سياسة الخصوصية"}
+          </a>
+          <a
+            href="https://walink.ma/support"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline hover:text-[#161514]"
+          >
+            {locale === "fr" ? "Assistance" : locale === "es" ? "Soporte" : "الدعم والمساعدة"}
+          </a>
+        </div>
       </footer>
+
+      {isDeleteAccountModalOpen && walletContext?.onDeleteAccount && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="passhub-delete-account-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
+            onClick={() => !isDeletingAccount && setIsDeleteAccountModalOpen(false)}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm cursor-default"
+          />
+          <div
+            dir={isRTL ? "rtl" : "ltr"}
+            className="relative z-10 w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border border-[#161514]/10 space-y-4 text-[#161514]"
+          >
+            <div className="flex items-center gap-2.5 text-red-700">
+              <Trash2 className="w-5 h-5 shrink-0" />
+              <h2 id="passhub-delete-account-title" className="text-base font-extrabold">
+                {locale === "fr"
+                  ? "Supprimer définitivement le compte ?"
+                  : locale === "es"
+                    ? "¿Eliminar tu cuenta permanentemente?"
+                    : "هل تريد حذف حسابك نهائياً؟"}
+              </h2>
+            </div>
+            <p className="text-xs text-[#161514]/75 leading-relaxed">
+              {locale === "fr"
+                ? "Toutes vos cartes de fidélité, vos tampons, votre solde cashback et votre historique seront supprimés de façon permanente."
+                : locale === "es"
+                  ? "Todas tus tarjetas de fidelidad, sellos, saldo e historial se eliminarán permanentemente."
+                  : "سيتم حذف محفظتك وجميع بطاقات الولاء والأختام ورصيد النقاط وسجل المعاملات المرتبط برقم هاتفك بشكل نهائي لا يمكن التراجع عنه."}
+            </p>
+            <div className="flex items-center gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingAccount}
+                onClick={() => setIsDeleteAccountModalOpen(false)}
+                className="flex-1 min-h-[44px] rounded-2xl bg-[#EFEAE4] text-[#161514] text-xs font-bold cursor-pointer"
+              >
+                {locale === "fr" ? "Annuler" : locale === "es" ? "Cancelar" : "إلغاء"}
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingAccount}
+                onClick={async () => {
+                  setIsDeletingAccount(true);
+                  try {
+                    await walletContext.onDeleteAccount?.();
+                    setIsDeleteAccountModalOpen(false);
+                  } finally {
+                    setIsDeletingAccount(false);
+                  }
+                }}
+                className="flex-1 min-h-[44px] rounded-2xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold disabled:opacity-60 cursor-pointer"
+              >
+                {isDeletingAccount
+                  ? locale === "fr"
+                    ? "Suppression..."
+                    : locale === "es"
+                      ? "Eliminando..."
+                      : "جاري الحذف..."
+                  : locale === "fr"
+                    ? "Confirmer la suppression"
+                    : locale === "es"
+                      ? "Confirmar eliminación"
+                      : "تأكيد الحذف النهائي"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add to Wallet Modal & Spec Inspector */}
       {isWalletModalOpen && (

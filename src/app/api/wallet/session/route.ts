@@ -11,14 +11,32 @@ import { verifyPassBootstrapToken } from "@/lib/customer-session-token";
 import {
   checkJoinLookupRateLimit,
   ensureMerchantDailySalt,
+  timingSafeCompare,
   verifyDailyStampCode,
 } from "@/lib/daily-stamp-code";
 import { isValidMoroccanPhone, normalizeMoroccanPhone } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
+const WEAK_PINS = new Set([
+  "0000",
+  "1111",
+  "2222",
+  "3333",
+  "4444",
+  "5555",
+  "6666",
+  "7777",
+  "8888",
+  "9999",
+  "1234",
+  "4321",
+  "2580",
+]);
+
 interface LockedCustomerPinRow {
   id: string;
+  securityPin: string | null;
   failedPinAttempts: number;
   pinLockedUntil: Date | string | null;
 }
@@ -182,6 +200,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Optional App Store / Google Play Review demo bypass configured strictly via env vars
+    const reviewPhone = normalizeMoroccanPhone(
+      process.env.APPLE_REVIEW_PHONE || ""
+    );
+    const reviewCode = (process.env.APPLE_REVIEW_CODE || "").trim();
+    const isEnvReviewMatch =
+      Boolean(reviewPhone) &&
+      /^\d{4}$/.test(reviewCode) &&
+      timingSafeCompare(normalizedPhone, reviewPhone) &&
+      timingSafeCompare(cleanCode, reviewCode);
+
+    if (isEnvReviewMatch) {
+      await ensureCustomerIdentity({
+        phone: normalizedPhone,
+        name: "Apple Review Demo",
+      });
+      const reviewWallet = await loadCustomerWalletPayload(normalizedPhone, {
+        ensureForExistingCards: true,
+      });
+      const res = NextResponse.json({
+        success: true,
+        identity: reviewWallet?.identity ?? null,
+        cards: reviewWallet?.cards ?? [],
+      });
+      await setCustomerSessionCookie(res, normalizedPhone, hostHeader);
+      return res;
+    }
+
     const customerStores = await prisma.customer.findMany({
       where: {
         phone: normalizedPhone,
@@ -232,7 +278,7 @@ export async function POST(req: NextRequest) {
 
     const lockResult = await prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<LockedCustomerPinRow[]>`
-        SELECT id, failedPinAttempts, pinLockedUntil
+        SELECT id, securityPin, failedPinAttempts, pinLockedUntil
         FROM Customer
         WHERE phone = ${normalizedPhone}
         FOR UPDATE
@@ -266,9 +312,17 @@ export async function POST(req: NextRequest) {
         return { status: "locked" as const, minutesLeft };
       }
 
-      const matched = merchantSalts.some(({ merchantId, salt }) =>
+      const matchedDaily = merchantSalts.some(({ merchantId, salt }) =>
         verifyDailyStampCode(cleanCode, merchantId, salt)
       );
+      const matchedPersonalPin = rows.some((row) => {
+        const storedPin = typeof row.securityPin === "string" ? row.securityPin.trim() : "";
+        if (!/^\d{4}$/.test(storedPin) || WEAK_PINS.has(storedPin)) {
+          return false;
+        }
+        return timingSafeCompare(cleanCode, storedPin);
+      });
+      const matched = matchedDaily || matchedPersonalPin;
 
       if (!matched) {
         const nextAttempts = maxFailedAttempts + 1;
