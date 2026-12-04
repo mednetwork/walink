@@ -30,7 +30,9 @@ import {
   CUSTOMER_LOCALE_KEY,
   CUSTOMER_LOCALE_MANUAL_KEY,
   resolveClientCustomerLocale,
+  resolveLocalizedFeedbackText,
 } from "@/lib/customer-locale";
+import { getLocalizedRewardName } from "@/lib/i18n/rewards";
 import {
   formatPhoneInputValue,
   isValidMoroccanPhone,
@@ -105,9 +107,14 @@ export default function MultiStoreWalletShell({
 
   // Locale state (scoped ONLY to customer wallet/pass; defaults to French when device language is not ar/fr/es)
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  const initializedLocaleRef = useRef(false);
 
-  const handleLocaleChange = (nextLocale: Locale): void => {
+  const handleLocaleChange = useCallback((nextLocale: Locale): void => {
     setLocaleState(nextLocale);
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = nextLocale;
+      document.documentElement.dir = nextLocale === "ar" ? "rtl" : "ltr";
+    }
     if (typeof window !== "undefined") {
       try {
         localStorage.setItem(CUSTOMER_LOCALE_KEY, nextLocale);
@@ -115,15 +122,15 @@ export default function MultiStoreWalletShell({
       } catch {
         // Ignore storage write errors
       }
-      const url = new URL(window.location.href);
-      url.searchParams.set("lang", nextLocale);
-      window.history.replaceState({}, "", url.toString());
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("lang", nextLocale);
+        window.history.replaceState({}, "", url.toString());
+      } catch {
+        // Ignore history.replaceState restrictions in embedded WebViews
+      }
     }
-    if (typeof document !== "undefined") {
-      document.documentElement.lang = nextLocale;
-      document.documentElement.dir = nextLocale === "ar" ? "rtl" : "ltr";
-    }
-  };
+  }, []);
 
   const setLocale = handleLocaleChange;
 
@@ -189,7 +196,10 @@ export default function MultiStoreWalletShell({
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    setLocaleState(resolveClientCustomerLocale(initialLocale));
+    if (!initializedLocaleRef.current) {
+      initializedLocaleRef.current = true;
+      setLocaleState(resolveClientCustomerLocale(initialLocale));
+    }
 
     const ua = navigator.userAgent || "";
     const nativeRuntime = isCapacitorNative();
@@ -488,14 +498,26 @@ export default function MultiStoreWalletShell({
 
       if (res.status === 409 && data.requiresUnlock) {
         setUnlockPhone(formatPhoneInputValue(normalized));
-        setUnlockError(data.error || null);
+        setUnlockError(
+          resolveLocalizedFeedbackText(data.error, locale, {
+            ar: "هذا الرقم مسجل مسبقاً. يرجى استخدام تبويب «استرجاع بطاقاتي» لفتح محفظتك.",
+            fr: "Ce numéro est déjà inscrit. Utilisez l'onglet Récupération pour ouvrir votre portefeuille.",
+            es: "Este número ya está registrado. Usa la pestaña Recuperar para abrir tu cartera.",
+          })
+        );
         setAuthTab("unlock");
         setRegLoading(false);
         return;
       }
 
       if (!res.ok || !data.success) {
-        setRegError(data.error || "تعذر التسجيل حالياً");
+        setRegError(
+          resolveLocalizedFeedbackText(data.error, locale, {
+            ar: "تعذر التسجيل حالياً، يرجى المحاولة مجدداً",
+            fr: "Inscription impossible pour le moment, veuillez réessayer",
+            es: "No se pudo completar el registro ahora, inténtalo de nuevo",
+          })
+        );
         setRegLoading(false);
         return;
       }
@@ -572,12 +594,11 @@ export default function MultiStoreWalletShell({
 
       if (!res.ok || !data.success) {
         setUnlockError(
-          data.error ||
-            (locale === "fr"
-              ? "Identifiants incorrects"
-              : locale === "es"
-                ? "Credenciales incorrectas"
-                : "بيانات الدخول غير صحيحة"),
+          resolveLocalizedFeedbackText(data.error, locale, {
+            ar: "بيانات الدخول غير صحيحة",
+            fr: "Identifiants incorrects",
+            es: "Credenciales incorrectas",
+          })
         );
         setUnlockLoading(false);
         return;
@@ -929,15 +950,15 @@ export default function MultiStoreWalletShell({
                                   : "برنامج كاش باك على مشترياتك"
                             : scannedStore.loyaltyMode === "BOTH"
                               ? locale === "fr"
-                                ? `Récompense : ${scannedStore.rewardName}`
+                                ? `Récompense : ${getLocalizedRewardName(scannedStore.rewardName, locale)}`
                                 : locale === "es"
-                                  ? `Recompensa: ${scannedStore.rewardName}`
-                                  : `المكافأة: ${scannedStore.rewardName}`
+                                  ? `Recompensa: ${getLocalizedRewardName(scannedStore.rewardName, locale)}`
+                                  : `المكافأة: ${getLocalizedRewardName(scannedStore.rewardName, locale)}`
                               : locale === "fr"
-                                ? `Carte à tampons • Cadeau : ${scannedStore.rewardName}`
+                                ? `Carte à tampons • Cadeau : ${getLocalizedRewardName(scannedStore.rewardName, locale)}`
                                 : locale === "es"
-                                  ? `Tarjeta de sellos • Regalo: ${scannedStore.rewardName}`
-                                  : `بطاقة الأختام • الهدية: ${scannedStore.rewardName}`}
+                                  ? `Tarjeta de sellos • Regalo: ${getLocalizedRewardName(scannedStore.rewardName, locale)}`
+                                  : `بطاقة الأختام • الهدية: ${getLocalizedRewardName(scannedStore.rewardName, locale)}`}
                         </div>
 
                         {scannedStore.loyaltyMode === "BOTH" && (

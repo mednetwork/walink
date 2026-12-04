@@ -66,7 +66,9 @@ const REWARD_PLACEHOLDER = "{reward}";
 import {
   CUSTOMER_LOCALE_KEY,
   CUSTOMER_LOCALE_MANUAL_KEY,
+  hasArabicScript,
   resolveClientCustomerLocale,
+  resolveLocalizedFeedbackText,
 } from "@/lib/customer-locale";
 import { getInviteUrl, getJoinUrl } from "@/lib/urls";
 
@@ -437,23 +439,45 @@ function resolveBannerContent(
     case "radar":
       return {
         title: t.pass.radarAlertTitle,
-        message: fallbackMerchant.radarMessage || t.pass.radarAlertBody,
+        message:
+          locale !== "ar" && hasArabicScript(fallbackMerchant.radarMessage)
+            ? t.pass.radarAlertBody
+            : fallbackMerchant.radarMessage || t.pass.radarAlertBody,
         time,
         actionText,
       };
 
-    case "promo":
+    case "promo": {
+      const rawTitle = params?.campaignTitle || "";
+      const rawMsg = params?.campaignMessage || banner.message || "";
       return {
-        title: params?.campaignTitle || t.pass.promoBroadcastFallback,
-        message: params?.campaignMessage || banner.message,
+        title:
+          locale !== "ar" && hasArabicScript(rawTitle)
+            ? t.pass.promoBroadcastFallback
+            : rawTitle || t.pass.promoBroadcastFallback,
+        message:
+          locale !== "ar" && hasArabicScript(rawMsg)
+            ? locale === "fr"
+              ? `Une offre spéciale vous attend chez ${merchantName} !`
+              : `¡Una promoción especial te espera en ${merchantName}!`
+            : rawMsg,
         time,
         actionText,
       };
+    }
 
     default:
       return {
-        title: banner.title,
-        message: banner.message,
+        title:
+          locale !== "ar" && hasArabicScript(banner.title)
+            ? t.pass.promoBroadcastFallback
+            : banner.title,
+        message:
+          locale !== "ar" && hasArabicScript(banner.message)
+            ? locale === "fr"
+              ? `Nouvelle mise à jour de votre carte chez ${merchantName}.`
+              : `Nueva actualización de tu tarjeta en ${merchantName}.`
+            : banner.message,
         time,
         actionText,
       };
@@ -695,7 +719,54 @@ function resolveNotificationItemDisplay(
           : `¡Solo te falta un sello para conseguir ${localizedReward} en ${merchant.name}!`,
     };
   }
-  return { title: item.title, body: item.body };
+  if (item.type === "BIRTHDAY") {
+    return {
+      title:
+        locale === "fr"
+          ? "Joyeux anniversaire ! 🎂"
+          : "¡Feliz cumpleaños! 🎂",
+      body:
+        locale === "fr"
+          ? `${merchant.name} vous souhaite un joyeux anniversaire avec un avantage fidélité.`
+          : `${merchant.name} te desea un feliz cumpleaños con un beneficio de fidelidad.`,
+    };
+  }
+  if (item.type === "REFERRAL" || item.type === "REFERRAL_BONUS") {
+    return {
+      title:
+        locale === "fr"
+          ? "Bonus parrainage reçu ! 🎁"
+          : "¡Bono por invitación recibido! 🎁",
+      body:
+        locale === "fr"
+          ? `Votre bonus de parrainage a été ajouté sur votre carte ${merchant.name}.`
+          : `Tu bono por invitación se ha añadido a tu tarjeta de ${merchant.name}.`,
+    };
+  }
+  if (item.type === "VIP") {
+    return {
+      title:
+        locale === "fr"
+          ? "Statut VIP Gold débloqué ! 👑"
+          : "¡Nivel VIP Oro desbloqueado! 👑",
+      body:
+        locale === "fr"
+          ? `Félicitations ! Vous profitez désormais des avantages VIP chez ${merchant.name}.`
+          : `¡Felicidades! Ahora disfrutas de ventajas VIP en ${merchant.name}.`,
+    };
+  }
+  return {
+    title: hasArabicScript(item.title)
+      ? locale === "fr"
+        ? `Offre spéciale • ${merchant.name}`
+        : `Promoción especial • ${merchant.name}`
+      : item.title,
+    body: hasArabicScript(item.body)
+      ? locale === "fr"
+        ? `Une nouvelle offre ou actualité est disponible chez ${merchant.name}.`
+        : `Hay una nueva oferta o novedad disponible en ${merchant.name}.`
+      : item.body,
+  };
 }
 
 export default function CustomerPassHubClient({
@@ -718,14 +789,9 @@ export default function CustomerPassHubClient({
   const [latestCampaign, setLatestCampaign] =
     useState<CampaignData | null>(initialCampaign);
 
-  // Mode B: Detect language from walletContext > URL search param > localStorage > phone OS
-  const [locale, setLocale] = useState<Locale>(walletContext?.locale || "ar");
-
-  useEffect(() => {
-    if (walletContext?.locale && walletContext.locale !== locale) {
-      setLocale(walletContext.locale);
-    }
-  }, [walletContext?.locale, locale]);
+  // Single source of truth for locale: embedded MultiStoreWalletShell state > standalone client locale
+  const [standaloneLocale, setStandaloneLocale] = useState<Locale>("fr");
+  const locale: Locale = walletContext?.locale ?? standaloneLocale;
 
   useEffect(() => {
     if (walletContext?.locale) {
@@ -736,27 +802,36 @@ export default function CustomerPassHubClient({
       return;
     }
     const initialLocale: Locale = resolveClientCustomerLocale("fr");
-    if (typeof window !== "undefined") {
+    if (typeof document !== "undefined") {
       document.documentElement.lang = initialLocale;
       document.documentElement.dir = initialLocale === "ar" ? "rtl" : "ltr";
     }
-    setLocale(initialLocale);
+    setStandaloneLocale(initialLocale);
   }, [walletContext?.locale]);
 
   const changeLocale = (newLocale: Locale) => {
-    setLocale(newLocale);
-    walletContext?.onLocaleChange?.(newLocale);
+    if (walletContext?.onLocaleChange) {
+      walletContext.onLocaleChange(newLocale);
+      return;
+    }
+    setStandaloneLocale(newLocale);
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = newLocale;
+      document.documentElement.dir = newLocale === "ar" ? "rtl" : "ltr";
+    }
     if (typeof window !== "undefined") {
       try {
         localStorage.setItem(CUSTOMER_LOCALE_KEY, newLocale);
         localStorage.setItem(CUSTOMER_LOCALE_MANUAL_KEY, "1");
-        document.documentElement.lang = newLocale;
-        document.documentElement.dir = newLocale === "ar" ? "rtl" : "ltr";
+      } catch (err) {
+        console.warn("localStorage locale update error:", err);
+      }
+      try {
         const url = new URL(window.location.href);
         url.searchParams.set("lang", newLocale);
         window.history.replaceState({}, "", url.toString());
-      } catch (err) {
-        console.warn("localStorage locale update error:", err);
+      } catch {
+        // Ignore history.replaceState restrictions in embedded WebViews
       }
     }
   };
@@ -2222,7 +2297,13 @@ export default function CustomerPassHubClient({
         customerRef.current = data.customer;
         setCustomer(data.customer);
         setReviewStatus("claimed");
-        setReviewNotice(data.message || null);
+        setReviewNotice(
+          resolveLocalizedFeedbackText(data.message, locale, {
+            ar: "تمت إضافة مكافأة التقييم بنجاح!",
+            fr: "Votre bonus d'avis a été ajouté avec succès !",
+            es: "¡Tu bono por reseña se ha añadido con éxito!",
+          })
+        );
         soundEngine.playRewardChime();
       } else if (data.alreadyClaimed) {
         setCustomer((prev) => ({ ...prev, hasClaimedReviewReward: true }));
@@ -2230,7 +2311,15 @@ export default function CustomerPassHubClient({
       } else {
         setReviewStatus("idle");
         reviewClaimLockRef.current = false;
-        setReviewNotice(data.error || null);
+        setReviewNotice(
+          data.error
+            ? resolveLocalizedFeedbackText(data.error, locale, {
+                ar: "تعذر تفعيل مكافأة التقييم حالياً",
+                fr: "Impossible d'attribuer le bonus d'avis pour le moment.",
+                es: "No se pudo otorgar el bono por reseña en este momento.",
+              })
+            : null
+        );
       }
     } catch (err) {
       console.error("Failed to claim Google Maps review reward:", err);
@@ -2988,7 +3077,11 @@ export default function CustomerPassHubClient({
                   <span className="font-semibold text-[#161514] block mb-0.5">
                     {t.walletEnterprise.backPass.terms}:
                   </span>
-                  {merchant.termsText}
+                  {resolveLocalizedFeedbackText(merchant.termsText, locale, {
+                    ar: merchant.termsText || "",
+                    fr: "Conditions générales disponibles directement en boutique.",
+                    es: "Términos y condiciones disponibles directamente en tienda.",
+                  })}
                 </div>
               )}
             </div>
@@ -3309,7 +3402,32 @@ export default function CustomerPassHubClient({
                             ? "Bonus avis Google Maps ⭐"
                             : "Bono reseña Google Maps ⭐";
                         }
-                        return tx.type;
+                        if (tx.type === "REFERRAL" || tx.type === "REFERRAL_BONUS") {
+                          return locale === "fr"
+                            ? "Bonus parrainage 🎁"
+                            : "Bono por invitación 🎁";
+                        }
+                        if (tx.type === "BIRTHDAY") {
+                          return locale === "fr"
+                            ? "Cadeau d'anniversaire 🎂"
+                            : "Regalo de cumpleaños 🎂";
+                        }
+                        if (tx.type === "VIP_BONUS") {
+                          return locale === "fr"
+                            ? "Bonus VIP Gold 👑"
+                            : "Bono VIP Oro 👑";
+                        }
+                        if (tx.type === "WELCOME_BONUS") {
+                          return locale === "fr"
+                            ? "Bonus de bienvenue 🎁"
+                            : "Bono de bienvenida 🎁";
+                        }
+                        if (tx.note && !hasArabicScript(tx.note)) {
+                          return tx.note;
+                        }
+                        return locale === "fr"
+                          ? "Opération fidélité"
+                          : "Movimiento de fidelidad";
                       })();
 
                       const stampUnit =

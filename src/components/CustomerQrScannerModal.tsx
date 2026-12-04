@@ -16,6 +16,8 @@ import {
   Coins,
 } from "lucide-react";
 import { Locale } from "@/lib/i18n/translations";
+import { getLocalizedRewardName } from "@/lib/i18n/rewards";
+import { resolveLocalizedFeedbackText } from "@/lib/customer-locale";
 import { parseWalinkQrValue } from "@/lib/qr-parse";
 import { soundEngine } from "@/lib/sound";
 import type { WalletCardEntry } from "@/lib/customer-session";
@@ -216,13 +218,11 @@ export default function CustomerQrScannerModal({
           soundEngine.playAlert();
           setOutcome({
             kind: "ERROR",
-            message:
-              data.error ||
-              (locale === "fr"
-                ? "Commerce introuvable ou inactif."
-                : locale === "es"
-                  ? "Tienda no encontrada o inactiva."
-                  : "لم يتم العثور على المتجر أو أنه غير مفعل."),
+            message: resolveLocalizedFeedbackText(data.error, locale, {
+              ar: "لم يتم العثور على المتجر أو أنه غير مفعل.",
+              fr: "Commerce introuvable ou inactif.",
+              es: "Tienda no encontrada o inactiva.",
+            }),
           });
           setPhase("RESULT");
           return;
@@ -279,13 +279,11 @@ export default function CustomerQrScannerModal({
           soundEngine.playAlert();
           setOutcome({
             kind: "ERROR",
-            message:
-              data.error ||
-              (locale === "fr"
-                ? "Impossible d'ajouter ce commerce."
-                : locale === "es"
-                  ? "No se pudo añadir esta tienda."
-                  : "تعذر إضافة بطاقة هذا المتجر."),
+            message: resolveLocalizedFeedbackText(data.error, locale, {
+              ar: "تعذر إضافة بطاقة هذا المتجر.",
+              fr: "Impossible d'ajouter ce commerce.",
+              es: "No se pudo añadir esta tienda.",
+            }),
           });
           setPhase("RESULT");
           return;
@@ -796,13 +794,11 @@ export default function CustomerQrScannerModal({
         const successPayload: SelfStampSuccessPayload = {
           isRewardUnlocked: Boolean(data.isRewardUnlocked),
           isFirstActivation: Boolean(data.isFirstActivation),
-          message:
-  data.message ||
-  (locale === "fr"
-    ? "Tampon ajouté avec succès !"
-    : locale === "es"
-      ? "¡Sello añadido con éxito!"
-      : "تمت إضافة الطابع بنجاح!"),
+          message: resolveLocalizedFeedbackText(data.message, locale, {
+            ar: "تمت إضافة الطابع بنجاح!",
+            fr: "Tampon ajouté avec succès !",
+            es: "¡Sello añadido con éxito!",
+          }),
           customer: data.customer,
           transaction: data.transaction,
         };
@@ -823,14 +819,15 @@ export default function CustomerQrScannerModal({
         soundEngine.playAlert();
         setOutcome({
           kind: "ERROR",
-          message:
-            data.error ||
-            data.message ||
-            locale === "fr"
-  ? "Ce QR code n'appartient pas à ce commerce."
-  : locale === "es"
-    ? "Este código QR no pertenece a este comercio."
-    : "هذا الـ QR لا يخص هذا المتجر.",
+          message: resolveLocalizedFeedbackText(
+            data.error || data.message,
+            locale,
+            {
+              ar: "هذا الـ QR لا يخص هذا المتجر.",
+              fr: "Ce QR code n'appartient pas à ce commerce.",
+              es: "Este código QR no pertenece a este comercio.",
+            }
+          ),
         });
         setPhase("RESULT");
         return;
@@ -844,14 +841,15 @@ export default function CustomerQrScannerModal({
         soundEngine.playAlert();
         setOutcome({
           kind: "WARNING",
-          message:
-  data.message ||
-  data.error ||
-  (locale === "fr"
-    ? "Veuillez consulter la caisse."
-    : locale === "es"
-      ? "Por favor, consulta con el cajero."
-      : "يرجى مراجعة الكاشير."),
+          message: resolveLocalizedFeedbackText(
+            data.message || data.error,
+            locale,
+            {
+              ar: "يرجى مراجعة الكاشير.",
+              fr: "Veuillez consulter la caisse.",
+              es: "Por favor, consulta con el cajero.",
+            }
+          ),
           stamps: data.customer?.stamps,
           stampsRequired: data.customer?.stampsRequired,
         });
@@ -861,13 +859,11 @@ export default function CustomerQrScannerModal({
 
       soundEngine.playAlert();
       setScanError(
-        data.error ||
-          data.message ||
-          (locale === "fr"
-            ? "Code du jour incorrect."
-            : locale === "es"
-              ? "Código del día incorrecto."
-              : "كود اليوم غير صحيح، يرجى التأكد من الكاشير.")
+        resolveLocalizedFeedbackText(data.error || data.message, locale, {
+          ar: "كود اليوم غير صحيح، يرجى التأكد من الكاشير.",
+          fr: "Code du jour incorrect.",
+          es: "Código del día incorrecto.",
+        })
       );
     } catch {
       soundEngine.playAlert();
@@ -996,7 +992,8 @@ export default function CustomerQrScannerModal({
                             : "بطاقة الأختام والهدايا"}
                       </p>
                       <p className="text-[11px] text-[#161514]/65">
-                        {pendingChoice.merchant.stampsRequired} / {pendingChoice.merchant.rewardName}
+                        {pendingChoice.merchant.stampsRequired} /{" "}
+                        {getLocalizedRewardName(pendingChoice.merchant.rewardName, locale)}
                       </p>
                     </div>
                   </div>

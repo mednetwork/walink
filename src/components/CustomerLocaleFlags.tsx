@@ -258,10 +258,7 @@ export function CustomerLocaleHeaderShell({
       </div>
 
       {isOpen && (
-        <div
-          id={barId}
-          className="pt-2 animate-in fade-in slide-in-from-top-1 duration-150"
-        >
+        <div id={barId} className="pt-2">
           <CustomerLocaleFlagBar
             locale={locale}
             onChange={(nextLocale) => {

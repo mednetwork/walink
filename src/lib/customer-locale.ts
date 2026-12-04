@@ -48,3 +48,28 @@ export function resolveClientCustomerLocale(
     ? resolveDeviceLocaleFromString(primaryLang)
     : initialFallback;
 }
+
+const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
+
+export function hasArabicScript(value: string | null | undefined): boolean {
+  return typeof value === "string" && ARABIC_SCRIPT_RE.test(value);
+}
+
+/**
+ * Preserves French/Spanish/Latin merchant or API text while safely replacing
+ * Arabic-script messages with localized fallback copy when viewing in fr/es.
+ */
+export function resolveLocalizedFeedbackText(
+  rawText: string | null | undefined,
+  locale: Locale,
+  fallbacks: { ar: string; fr: string; es: string }
+): string {
+  const trimmed = typeof rawText === "string" ? rawText.trim() : "";
+  if (!trimmed) {
+    return fallbacks[locale] || fallbacks.fr;
+  }
+  if (locale !== "ar" && ARABIC_SCRIPT_RE.test(trimmed)) {
+    return fallbacks[locale] || fallbacks.fr;
+  }
+  return trimmed;
+}

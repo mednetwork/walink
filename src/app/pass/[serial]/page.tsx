@@ -1,5 +1,6 @@
 import React from "react";
 import { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { AlertCircle } from "lucide-react";
 import prisma from "@/lib/prisma";
 import { normalizeStampMethod } from "@/lib/daily-stamp-code";
@@ -7,6 +8,10 @@ import {
   loadCustomerWalletPayload,
   readCustomerSessionFromCookies,
 } from "@/lib/customer-session";
+import {
+  isSupportedCustomerLocale,
+  resolveDeviceLocaleFromString,
+} from "@/lib/customer-locale";
 import { signPassBootstrapToken } from "@/lib/customer-session-token";
 import MultiStoreWalletShell from "@/components/MultiStoreWalletShell";
 
@@ -23,6 +28,9 @@ export const viewport: Viewport = {
 interface PassPageProps {
   params: {
     serial: string;
+  };
+  searchParams?: {
+    lang?: string;
   };
 }
 
@@ -60,8 +68,15 @@ export async function generateMetadata({
   };
 }
 
-export default async function CustomerPassPage({ params }: PassPageProps) {
+export default async function CustomerPassPage({
+  params,
+  searchParams,
+}: PassPageProps) {
   const { serial } = params;
+  const headerList = headers();
+  const initialLocale = isSupportedCustomerLocale(searchParams?.lang)
+    ? searchParams.lang
+    : resolveDeviceLocaleFromString(headerList.get("accept-language"));
 
   const customer = await prisma.customer.findUnique({
     where: { passSerial: serial },
@@ -288,6 +303,7 @@ export default async function CustomerPassPage({ params }: PassPageProps) {
       needsBootstrap={Boolean(shouldBootstrap && bootstrapToken)}
       bootstrapPassSerial={Boolean(shouldBootstrap && bootstrapToken) ? serial : null}
       bootstrapToken={bootstrapToken}
+      initialLocale={initialLocale}
     />
   );
 }
