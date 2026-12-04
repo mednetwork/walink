@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireSuperAdmin } from "@/lib/auth";
 import { timingSafeCompare } from "@/lib/daily-stamp-code";
+import { ensureRuntimeEnvLoaded } from "@/lib/runtime-env";
 import {
   dispatchBatchLockScreenPushes,
   type UnifiedPushJob,
@@ -12,6 +13,7 @@ import { chunkArray } from "@/lib/utils";
 const BULK_INSERT_CHUNK_SIZE = 250;
 
 async function isAuthorizedCronRequest(req: NextRequest): Promise<boolean> {
+  ensureRuntimeEnvLoaded();
   if (await requireSuperAdmin(req)) {
     return true;
   }

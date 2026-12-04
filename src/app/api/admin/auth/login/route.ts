@@ -8,11 +8,13 @@ import {
   createAdminToken,
 } from "@/lib/auth";
 import { timingSafeCompare } from "@/lib/daily-stamp-code";
+import { ensureRuntimeEnvLoaded } from "@/lib/runtime-env";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
+    ensureRuntimeEnvLoaded();
     // Extract client IP address
     const forwarded = req.headers.get("x-forwarded-for");
     const ip = forwarded ? forwarded.split(",")[0].trim() : "127.0.0.1";

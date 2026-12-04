@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
+import { ensureRuntimeEnvLoaded } from "@/lib/runtime-env";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  ensureRuntimeEnvLoaded();
   const rawFingerprints = (
     process.env.ANDROID_APP_LINK_SHA256_FINGERPRINTS || ""
   )

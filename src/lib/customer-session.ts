@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { ensureRuntimeEnvLoaded } from "@/lib/runtime-env";
 import {
   CUSTOMER_COOKIE_NAME,
   CustomerSessionPayload,
@@ -74,6 +75,7 @@ export async function setCustomerSessionCookie(
   phone: string,
   hostHeader?: string | null
 ): Promise<NextResponse> {
+  ensureRuntimeEnvLoaded();
   const token = await createCustomerSessionToken(phone);
   const opts = buildCustomerCookieOptions(hostHeader);
   res.cookies.set(opts.name, token, opts);
@@ -84,6 +86,7 @@ export async function setCustomerSessionCookie(
  * Reads & verifies customer session from Next.js Server Component cookies().
  */
 export async function readCustomerSessionFromCookies(): Promise<CustomerSessionPayload | null> {
+  ensureRuntimeEnvLoaded();
   try {
     const cookieStore = await cookies();
     const raw = cookieStore.get(CUSTOMER_COOKIE_NAME)?.value;
@@ -99,6 +102,7 @@ export async function readCustomerSessionFromCookies(): Promise<CustomerSessionP
 export async function readCustomerSessionFromRequest(
   req: NextRequest
 ): Promise<CustomerSessionPayload | null> {
+  ensureRuntimeEnvLoaded();
   const raw = req.cookies.get(CUSTOMER_COOKIE_NAME)?.value;
   return await verifyCustomerSessionToken(raw);
 }

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import http2 from "node:http2";
 import prisma from "@/lib/prisma";
 import { signGoogleJwt } from "@/lib/google-wallet";
+import { ensureRuntimeEnvLoaded } from "@/lib/runtime-env";
 import { runWithBoundedConcurrency } from "@/lib/utils";
 
 const APNS_PROD_HOST = "https://api.push.apple.com:443";
@@ -125,6 +126,7 @@ interface ApnsConfig {
 }
 
 function getApnsConfig(): ApnsConfig {
+  ensureRuntimeEnvLoaded();
   const keyId = (process.env.APPLE_APNS_KEY_ID || "").trim();
   const teamId = (
     process.env.APPLE_APNS_TEAM_ID ||
@@ -169,6 +171,7 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
 }
 
 function getFcmConfig(): FcmConfig {
+  ensureRuntimeEnvLoaded();
   let projectId = (process.env.FIREBASE_PROJECT_ID || "").trim();
   let clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || "").trim();
   let privateKey = normalizePemFromEnv(process.env.FIREBASE_PRIVATE_KEY);
