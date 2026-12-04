@@ -468,3 +468,27 @@ html {
     overscroll-behavior-y: contain;
   }
 }
+
+/* Native Apple System Typography (SF Pro / SF Arabic / SF Mono) strictly for Customer Wallet App */
+.font-apple-wallet,
+[dir="rtl"] .font-apple-wallet,
+[dir="ltr"] .font-apple-wallet {
+  --font-apple-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "SF Arabic", "Helvetica Neue", system-ui, sans-serif;
+  --font-apple-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-apple-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-apple-wallet .font-sans,
+.font-apple-wallet .font-arabic,
+.font-apple-wallet button,
+.font-apple-wallet input,
+.font-apple-wallet select,
+.font-apple-wallet textarea {
+  font-family: inherit;
+}
+
+.font-apple-wallet .font-mono {
+  font-family: var(--font-apple-mono);
+}

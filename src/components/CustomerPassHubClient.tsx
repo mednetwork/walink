@@ -11,6 +11,8 @@ import {
   Star,
   ExternalLink,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Check,
   CheckCircle2,
@@ -182,6 +184,8 @@ export interface CustomerWalletContext {
   defaultPassSerial: string | null;
   pinningDefault: boolean;
   locale?: Locale;
+  navTab?: "card" | "activity";
+  onNavTabChange?: (nextTab: "card" | "activity") => void;
   onLocaleChange?: (nextLocale: Locale) => void;
   onSelectCard: (passSerial: string) => void;
   onPinDefault: (passSerial: string) => void;
@@ -895,9 +899,156 @@ export default function CustomerPassHubClient({
   const [showReviewPopup, setShowReviewPopup] = useState(false);
   const pendingReviewTxIdRef = useRef<string | null>(null);
 
-  // Unified App Shell Bottom Bar & Camera Scanner (CUSTOMER_QR stores)
-  const [appNavTab, setAppNavTab] = useState<"card" | "activity">("card");
+  // Unified App Shell Bottom Bar & Camera Scanner
+  const [appNavTab, setAppNavTab] = useState<"card" | "activity">(
+    walletContext?.navTab ?? "card"
+  );
+  const [activityFilter, setActivityFilter] = useState<"all" | "earned" | "redeemed">("all");
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
+
+  // Horizontal Card Swipe & Auto-Scroll Chip Refs
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [isSwipingCard, setIsSwipingCard] = useState(false);
+  const cardSwipeRef = useRef<{
+    startX: number;
+    startY: number;
+    lastDx: number;
+    lockedAxis: "x" | "y" | null;
+  } | null>(null);
+  const activeCardChipRef = useRef<HTMLButtonElement | null>(null);
+  const activeActivityChipRef = useRef<HTMLButtonElement | null>(null);
+
+  const multiCards = walletContext?.cards ?? [];
+  const hasMultipleCards = multiCards.length > 1;
+  const currentCardIndex = hasMultipleCards
+    ? Math.max(
+        0,
+        multiCards.findIndex((c) => c.customer.passSerial === customer.passSerial)
+      )
+    : 0;
+
+  useEffect(() => {
+    const targetRef =
+      appNavTab === "activity" ? activeActivityChipRef : activeCardChipRef;
+    targetRef.current?.scrollIntoView({
+      behavior: "smooth",
+      inline: "center",
+      block: "nearest",
+    });
+  }, [customer.passSerial, appNavTab]);
+
+  const handleSwitchNavTab = useCallback(
+    (nextTab: "card" | "activity") => {
+      setAppNavTab(nextTab);
+      walletContext?.onNavTabChange?.(nextTab);
+      if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    },
+    [walletContext]
+  );
+
+  const handleSelectCardWithFeedback = useCallback(
+    (passSerial: string) => {
+      if (!walletContext || passSerial === customerRef.current.passSerial) {
+        return;
+      }
+      void triggerNativeHaptic("light");
+      walletContext.onSelectCard(passSerial);
+    },
+    [walletContext]
+  );
+
+  const handleCardTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if (!hasMultipleCards || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      cardSwipeRef.current = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        lastDx: 0,
+        lockedAxis: null,
+      };
+    },
+    [hasMultipleCards]
+  );
+
+  const handleCardTouchMove = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      const state = cardSwipeRef.current;
+      if (!state || !hasMultipleCards || e.touches.length !== 1) return;
+
+      const touch = e.touches[0];
+      const dx = touch.clientX - state.startX;
+      const dy = touch.clientY - state.startY;
+
+      if (state.lockedAxis === null) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+          state.lockedAxis = "y";
+          return;
+        }
+        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          state.lockedAxis = "x";
+          setIsSwipingCard(true);
+        } else {
+          return;
+        }
+      }
+
+      if (state.lockedAxis !== "x") return;
+
+      state.lastDx = dx;
+      const step = isRTL ? (dx > 0 ? 1 : -1) : dx < 0 ? 1 : -1;
+      const isPastEdge =
+        (currentCardIndex === 0 && step < 0) ||
+        (currentCardIndex >= multiCards.length - 1 && step > 0);
+      const damped = isPastEdge
+        ? Math.max(-28, Math.min(28, dx * 0.25))
+        : Math.max(-72, Math.min(72, dx * 0.55));
+      setSwipeOffsetX(damped);
+    },
+    [hasMultipleCards, isRTL, currentCardIndex, multiCards.length]
+  );
+
+  const handleCardTouchEnd = useCallback(() => {
+    const state = cardSwipeRef.current;
+    cardSwipeRef.current = null;
+    setIsSwipingCard(false);
+    setSwipeOffsetX(0);
+
+    if (!state || state.lockedAxis !== "x" || !hasMultipleCards || !walletContext) {
+      return;
+    }
+
+    if (Math.abs(state.lastDx) < 48) {
+      return;
+    }
+
+    const step = isRTL
+      ? state.lastDx > 0
+        ? 1
+        : -1
+      : state.lastDx < 0
+        ? 1
+        : -1;
+    const nextIndex = currentCardIndex + step;
+    if (nextIndex >= 0 && nextIndex < multiCards.length) {
+      handleSelectCardWithFeedback(multiCards[nextIndex].customer.passSerial);
+    }
+  }, [
+    hasMultipleCards,
+    walletContext,
+    isRTL,
+    currentCardIndex,
+    multiCards,
+    handleSelectCardWithFeedback,
+  ]);
+
+  const handleCardTouchCancel = useCallback(() => {
+    cardSwipeRef.current = null;
+    setIsSwipingCard(false);
+    setSwipeOffsetX(0);
+  }, []);
 
   const handleSelfStampSuccess = useCallback(
     (payload: SelfStampSuccessPayload) => {
@@ -2127,7 +2278,7 @@ export default function CustomerPassHubClient({
   return (
     <div
       dir={isRTL ? "rtl" : "ltr"}
-      className="w-full max-w-[430px] mx-auto min-h-screen bg-[#EFEAE4] flex flex-col justify-between px-4 sm:px-5 text-[#161514] selection:bg-[#F85B04] selection:text-white relative border-x border-[#161514]/10"
+      className="font-apple-wallet w-full max-w-[430px] mx-auto min-h-screen bg-[#EFEAE4] flex flex-col justify-between px-4 sm:px-5 text-[#161514] selection:bg-[#F85B04] selection:text-white relative border-x border-[#161514]/10"
       style={{
         paddingTop: "calc(env(safe-area-inset-top, 0px) + 12px)",
         paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 112px)",
@@ -2253,6 +2404,8 @@ export default function CustomerPassHubClient({
           }
         />
 
+        {appNavTab === "card" ? (
+          <>
         {/* Multi-Store Card Switcher & Primary Pin Bar */}
         {walletContext && (
           <div className="space-y-2">
@@ -2264,11 +2417,12 @@ export default function CustomerPassHubClient({
                 return (
                   <button
                     key={entry.customer.passSerial}
+                    ref={isSelected ? activeCardChipRef : undefined}
                     type="button"
                     onClick={() =>
-                      walletContext.onSelectCard(entry.customer.passSerial)
+                      handleSelectCardWithFeedback(entry.customer.passSerial)
                     }
-                    className={`shrink-0 min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${isSelected
+                    className={`shrink-0 min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition-colors cursor-pointer touch-manipulation ${isSelected
                       ? "bg-[#161514] text-white border-[#161514] shadow-sm"
                       : "bg-white text-[#161514] border-[#161514]/10 hover:bg-[#EFEAE4]"
                       }`}
@@ -2296,7 +2450,7 @@ export default function CustomerPassHubClient({
               <button
                 type="button"
                 onClick={() => setIsQrScannerOpen(true)}
-                className="shrink-0 min-h-[38px] px-3 py-1.5 rounded-full bg-[#F85B04]/10 hover:bg-[#F85B04]/20 border border-[#F85B04]/25 text-[#DA5004] text-xs font-extrabold flex items-center gap-1 cursor-pointer transition"
+                className="shrink-0 min-h-[38px] px-3 py-1.5 rounded-full bg-[#F85B04]/10 hover:bg-[#F85B04]/20 border border-[#F85B04]/25 text-[#DA5004] text-xs font-extrabold flex items-center gap-1 cursor-pointer transition-colors touch-manipulation"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>
@@ -2318,7 +2472,7 @@ export default function CustomerPassHubClient({
                     customer.passSerial === walletContext.defaultPassSerial
                   }
                   onClick={() => walletContext.onPinDefault(customer.passSerial)}
-                  className={`min-h-[34px] px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1.5 border transition ${customer.passSerial === walletContext.defaultPassSerial
+                  className={`min-h-[34px] px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1.5 border transition-colors ${customer.passSerial === walletContext.defaultPassSerial
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default"
                     : "bg-white hover:bg-[#EFEAE4] text-[#161514]/75 border-[#161514]/10 cursor-pointer"
                     }`}
@@ -2365,36 +2519,109 @@ export default function CustomerPassHubClient({
           </div>
         )}
 
-        {/* The Live Interactive Wallet Pass */}
-        <div className="relative">
-          <WalletPassPreview
-            name={merchant.name}
-            niche={merchant.niche}
-            logoIcon={merchant.logoIcon}
-            primaryColor={merchant.primaryColor}
-            bgGradient={merchant.bgGradient}
-            loyaltyType={customer.loyaltyType || "STAMPS"}
-            stamps={customer.stamps}
-            stampsRequired={merchant.stampsRequired}
-            rewardName={merchant.rewardName}
-            cashbackType={merchant.cashbackType}
-            cashbackRate={cashbackRate}
-            cashbackBalance={customer.cashbackBalance || 0}
-            totalCashbackEarned={customer.totalCashbackEarned || 0}
-            minCashbackRedeem={merchant.minCashbackRedeem}
-            pointsConversionPoints={merchant.pointsConversionPoints}
-            pointsConversionAmount={merchant.pointsConversionAmount}
-            currency={currency}
-            memberCode={customer.memberCode}
-            qrValue={`WALINK:${customer.passSerial}:${timeToken}`}
-            isVip={Boolean(customer.isVip || (customer.totalVisits >= (merchant.vipVisitsThreshold || 10)))}
-            totalVisits={customer.totalVisits}
-            vipVisitsThreshold={merchant.vipVisitsThreshold || 10}
-            vipCashbackBonus={merchant.vipCashbackBonus || 5}
-            compact={false}
-            locale={locale}
-          />
+        {/* The Live Interactive Wallet Pass (Swipe Left/Right when multiple cards exist) */}
+        <div
+          className="relative touch-pan-y overflow-hidden rounded-3xl"
+          onTouchStart={hasMultipleCards ? handleCardTouchStart : undefined}
+          onTouchMove={hasMultipleCards ? handleCardTouchMove : undefined}
+          onTouchEnd={hasMultipleCards ? handleCardTouchEnd : undefined}
+          onTouchCancel={hasMultipleCards ? handleCardTouchCancel : undefined}
+        >
+          <div
+            className={
+              isSwipingCard
+                ? "will-change-transform"
+                : "transition-transform duration-200 ease-out motion-reduce:transition-none"
+            }
+            style={{
+              transform:
+                swipeOffsetX !== 0
+                  ? `translate3d(${swipeOffsetX}px, 0, 0)`
+                  : undefined,
+            }}
+          >
+            <WalletPassPreview
+              name={merchant.name}
+              niche={merchant.niche}
+              logoIcon={merchant.logoIcon}
+              primaryColor={merchant.primaryColor}
+              bgGradient={merchant.bgGradient}
+              loyaltyType={customer.loyaltyType || "STAMPS"}
+              stamps={customer.stamps}
+              stampsRequired={merchant.stampsRequired}
+              rewardName={merchant.rewardName}
+              cashbackType={merchant.cashbackType}
+              cashbackRate={cashbackRate}
+              cashbackBalance={customer.cashbackBalance || 0}
+              totalCashbackEarned={customer.totalCashbackEarned || 0}
+              minCashbackRedeem={merchant.minCashbackRedeem}
+              pointsConversionPoints={merchant.pointsConversionPoints}
+              pointsConversionAmount={merchant.pointsConversionAmount}
+              currency={currency}
+              memberCode={customer.memberCode}
+              qrValue={`WALINK:${customer.passSerial}:${timeToken}`}
+              isVip={Boolean(customer.isVip || (customer.totalVisits >= (merchant.vipVisitsThreshold || 10)))}
+              totalVisits={customer.totalVisits}
+              vipVisitsThreshold={merchant.vipVisitsThreshold || 10}
+              vipCashbackBonus={merchant.vipCashbackBonus || 5}
+              compact={false}
+              locale={locale}
+            />
+          </div>
         </div>
+
+        {/* Multi-Card Swipe Dots & Subtle Hint */}
+        {hasMultipleCards && (
+          <div className="flex flex-col items-center gap-0.5 -mt-1">
+            <div
+              role="tablist"
+              aria-label={
+                locale === "fr"
+                  ? "Cartes disponibles"
+                  : locale === "es"
+                    ? "Tarjetas disponibles"
+                    : "التبديل بين البطاقات"
+              }
+              className="flex items-center justify-center flex-wrap"
+            >
+              {multiCards.map((entry, idx) => {
+                const isSelected = entry.customer.passSerial === customer.passSerial;
+                return (
+                  <button
+                    key={entry.customer.passSerial}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-label={
+                      locale === "fr"
+                        ? `${entry.merchant.name} (${idx + 1}/${multiCards.length})`
+                        : locale === "es"
+                          ? `${entry.merchant.name} (${idx + 1}/${multiCards.length})`
+                          : `${entry.merchant.name} (${idx + 1} من ${multiCards.length})`
+                    }
+                    onClick={() => handleSelectCardWithFeedback(entry.customer.passSerial)}
+                    className="min-h-[44px] min-w-[32px] px-1.5 flex items-center justify-center cursor-pointer touch-manipulation"
+                  >
+                    <span
+                      className={`h-2 rounded-full transition-[width,background-color] duration-200 motion-reduce:transition-none ${
+                        isSelected
+                          ? "w-5 bg-[#F85B04]"
+                          : "w-2 bg-[#161514]/25"
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            <span className="text-[10px] font-semibold text-[#161514]/55 -mt-2">
+              {locale === "fr"
+                ? "Glissez à gauche ou à droite pour changer de carte"
+                : locale === "es"
+                  ? "Desliza a izquierda o derecha para cambiar de tarjeta"
+                  : "اسحب يميناً أو يساراً للتبديل بين البطاقات"}
+            </span>
+          </div>
+        )}
 
         {/* Official Full-Width Wallet Action Buttons (Platform-Aware Apple Wallet + Google Wallet + Home Screen) */}
         {(() => {
@@ -2767,212 +2994,395 @@ export default function CustomerPassHubClient({
             </div>
           );
         })()}
-
-        {/* Pass Details & Recent Activity Drawer */}
-        <div
-          id="pass-activity-section"
-          className={`p-5 rounded-2xl bg-white border border-[#161514]/10 space-y-4 shadow-sm ${isRTL ? "text-right" : "text-left"}`}
-        >
-          <h2 className="text-xs font-bold text-[#161514] flex items-center justify-between pb-2 border-b border-[#161514]/10">
-            <span>{t.pass.activityDrawerTitle}</span>
-            <span className="text-[10px] font-mono text-[#161514]/65">
-              {customer.totalVisits} {t.pass.totalVisits}
-            </span>
-          </h2>
-
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            {isCashback ? (
-              <>
-                <div className="p-3 rounded-xl bg-[#EFEAE4] border border-[#161514]/10">
-                  <span className="text-[10px] text-[#161514]/65 block">
-                    {t.pass.balanceAvailable}:
-                  </span>
-                  <span className="font-mono font-bold text-[#DA5004] tabular-nums block">
-                    {formatCashbackBalance(
-                      Number(customer.cashbackBalance || 0),
-                      merchant.cashbackType,
-                      currency,
-                      locale
-                    )}
-                  </span>
-                </div>
-                <div className="p-3 rounded-xl bg-[#EFEAE4] border border-[#161514]/10">
-                  <span className="text-[10px] text-[#161514]/65 block">
-                    {normalizeCashbackType(merchant.cashbackType) === "POINTS"
-                      ? locale === "fr"
-                        ? "Total points gagnés :"
-                        : locale === "es"
-                          ? "Total puntos ganados:"
-                          : "إجمالي النقاط المكتسبة:"
-                      : t.pass.totalEarned}
-                  </span>
-                  <span className="font-mono font-bold text-[#DA5004] tabular-nums block">
-                    {formatCashbackBalance(
-                      Number(customer.totalCashbackEarned || 0),
-                      merchant.cashbackType,
-                      currency,
-                      locale
-                    )}
-                  </span>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="p-3 rounded-xl bg-[#EFEAE4] border border-[#161514]/10">
-                  <span className="text-[10px] text-[#161514]/65 block">
-                    {t.pass.lastVisitLabel}:
-                  </span>
-                  <span className="font-semibold text-[#161514]">
-                    {formatTimeAgo(customer.lastVisitAt, locale)}
-                  </span>
-                </div>
-                <div className="p-3 rounded-xl bg-[#EFEAE4] border border-[#161514]/10">
-                  <span className="text-[10px] text-[#161514]/65 block">
-                    {locale === "fr"
-                      ? "Récompenses obtenues :"
-                      : locale === "es"
-                        ? "Recompensas canjeadas:"
-                        : "المكافآت المستفاد منها:"}
-                  </span>
-                  <span className="font-mono font-bold text-amber-600">
-                    {customer.rewardsRedeemed}{" "}
-                    {locale === "fr"
-                      ? "récompense(s)"
-                      : locale === "es"
-                        ? "recompensa(s)"
-                        : "مكافأة"}
-                  </span>
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* Transactions List */}
-          <div className="space-y-2 pt-1">
-            <span className="text-[11px] font-semibold text-[#161514] block">
-              {locale === "fr"
-                ? "Activité récente :"
-                : locale === "es"
-                  ? "Actividad reciente:"
-                  : "العمليات الأخيرة:"}
-            </span>
-
-            {transactions.length === 0 ? (
-              <p className="text-[11px] text-[#161514]/65">
-                {locale === "fr"
-                  ? "Aucune opération pour le moment"
-                  : locale === "es"
-                    ? "Sin movimientos recientes"
-                    : "لا توجد عمليات سابقة"}
-              </p>
-            ) : (
-              transactions.map((tx) => {
-                const isPtsMode = normalizeCashbackType(merchant.cashbackType) === "POINTS";
-                const txTitle = (() => {
-                  if (locale === "ar") return tx.note || tx.type;
-                  if (tx.type === "CARD_CREATED") {
-                    if (!tx.cashbackDelta && !tx.stampsDelta) {
-                      return locale === "fr"
-                        ? "Carte créée (en attente d'activation)"
-                        : "Tarjeta creada (pendiente de activación)";
-                    }
-                    return tx.cashbackDelta
-                      ? locale === "fr"
-                        ? "Activation de carte + bonus de bienvenue"
-                        : "Activación de tarjeta + bono de bienvenida"
-                      : locale === "fr"
-                        ? "Activation de carte + 1er tampon offert 🎁"
-                        : "Activación de tarjeta + 1er sello de regalo 🎁";
-                  }
-                  if (tx.type === "STAMP_ADDED") {
-                    return locale === "fr"
-                      ? "Tampon fidélité ajouté"
-                      : "Sello de fidelidad añadido";
-                  }
-                  if (tx.type === "STAMP_ADJUSTED") {
-                    return tx.stampsDelta < 0
-                      ? locale === "fr"
-                        ? "Ajustement de tampon"
-                        : "Ajuste de sello"
-                      : locale === "fr"
-                        ? "Tampons ajoutés"
-                        : "Sellos añadidos";
-                  }
-                  if (tx.type === "REWARD_REDEEMED") {
-                    return locale === "fr"
-                      ? "Récompense remise 🎁"
-                      : "Recompensa entregada 🎁";
-                  }
-                  if (tx.type === "CASHBACK_EARNED") {
-                    return isPtsMode
-                      ? locale === "fr"
-                        ? "Points fidélité crédités"
-                        : "Puntos de fidelidad añadidos"
-                      : locale === "fr"
-                        ? "Cashback crédité"
-                        : "Cashback añadido";
-                  }
-                  if (tx.type === "CASHBACK_REDEEMED") {
-                    return isPtsMode
-                      ? locale === "fr"
-                        ? "Points fidélité utilisés"
-                        : "Puntos de fidelidad canjeados"
-                      : locale === "fr"
-                        ? "Cashback utilisé"
-                        : "Cashback canjeado";
-                  }
-                  if (tx.type === "REVIEW_REWARD") {
-                    return locale === "fr"
-                      ? "Bonus avis Google Maps ⭐"
-                      : "Bono reseña Google Maps ⭐";
-                  }
-                  return tx.type;
-                })();
-                const stampUnit =
-                  locale === "fr"
-                    ? "tampon"
+          </>
+        ) : (
+          /* Dedicated Full Activity Page View (Smooth Tab Page) */
+          <section
+            id="pass-activity-section"
+            aria-label={t.pass.activityDrawerTitle}
+            className="space-y-3.5 animate-in fade-in duration-200 motion-reduce:animate-none"
+          >
+            {/* Top Activity Bar: Back to Card + Transaction Count */}
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => handleSwitchNavTab("card")}
+                className="min-h-[44px] px-3.5 rounded-full bg-white hover:bg-[#FAF7F2] border border-[#161514]/12 text-[#161514] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm transition-colors active:scale-95 cursor-pointer touch-manipulation"
+              >
+                {isRTL ? (
+                  <ChevronRight className="w-4 h-4 text-[#F85B04] shrink-0" aria-hidden="true" />
+                ) : (
+                  <ChevronLeft className="w-4 h-4 text-[#F85B04] shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {locale === "fr"
+                    ? "Retour à la carte"
                     : locale === "es"
-                      ? "sello"
-                      : "ختم";
-                return (
-                  <div
-                    key={tx.id}
-                    className="p-2.5 rounded-xl bg-[#EFEAE4] border border-[#161514]/10 flex items-center justify-between text-xs"
-                  >
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-                      <div>
-                        <span className="font-medium text-[#161514] block">
-                          {txTitle}
-                        </span>
-                        <span className="text-[10px] text-[#161514]/65">
-                          {formatTimeAgo(tx.createdAt, locale)}
-                        </span>
-                      </div>
-                    </div>
+                      ? "Volver a la tarjeta"
+                      : "العودة للبطاقة"}
+                </span>
+              </button>
 
-                    <span
-                      className={`font-mono font-bold text-xs tabular-nums ${(tx.cashbackDelta && tx.cashbackDelta > 0) ||
-                        tx.stampsDelta > 0
-                        ? "text-[#DA5004]"
-                        : "text-amber-600"
-                        }`}
+              <span className="px-3 py-1.5 rounded-full bg-white border border-[#161514]/10 text-[11px] font-bold font-mono tabular-nums text-[#161514]/75 shadow-sm">
+                {customer.totalVisits} {t.pass.totalVisits}
+              </span>
+            </div>
+
+            {/* Quick Store Selector on Activity Page when Multiple Cards Exist */}
+            {hasMultipleCards && walletContext && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                {walletContext.cards.map((entry) => {
+                  const isSelected = entry.customer.passSerial === customer.passSerial;
+                  return (
+                    <button
+                      key={entry.customer.passSerial}
+                      ref={isSelected ? activeActivityChipRef : undefined}
+                      type="button"
+                      onClick={() =>
+                        handleSelectCardWithFeedback(entry.customer.passSerial)
+                      }
+                      className={`shrink-0 min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition-colors cursor-pointer touch-manipulation ${
+                        isSelected
+                          ? "bg-[#161514] text-white border-[#161514] shadow-sm"
+                          : "bg-white text-[#161514] border-[#161514]/10 hover:bg-[#EFEAE4]"
+                      }`}
                     >
-                      {tx.cashbackDelta
-                        ? `${tx.cashbackDelta > 0 ? "+" : "-"}${formatCashbackBalance(
-                          Math.abs(tx.cashbackDelta),
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: entry.merchant.primaryColor || "#F85B04",
+                        }}
+                      />
+                      <span className="max-w-[130px] truncate">
+                        {entry.merchant.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Activity Summary & Full Operations Card */}
+            <div
+              className={`p-5 rounded-3xl bg-white border border-[#161514]/10 space-y-4 shadow-sm ${
+                isRTL ? "text-right" : "text-left"
+              }`}
+            >
+              <div className="flex items-center justify-between pb-2.5 border-b border-[#161514]/10">
+                <div className="flex items-center gap-2">
+                  <History className="w-4 h-4 text-[#F85B04] shrink-0" aria-hidden="true" />
+                  <h2 className="text-sm font-extrabold text-[#161514]">
+                    {t.pass.activityDrawerTitle}
+                  </h2>
+                </div>
+                <span className="text-[11px] font-bold font-mono tabular-nums text-[#161514]/65">
+                  {transactions.length}{" "}
+                  {locale === "fr"
+                    ? "op."
+                    : locale === "es"
+                      ? "mov."
+                      : "عملية"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                {isCashback ? (
+                  <>
+                    <div className="p-3.5 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 space-y-1">
+                      <span className="text-[11px] text-[#161514]/65 block">
+                        {t.pass.balanceAvailable}:
+                      </span>
+                      <span className="font-mono font-extrabold text-sm text-[#DA5004] tabular-nums block">
+                        {formatCashbackBalance(
+                          Number(customer.cashbackBalance || 0),
                           merchant.cashbackType,
                           currency,
                           locale
-                        )}`
-                        : `${tx.stampsDelta > 0 ? "+" : ""}${formatStamps(tx.stampsDelta)} ${stampUnit}`}
-                    </span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 space-y-1">
+                      <span className="text-[11px] text-[#161514]/65 block">
+                        {normalizeCashbackType(merchant.cashbackType) === "POINTS"
+                          ? locale === "fr"
+                            ? "Total points gagnés :"
+                            : locale === "es"
+                              ? "Total puntos ganados:"
+                              : "إجمالي النقاط المكتسبة:"
+                          : t.pass.totalEarned}
+                      </span>
+                      <span className="font-mono font-extrabold text-sm text-[#DA5004] tabular-nums block">
+                        {formatCashbackBalance(
+                          Number(customer.totalCashbackEarned || 0),
+                          merchant.cashbackType,
+                          currency,
+                          locale
+                        )}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="p-3.5 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 space-y-1">
+                      <span className="text-[11px] text-[#161514]/65 block">
+                        {t.pass.lastVisitLabel}:
+                      </span>
+                      <span className="font-bold text-[#161514] block">
+                        {formatTimeAgo(customer.lastVisitAt, locale)}
+                      </span>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 space-y-1">
+                      <span className="text-[11px] text-[#161514]/65 block">
+                        {locale === "fr"
+                          ? "Récompenses obtenues :"
+                          : locale === "es"
+                            ? "Recompensas canjeadas:"
+                            : "المكافآت المستفاد منها:"}
+                      </span>
+                      <span className="font-mono font-extrabold text-sm text-amber-600 tabular-nums block">
+                        {customer.rewardsRedeemed}{" "}
+                        {locale === "fr"
+                          ? "récompense(s)"
+                          : locale === "es"
+                            ? "recompensa(s)"
+                            : "مكافأة"}
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Activity Filter Tabs */}
+              {transactions.length > 0 && (
+                <div
+                  role="group"
+                  aria-label={
+                    locale === "fr"
+                      ? "Filtrer les opérations"
+                      : locale === "es"
+                        ? "Filtrar movimientos"
+                        : "تصفية العمليات"
+                  }
+                  className="grid grid-cols-3 gap-1 rounded-2xl bg-[#EFEAE4] p-1 border border-[#161514]/10"
+                >
+                  {(
+                    [
+                      {
+                        key: "all",
+                        label:
+                          locale === "fr"
+                            ? "Tout"
+                            : locale === "es"
+                              ? "Todo"
+                              : "الكل",
+                      },
+                      {
+                        key: "earned",
+                        label:
+                          locale === "fr"
+                            ? "Gagnés"
+                            : locale === "es"
+                              ? "Ganados"
+                              : "مكتسبة",
+                      },
+                      {
+                        key: "redeemed",
+                        label:
+                          locale === "fr"
+                            ? "Utilisés"
+                            : locale === "es"
+                              ? "Canjeados"
+                              : "مستبدلة",
+                      },
+                    ] as const
+                  ).map((tab) => {
+                    const active = activityFilter === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setActivityFilter(tab.key)}
+                        className={`min-h-[44px] rounded-xl text-xs font-extrabold transition-colors cursor-pointer touch-manipulation ${
+                          active
+                            ? "bg-white text-[#161514] shadow-sm"
+                            : "text-[#161514]/65 hover:text-[#161514]"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Filtered Transactions List */}
+              {(() => {
+                const filteredTransactions = transactions.filter((tx) => {
+                  if (activityFilter === "all") return true;
+                  const isRedeemed =
+                    tx.type === "REWARD_REDEEMED" ||
+                    tx.type === "CASHBACK_REDEEMED" ||
+                    tx.stampsDelta < 0 ||
+                    (tx.cashbackDelta ?? 0) < 0;
+                  return activityFilter === "redeemed" ? isRedeemed : !isRedeemed;
+                });
+
+                if (filteredTransactions.length === 0) {
+                  return (
+                    <div className="py-8 px-4 rounded-2xl bg-[#EFEAE4]/60 border border-[#161514]/8 text-center space-y-2">
+                      <History
+                        className="w-7 h-7 text-[#161514]/35 mx-auto"
+                        aria-hidden="true"
+                      />
+                      <p className="text-xs font-bold text-[#161514]/70">
+                        {locale === "fr"
+                          ? "Aucune opération dans cette catégorie"
+                          : locale === "es"
+                            ? "No hay movimientos en esta categoría"
+                            : "لا توجد عمليات مسجلة هنا حالياً"}
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-2.5">
+                    {filteredTransactions.map((tx) => {
+                      const isPtsMode =
+                        normalizeCashbackType(merchant.cashbackType) === "POINTS";
+                      const txTitle = (() => {
+                        if (locale === "ar") return tx.note || tx.type;
+                        if (tx.type === "CARD_CREATED") {
+                          if (!tx.cashbackDelta && !tx.stampsDelta) {
+                            return locale === "fr"
+                              ? "Carte créée (en attente d'activation)"
+                              : "Tarjeta creada (pendiente de activación)";
+                          }
+                          return tx.cashbackDelta
+                            ? locale === "fr"
+                              ? "Activation de carte + bonus de bienvenue"
+                              : "Activación de tarjeta + bono de bienvenida"
+                            : locale === "fr"
+                              ? "Activation de carte + 1er tampon offert 🎁"
+                              : "Activación de tarjeta + 1er sello de regalo 🎁";
+                        }
+                        if (tx.type === "STAMP_ADDED") {
+                          return locale === "fr"
+                            ? "Tampon fidélité ajouté"
+                            : "Sello de fidelidad añadido";
+                        }
+                        if (tx.type === "STAMP_ADJUSTED") {
+                          return tx.stampsDelta < 0
+                            ? locale === "fr"
+                              ? "Ajustement de tampon"
+                              : "Ajuste de sello"
+                            : locale === "fr"
+                              ? "Tampons ajoutés"
+                              : "Sellos añadidos";
+                        }
+                        if (tx.type === "REWARD_REDEEMED") {
+                          return locale === "fr"
+                            ? "Récompense remise 🎁"
+                            : "Recompensa entregada 🎁";
+                        }
+                        if (tx.type === "CASHBACK_EARNED") {
+                          return isPtsMode
+                            ? locale === "fr"
+                              ? "Points fidélité crédités"
+                              : "Puntos de fidelidad añadidos"
+                            : locale === "fr"
+                              ? "Cashback crédité"
+                              : "Cashback añadido";
+                        }
+                        if (tx.type === "CASHBACK_REDEEMED") {
+                          return isPtsMode
+                            ? locale === "fr"
+                              ? "Points fidélité utilisés"
+                              : "Puntos de fidelidad canjeados"
+                            : locale === "fr"
+                              ? "Cashback utilisé"
+                              : "Cashback canjeado";
+                        }
+                        if (tx.type === "REVIEW_REWARD") {
+                          return locale === "fr"
+                            ? "Bonus avis Google Maps ⭐"
+                            : "Bono reseña Google Maps ⭐";
+                        }
+                        return tx.type;
+                      })();
+
+                      const stampUnit =
+                        locale === "fr"
+                          ? "tampon"
+                          : locale === "es"
+                            ? "sello"
+                            : "ختم";
+
+                      const isPositive =
+                        (tx.cashbackDelta && tx.cashbackDelta > 0) ||
+                        tx.stampsDelta > 0;
+
+                      return (
+                        <div
+                          key={tx.id}
+                          className="p-3.5 rounded-2xl bg-[#EFEAE4] border border-[#161514]/10 flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                                tx.type === "REWARD_REDEEMED"
+                                  ? "bg-amber-500/15 text-amber-700"
+                                  : tx.type === "REVIEW_REWARD"
+                                    ? "bg-amber-500/15 text-amber-600"
+                                    : tx.cashbackDelta
+                                      ? "bg-[#F85B04]/15 text-[#DA5004]"
+                                      : "bg-emerald-500/15 text-emerald-700"
+                              }`}
+                            >
+                              {tx.type === "REWARD_REDEEMED" ? (
+                                <Gift className="w-4 h-4" aria-hidden="true" />
+                              ) : tx.type === "REVIEW_REWARD" ? (
+                                <Star className="w-4 h-4" aria-hidden="true" />
+                              ) : tx.cashbackDelta ? (
+                                <Coins className="w-4 h-4" aria-hidden="true" />
+                              ) : (
+                                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <span className="font-bold text-[#161514] block leading-snug">
+                                {txTitle}
+                              </span>
+                              <span className="text-[11px] text-[#161514]/65 block mt-0.5">
+                                {formatTimeAgo(tx.createdAt, locale)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <span
+                            className={`font-mono font-extrabold text-xs tabular-nums shrink-0 ${
+                              isPositive ? "text-[#DA5004]" : "text-amber-700"
+                            }`}
+                          >
+                            {tx.cashbackDelta
+                              ? `${tx.cashbackDelta > 0 ? "+" : "-"}${formatCashbackBalance(
+                                  Math.abs(tx.cashbackDelta),
+                                  merchant.cashbackType,
+                                  currency,
+                                  locale
+                                )}`
+                              : `${tx.stampsDelta > 0 ? "+" : ""}${formatStamps(tx.stampsDelta)} ${stampUnit}`}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 );
-              })
-            )}
-          </div>
-        </div>
+              })()}
+            </div>
+          </section>
+        )}
       </div>
 
       {/* Footer Merchant Identity (Aligned with JoinFormClient, no outbound main/admin links) */}
@@ -3700,13 +4110,9 @@ export default function CustomerPassHubClient({
           {/* Tab 1: My Card */}
           <button
             type="button"
-            onClick={() => {
-              setAppNavTab("card");
-              if (typeof window !== "undefined") {
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }
-            }}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 transition cursor-pointer ${appNavTab === "card"
+            onClick={() => handleSwitchNavTab("card")}
+            aria-current={appNavTab === "card" ? "page" : undefined}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 transition-colors cursor-pointer touch-manipulation ${appNavTab === "card"
               ? "text-[#DA5004] font-bold"
               : "text-[#161514]/65 hover:text-[#161514] font-semibold"
               }`}
@@ -3746,17 +4152,12 @@ export default function CustomerPassHubClient({
             </span>
           </div>
 
-          {/* Tab 3: Activity / Store Info */}
+          {/* Tab 3: Dedicated Activity Page */}
           <button
             type="button"
-            onClick={() => {
-              setAppNavTab("activity");
-              if (typeof document !== "undefined") {
-                const target = document.getElementById("pass-activity-section");
-                target?.scrollIntoView({ behavior: "smooth", block: "start" });
-              }
-            }}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 transition cursor-pointer ${appNavTab === "activity"
+            onClick={() => handleSwitchNavTab("activity")}
+            aria-current={appNavTab === "activity" ? "page" : undefined}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 transition-colors cursor-pointer touch-manipulation ${appNavTab === "activity"
               ? "text-[#DA5004] font-bold"
               : "text-[#161514]/65 hover:text-[#161514] font-semibold"
               }`}

@@ -100,6 +100,7 @@ export default function MultiStoreWalletShell({
   };
 
   const [activeSerial, setActiveSerial] = useState<string | null>(pickInitialSerial);
+  const [activeNavTab, setActiveNavTab] = useState<"card" | "activity">("card");
   const [pinningDefault, setPinningDefault] = useState(false);
 
   // Locale state (scoped ONLY to customer wallet/pass; defaults to French when device language is not ar/fr/es)
@@ -611,7 +612,7 @@ export default function MultiStoreWalletShell({
       <main
         dir={isRtl ? "rtl" : "ltr"}
         lang={locale}
-        className="min-h-[100dvh] w-full bg-[#EFEAE4] text-[#161514] flex flex-col items-center px-4"
+        className="font-apple-wallet min-h-[100dvh] w-full bg-[#EFEAE4] text-[#161514] flex flex-col items-center px-4"
         style={{
           paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)",
           paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 20px)",
@@ -1141,7 +1142,7 @@ export default function MultiStoreWalletShell({
       <main
         dir={isRtl ? "rtl" : "ltr"}
         lang={locale}
-        className="min-h-[100dvh] w-full max-w-[430px] mx-auto bg-[#EFEAE4] text-[#161514] flex flex-col justify-between px-4 border-x border-[#161514]/10"
+        className="font-apple-wallet min-h-[100dvh] w-full max-w-[430px] mx-auto bg-[#EFEAE4] text-[#161514] flex flex-col justify-between px-4 border-x border-[#161514]/10"
         style={{
           paddingTop: "calc(env(safe-area-inset-top, 0px) + 14px)",
           paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 112px)",
@@ -1445,6 +1446,8 @@ export default function MultiStoreWalletShell({
         defaultPassSerial: identity?.defaultPassSerial ?? null,
         pinningDefault,
         locale,
+        navTab: activeNavTab,
+        onNavTabChange: setActiveNavTab,
         onLocaleChange: handleLocaleChange,
         onSelectCard: handleSelectCard,
         onPinDefault: handlePinDefault,
