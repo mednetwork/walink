@@ -30,6 +30,7 @@ export interface NativePushMessagePayload {
   body: string;
   url?: string;
   tag?: string;
+  badge?: number;
 }
 
 interface ApnsJwtCacheEntry {
@@ -418,26 +419,28 @@ function sendSingleApnsRequest(
   });
 }
 
+interface PreparedApnsJob {
+  device: NativePushDeviceRecord;
+  bodyJson: string;
+}
+
 async function sendApnsBatchToHost(
   host: string,
-  devices: Array<{ device: NativePushDeviceRecord; payload: NativePushMessagePayload }>,
+  jobs: PreparedApnsJob[],
   config: ApnsConfig,
   jwt: string
 ): Promise<{
   sentCount: number;
-  sandboxCandidates: Array<{ device: NativePushDeviceRecord; payload: NativePushMessagePayload }>;
+  sandboxCandidates: PreparedApnsJob[];
   deadTokenHashes: string[];
 }> {
-  if (devices.length === 0) {
+  if (jobs.length === 0) {
     return { sentCount: 0, sandboxCandidates: [], deadTokenHashes: [] };
   }
 
   let client: http2.ClientHttp2Session | null = null;
   let sentCount = 0;
-  const sandboxCandidates: Array<{
-    device: NativePushDeviceRecord;
-    payload: NativePushMessagePayload;
-  }> = [];
+  const sandboxCandidates: PreparedApnsJob[] = [];
   const deadTokenHashes: string[] = [];
 
   try {
@@ -447,30 +450,17 @@ async function sendApnsBatchToHost(
     });
 
     const activeClient = client;
-    await runWithBoundedConcurrency(devices, 10, async (item) => {
+    await runWithBoundedConcurrency(jobs, 10, async (item) => {
       if (activeClient.closed || activeClient.destroyed) {
         return;
       }
-      const relativeUrl = toRelativeAppPath(item.payload.url);
-      const apnsPayload = JSON.stringify({
-        aps: {
-          alert: {
-            title: item.payload.title,
-            body: item.payload.body,
-          },
-          sound: "default",
-          badge: 1,
-          ...(item.payload.tag ? { "thread-id": item.payload.tag } : {}),
-        },
-        url: relativeUrl,
-      });
 
       const result = await sendSingleApnsRequest(
         activeClient,
         item.device.token,
         jwt,
         config.bundleId,
-        apnsPayload
+        item.bodyJson
       );
 
       if (result.delivered) {
@@ -507,6 +497,42 @@ async function sendApnsBatchToHost(
   return { sentCount, sandboxCandidates, deadTokenHashes };
 }
 
+async function executePreparedApnsBatch(
+  jobs: PreparedApnsJob[],
+  config: ApnsConfig
+): Promise<{ sent: number; deadTokenHashes: string[] }> {
+  if (jobs.length === 0) {
+    return { sent: 0, deadTokenHashes: [] };
+  }
+
+  let jwt = "";
+  try {
+    jwt = getCachedApnsProviderJwt(config);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[NativePush APNs] JWT signing failed: ${msg}`);
+    return { sent: 0, deadTokenHashes: [] };
+  }
+
+  const prodRes = await sendApnsBatchToHost(APNS_PROD_HOST, jobs, config, jwt);
+  let totalSent = prodRes.sentCount;
+  const deadHashes = [...prodRes.deadTokenHashes];
+
+  if (config.allowSandboxFallback && prodRes.sandboxCandidates.length > 0) {
+    const sandboxRes = await sendApnsBatchToHost(
+      APNS_SANDBOX_HOST,
+      prodRes.sandboxCandidates,
+      config,
+      jwt
+    );
+    totalSent += sandboxRes.sentCount;
+    // Only delete if BOTH production and sandbox rejected the token as dead
+    deadHashes.push(...sandboxRes.deadTokenHashes);
+  }
+
+  return { sent: totalSent, deadTokenHashes: deadHashes };
+}
+
 async function sendApnsNotifications(
   items: Array<{ device: NativePushDeviceRecord; payload: NativePushMessagePayload }>
 ): Promise<{ sent: number; deadTokenHashes: string[] }> {
@@ -532,35 +558,84 @@ async function sendApnsNotifications(
     return { sent: 0, deadTokenHashes: [] };
   }
 
-  let jwt = "";
-  try {
-    jwt = getCachedApnsProviderJwt(config);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`[NativePush APNs] JWT signing failed: ${msg}`);
-    return { sent: 0, deadTokenHashes: [] };
-  }
+  const preparedJobs: PreparedApnsJob[] = items.map((item) => {
+    const relativeUrl = toRelativeAppPath(item.payload.url);
+    const resolvedBadge =
+      typeof item.payload.badge === "number" && Number.isFinite(item.payload.badge)
+        ? Math.max(0, Math.floor(item.payload.badge))
+        : 1;
+    const bodyJson = JSON.stringify({
+      aps: {
+        alert: {
+          title: item.payload.title,
+          body: item.payload.body,
+        },
+        sound: "default",
+        badge: resolvedBadge,
+        ...(item.payload.tag ? { "thread-id": item.payload.tag } : {}),
+      },
+      url: relativeUrl,
+    });
+    return { device: item.device, bodyJson };
+  });
 
-  const prodRes = await sendApnsBatchToHost(APNS_PROD_HOST, items, config, jwt);
-  let totalSent = prodRes.sentCount;
-  const deadHashes = [...prodRes.deadTokenHashes];
-
-  if (config.allowSandboxFallback && prodRes.sandboxCandidates.length > 0) {
-    const sandboxRes = await sendApnsBatchToHost(
-      APNS_SANDBOX_HOST,
-      prodRes.sandboxCandidates,
-      config,
-      jwt
-    );
-    totalSent += sandboxRes.sentCount;
-    // Only delete if BOTH production and sandbox rejected the token as dead
-    deadHashes.push(...sandboxRes.deadTokenHashes);
-  }
+  const result = await executePreparedApnsBatch(preparedJobs, config);
 
   console.log(
-    `[NativePush APNs] Batch completed: delivered=${totalSent}/${items.length} dead=${deadHashes.length}`
+    `[NativePush APNs] Batch completed: delivered=${result.sent}/${items.length} dead=${result.deadTokenHashes.length}`
   );
-  return { sent: totalSent, deadTokenHashes: deadHashes };
+  return result;
+}
+
+/**
+ * Synchronizes the iOS Home Screen icon badge count silently without a visible alert or sound.
+ * Uses Apple-required apns-push-type "alert" with a badge-only aps payload.
+ */
+export async function sendApnsBadgeSync(
+  phone: string,
+  badgeCount: number
+): Promise<void> {
+  const safePhone = phone.trim();
+  if (!safePhone) return;
+
+  const config = getApnsConfig();
+  if (!config.isConfigured) {
+    return;
+  }
+
+  const devices = await prisma.nativePushDevice.findMany({
+    where: { phone: safePhone, platform: "ios" },
+    select: {
+      id: true,
+      phone: true,
+      platform: true,
+      tokenHash: true,
+      token: true,
+      locale: true,
+    },
+  });
+
+  if (devices.length === 0) {
+    return;
+  }
+
+  const safeBadge = Number.isFinite(badgeCount)
+    ? Math.max(0, Math.floor(badgeCount))
+    : 0;
+  const bodyJson = JSON.stringify({
+    aps: {
+      badge: safeBadge,
+    },
+  });
+
+  const result = await executePreparedApnsBatch(
+    devices.map((device) => ({ device, bodyJson })),
+    config
+  );
+
+  if (result.deadTokenHashes.length > 0) {
+    await purgeDeadNativeTokens(result.deadTokenHashes);
+  }
 }
 
 async function sendFcmNotifications(
@@ -711,20 +786,41 @@ export async function dispatchNativePushBatch(
     return { iosSent: 0, androidSent: 0, pruned: 0 };
   }
 
-  const devices = await prisma.nativePushDevice.findMany({
-    where: { phone: { in: phones } },
-    select: {
-      id: true,
-      phone: true,
-      platform: true,
-      tokenHash: true,
-      token: true,
-      locale: true,
-    },
-  });
+  const [devices, customerUnreadRows] = await Promise.all([
+    prisma.nativePushDevice.findMany({
+      where: { phone: { in: phones } },
+      select: {
+        id: true,
+        phone: true,
+        platform: true,
+        tokenHash: true,
+        token: true,
+        locale: true,
+      },
+    }),
+    prisma.customer.findMany({
+      where: { phone: { in: phones } },
+      select: {
+        phone: true,
+        _count: {
+          select: {
+            notifications: {
+              where: { isRead: false },
+            },
+          },
+        },
+      },
+    }),
+  ]);
 
   if (devices.length === 0) {
     return { iosSent: 0, androidSent: 0, pruned: 0 };
+  }
+
+  const unreadByPhone = new Map<string, number>();
+  for (const row of customerUnreadRows) {
+    const existingCount = unreadByPhone.get(row.phone) || 0;
+    unreadByPhone.set(row.phone, existingCount + row._count.notifications);
   }
 
   const devicesByPhone = new Map<string, NativePushDeviceRecord[]>();
@@ -741,12 +837,24 @@ export async function dispatchNativePushBatch(
   const seenDevicePayload = new Set<string>();
 
   for (const entry of entries) {
-    const matchedDevices = devicesByPhone.get(entry.phone.trim()) || [];
+    const normalizedPhone = entry.phone.trim();
+    const matchedDevices = devicesByPhone.get(normalizedPhone) || [];
+    const resolvedBadge =
+      typeof entry.payload.badge === "number" && Number.isFinite(entry.payload.badge)
+        ? Math.max(0, Math.floor(entry.payload.badge))
+        : Math.max(1, unreadByPhone.get(normalizedPhone) || 1);
+
     for (const device of matchedDevices) {
       const dedupeKey = `${device.tokenHash}:${entry.payload.tag || entry.payload.title}`;
       if (seenDevicePayload.has(dedupeKey)) continue;
       seenDevicePayload.add(dedupeKey);
-      jobs.push({ device, payload: entry.payload });
+      jobs.push({
+        device,
+        payload: {
+          ...entry.payload,
+          badge: resolvedBadge,
+        },
+      });
     }
   }
 

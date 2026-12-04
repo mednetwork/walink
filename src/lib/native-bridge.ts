@@ -34,6 +34,7 @@ interface PushNotificationsPlugin {
   checkPermissions?: () => Promise<{ receive?: string }>;
   requestPermissions?: () => Promise<{ receive?: string }>;
   register?: () => Promise<void>;
+  removeAllDeliveredNotifications?: () => Promise<void>;
   createChannel?: (opts: {
     id: string;
     name: string;
@@ -280,6 +281,59 @@ export async function unregisterNativePushTokenFromServer(): Promise<void> {
     });
   } catch {
     // Non-fatal on logout
+  }
+}
+
+/**
+ * Clears home-screen app icon badges and delivered tray notifications
+ * across Capacitor native iOS/Android shells and installed Web PWAs.
+ */
+export async function clearNativeAppBadge(): Promise<void> {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return;
+  }
+
+  try {
+    const clearFn = Reflect.get(navigator, "clearAppBadge");
+    if (typeof clearFn === "function") {
+      await Promise.resolve(Reflect.apply(clearFn, navigator, [])).catch(() => {});
+    }
+  } catch {
+    // Unsupported in current browser context
+  }
+
+  try {
+    navigator.serviceWorker?.controller?.postMessage({ type: "CLEAR_BADGE" });
+  } catch {
+    // Non-fatal service worker messaging fallback
+  }
+
+  if (!isCapacitorNative()) {
+    return;
+  }
+
+  const push = getCapacitorRuntime()?.Plugins?.PushNotifications;
+  if (!push?.removeAllDeliveredNotifications) {
+    return;
+  }
+
+  try {
+    const perm = await push.checkPermissions?.().catch(() => undefined);
+    if (perm?.receive && perm.receive !== "granted") {
+      return;
+    }
+
+    if (
+      !cachedNativePushDevice &&
+      getCapacitorPlatform() === "ios" &&
+      push.register
+    ) {
+      await push.register().catch(() => {});
+    }
+
+    await push.removeAllDeliveredNotifications().catch(() => {});
+  } catch {
+    // Non-fatal native badge clear fallback
   }
 }
 

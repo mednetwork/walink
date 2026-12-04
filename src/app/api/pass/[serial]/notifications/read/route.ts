@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { readCustomerSessionFromRequest } from "@/lib/customer-session";
+import { sendApnsBadgeSync } from "@/lib/native-push";
 
 export const dynamic = "force-dynamic";
 
@@ -48,9 +49,23 @@ export async function POST(
       },
     });
 
+    let remainingUnread = 0;
+    try {
+      remainingUnread = await prisma.notification.count({
+        where: {
+          isRead: false,
+          customer: { phone: customer.phone },
+        },
+      });
+      await sendApnsBadgeSync(customer.phone, remainingUnread);
+    } catch (badgeErr: unknown) {
+      console.warn("[PassNotificationsRead] APNs badge sync warning:", badgeErr);
+    }
+
     return NextResponse.json({
       success: true,
       markedRead: updated.count,
+      remainingUnread,
     });
   } catch (error: unknown) {
     console.error("[PassNotificationsRead] POST error:", error);

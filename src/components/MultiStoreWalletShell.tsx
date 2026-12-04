@@ -25,7 +25,7 @@ import type { CustomerWalletPayload, WalletCardEntry } from "@/lib/customer-sess
 import type { SelfStampSuccessPayload } from "@/components/CustomerQrScannerModal";
 import CustomerQrScannerModal from "@/components/CustomerQrScannerModal";
 import CustomerPassHubClient from "@/components/CustomerPassHubClient";
-import { CustomerLocaleFlagBar } from "@/components/CustomerLocaleFlags";
+import { CustomerLocaleHeaderShell } from "@/components/CustomerLocaleFlags";
 import {
   CUSTOMER_LOCALE_KEY,
   CUSTOMER_LOCALE_MANUAL_KEY,
@@ -618,20 +618,22 @@ export default function MultiStoreWalletShell({
         }}
       >
         <div className="w-full max-w-md space-y-3.5 my-auto">
-          <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-bold shadow-sm border border-[#161514]/10">
-              <ShieldCheck className="h-4 w-4 text-[#F85B04]" />
-              <span>
-                {locale === "fr"
-                  ? "Walink • Mon Portefeuille"
-                  : locale === "es"
-                    ? "Walink • Mi Cartera"
-                    : "Walink • بطاقاتي"}
-              </span>
-            </div>
-          </div>
-
-          <CustomerLocaleFlagBar locale={locale} onChange={setLocale} variant="bar" />
+          <CustomerLocaleHeaderShell
+            locale={locale}
+            onChange={setLocale}
+            leading={
+              <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-bold shadow-sm border border-[#161514]/10">
+                <ShieldCheck className="h-4 w-4 text-[#F85B04] shrink-0" />
+                <span className="truncate">
+                  {locale === "fr"
+                    ? "Walink • Mon Portefeuille"
+                    : locale === "es"
+                      ? "Walink • Mi Cartera"
+                      : "Walink • بطاقاتي"}
+                </span>
+              </div>
+            }
+          />
 
           <section className="rounded-3xl bg-white p-5 sm:p-6 shadow-sm border border-[#161514]/10 space-y-5">
             {/* Switch between New Registration and Recovery */}
@@ -1146,22 +1148,24 @@ export default function MultiStoreWalletShell({
         }}
       >
         <div className="space-y-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs font-bold shadow-sm border border-[#161514]/10">
-              <Sparkles className="h-4 w-4 text-[#F85B04]" />
-              <span>
-                {identity?.name
-  ? `${identity.name} • ${locale === "fr" ? "Mes cartes" : locale === "es" ? "Mis tarjetas" : "بطاقاتي"}`
-  : locale === "fr"
-    ? "Mes cartes • Walink"
-    : locale === "es"
-      ? "Mis tarjetas • Walink"
-      : "بطاقاتي • Walink"}
-              </span>
-            </div>
-          </div>
-
-          <CustomerLocaleFlagBar locale={locale} onChange={setLocale} variant="bar" />
+          <CustomerLocaleHeaderShell
+            locale={locale}
+            onChange={setLocale}
+            leading={
+              <div className="inline-flex max-w-full items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs font-bold shadow-sm border border-[#161514]/10">
+                <Sparkles className="h-4 w-4 text-[#F85B04] shrink-0" />
+                <span className="truncate">
+                  {identity?.name
+                    ? `${identity.name} • ${locale === "fr" ? "Mes cartes" : locale === "es" ? "Mis tarjetas" : "بطاقاتي"}`
+                    : locale === "fr"
+                      ? "Mes cartes • Walink"
+                      : locale === "es"
+                        ? "Mis tarjetas • Walink"
+                        : "بطاقاتي • Walink"}
+                </span>
+              </div>
+            }
+          />
 
           <section className="rounded-3xl bg-white p-6 shadow-sm border border-[#161514]/10 text-center space-y-5">
             <div className="mx-auto w-14 h-14 rounded-2xl bg-[#F85B04]/10 text-[#F85B04] flex items-center justify-center">

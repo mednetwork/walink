@@ -117,8 +117,27 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-// Bridge message from active web pass page when document becomes hidden
+// Bridge message from active web pass page when document becomes hidden or badge clears
 self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "CLEAR_BADGE") {
+    const clearTasks = [];
+    if (self.registration && typeof self.registration.getNotifications === "function") {
+      clearTasks.push(
+        self.registration
+          .getNotifications()
+          .then((list) => list.forEach((n) => n.close()))
+          .catch(() => {})
+      );
+    }
+    if (self.navigator && typeof self.navigator.clearAppBadge === "function") {
+      clearTasks.push(
+        Promise.resolve(self.navigator.clearAppBadge()).catch(() => {})
+      );
+    }
+    event.waitUntil(Promise.all(clearTasks));
+    return;
+  }
+
   if (event.data && event.data.type === "SHOW_NOTIFICATION") {
     const { title, body, icon, url, dir, lang, tag } = event.data;
     const options = {

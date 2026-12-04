@@ -33,7 +33,7 @@ import {
   Globe,
 } from "lucide-react";
 import WalletPassPreview, { getMerchantLucideIcon } from "@/components/WalletPassPreview";
-import { CustomerLocaleFlagBar } from "@/components/CustomerLocaleFlags";
+import { CustomerLocaleHeaderShell } from "@/components/CustomerLocaleFlags";
 import CustomerQrScannerModal, {
   SelfStampSuccessPayload,
   WalletCardSummary,
@@ -41,6 +41,7 @@ import CustomerQrScannerModal, {
 import type { CustomerWalletPayload, WalletCardEntry } from "@/lib/customer-session";
 import {
   NATIVE_PUSH_RECEIVED_EVENT,
+  clearNativeAppBadge,
   getCapacitorPlatform,
   isCapacitorNative,
   triggerNativeHaptic,
@@ -789,6 +790,7 @@ export default function CustomerPassHubClient({
     const snapshot = unreadNotifications;
     setViewedNotifications(snapshot);
     setIsNotifModalOpen(true);
+    void clearNativeAppBadge();
 
     if (snapshot.length === 0) {
       return;
@@ -819,6 +821,7 @@ export default function CustomerPassHubClient({
   const handleCloseNotificationsModal = useCallback(() => {
     setIsNotifModalOpen(false);
     setViewedNotifications([]);
+    void clearNativeAppBadge();
   }, []);
 
   // Modals & Sheets
@@ -2202,51 +2205,53 @@ export default function CustomerPassHubClient({
 
       {/* Main Container */}
       <div className="space-y-3.5 pt-1">
-        {/* Top Header: Merchant Icon, Store/Customer Name & Notifications Bell Button */}
-        <div className="flex items-center justify-between gap-2 pb-0.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className="w-9 h-9 rounded-2xl flex items-center justify-center text-white shadow-sm border border-black/10 shrink-0"
-              style={{ backgroundColor: merchant.primaryColor || "#008069" }}
-            >
-              <MerchantIconComponent className="w-5 h-5 text-white" />
+        {/* Top Header: Merchant Icon, Store/Customer Name, Expandable Language Toggle & Notifications Bell */}
+        <CustomerLocaleHeaderShell
+          locale={locale}
+          onChange={changeLocale}
+          leading={
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className="w-9 h-9 rounded-2xl flex items-center justify-center text-white shadow-sm border border-black/10 shrink-0"
+                style={{ backgroundColor: merchant.primaryColor || "#008069" }}
+              >
+                <MerchantIconComponent className="w-5 h-5 text-white" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="font-bold text-sm text-[#161514] truncate">{merchant.name}</h1>
+                <span className="text-[11px] text-[#DA5004] font-semibold block truncate">
+                  {locale === "fr"
+                    ? `Bonjour ${customer.name}`
+                    : locale === "es"
+                      ? `Hola ${customer.name}`
+                      : `${merchant.customerPrefix} ${customer.name}`}{" "}
+                  👋
+                </span>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h1 className="font-bold text-sm text-[#161514] truncate">{merchant.name}</h1>
-              <span className="text-[11px] text-[#DA5004] font-semibold block truncate">
-                {locale === "fr"
-                  ? `Bonjour ${customer.name}`
+          }
+          trailing={
+            <button
+              type="button"
+              onClick={handleOpenNotificationsModal}
+              aria-label={
+                locale === "fr"
+                  ? `Notifications non lues (${unreadNotifications.length})`
                   : locale === "es"
-                    ? `Hola ${customer.name}`
-                    : `${merchant.customerPrefix} ${customer.name}`}{" "}
-                👋
-              </span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleOpenNotificationsModal}
-            aria-label={
-              locale === "fr"
-                ? `Notifications non lues (${unreadNotifications.length})`
-                : locale === "es"
-                  ? `Notificaciones sin leer (${unreadNotifications.length})`
-                  : `الإشعارات غير المقروءة (${unreadNotifications.length})`
-            }
-            className="relative min-h-[44px] min-w-[44px] rounded-full bg-white hover:bg-[#FAF7F2] border border-[#161514]/12 text-[#161514] flex items-center justify-center shadow-sm transition active:scale-95 cursor-pointer shrink-0"
-          >
-            <Bell className="w-5 h-5" aria-hidden="true" />
-            {unreadNotifications.length > 0 && (
-              <span className="absolute -top-1 -end-1 min-w-[20px] h-5 px-1 rounded-full bg-[#F85B04] text-white text-[10px] font-extrabold tabular-nums flex items-center justify-center shadow-sm border-2 border-[#EFEAE4]">
-                {unreadNotifications.length > 99 ? "99+" : unreadNotifications.length}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {/* Full-Width Sleek Language Switcher Bar */}
-        <CustomerLocaleFlagBar locale={locale} onChange={changeLocale} variant="bar" />
+                    ? `Notificaciones sin leer (${unreadNotifications.length})`
+                    : `الإشعارات غير المقروءة (${unreadNotifications.length})`
+              }
+              className="relative min-h-[44px] min-w-[44px] rounded-full bg-white hover:bg-[#FAF7F2] border border-[#161514]/12 text-[#161514] flex items-center justify-center shadow-sm transition-colors active:scale-95 cursor-pointer shrink-0 touch-manipulation"
+            >
+              <Bell className="w-5 h-5" aria-hidden="true" />
+              {unreadNotifications.length > 0 && (
+                <span className="absolute -top-1 -end-1 min-w-[20px] h-5 px-1 rounded-full bg-[#F85B04] text-white text-[10px] font-extrabold tabular-nums flex items-center justify-center shadow-sm border-2 border-[#EFEAE4]">
+                  {unreadNotifications.length > 99 ? "99+" : unreadNotifications.length}
+                </span>
+              )}
+            </button>
+          }
+        />
 
         {/* Multi-Store Card Switcher & Primary Pin Bar */}
         {walletContext && (
