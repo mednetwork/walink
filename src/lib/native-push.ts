@@ -510,8 +510,17 @@ async function sendApnsNotifications(
 
   const config = getApnsConfig();
   if (!config.isConfigured) {
+    const apnsEnvKeys = Object.keys(process.env)
+      .filter((k) => k.includes("APNS"))
+      .sort()
+      .join(",");
+    const keyIdLen = (process.env.APPLE_APNS_KEY_ID || "").trim().length;
+    const p8Len = (process.env.APPLE_APNS_AUTH_KEY_P8 || "").trim().length;
+    const hasApnsTeam = Boolean((process.env.APPLE_APNS_TEAM_ID || "").trim());
+    const hasApnsBundle = Boolean((process.env.APPLE_APNS_BUNDLE_ID || "").trim());
+    const hasCron = Boolean((process.env.CRON_SECRET || "").trim());
     console.warn(
-      `[NativePush APNs] Skipping send (${items.length} device(s)): missing/invalid APNs env (hasKeyId=${Boolean(config.keyId)} hasTeamId=${Boolean(config.teamId)} hasPemHeader=${config.privateKey.includes("PRIVATE KEY")} bundleId=${config.bundleId})`
+      `[NativePush APNs] Skipping send (${items.length} device(s)): missing/invalid APNs env (hasKeyId=${Boolean(config.keyId)} keyIdLen=${keyIdLen} hasTeamId=${Boolean(config.teamId)} hasApnsTeam=${hasApnsTeam} hasApnsBundle=${hasApnsBundle} hasPemHeader=${config.privateKey.includes("PRIVATE KEY")} p8Len=${p8Len} hasCron=${hasCron} apnsEnvKeys=[${apnsEnvKeys}] bundleId=${config.bundleId})`
     );
     return { sent: 0, deadTokenHashes: [] };
   }
