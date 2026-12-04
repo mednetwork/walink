@@ -131,7 +131,7 @@ export default function MultiStoreWalletShell({
     document.documentElement.lang = locale;
     document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
   }, [locale]);
-  const [authTab, setAuthTab] = useState<"unlock" | "register">("unlock");
+  const [authTab, setAuthTab] = useState<"unlock" | "register">("register");
   const [unlockPhone, setUnlockPhone] = useState("");
   const [unlockPin, setUnlockPin] = useState("");
   const [unlockError, setUnlockError] = useState<string | null>(null);
@@ -630,26 +630,8 @@ export default function MultiStoreWalletShell({
           </div>
 
           <section className="rounded-3xl bg-white p-5 sm:p-6 shadow-sm border border-[#161514]/10 space-y-5">
-            {/* Switch between Recovery and New Registration */}
+            {/* Switch between New Registration and Recovery */}
             <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#EFEAE4] p-1">
-              <button
-                type="button"
-                onClick={() => setAuthTab("unlock")}
-                className={`min-h-[42px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                  authTab === "unlock"
-                    ? "bg-white text-[#161514] shadow-sm"
-                    : "text-[#161514]/65 hover:text-[#161514]"
-                }`}
-              >
-                <Lock className="w-3.5 h-3.5 text-[#F85B04]" />
-                <span>
-                  {locale === "fr"
-                    ? "Récupérer mes cartes"
-                    : locale === "es"
-                      ? "Recuperar tarjetas"
-                      : "استرجاع بطاقاتي"}
-                </span>
-              </button>
               <button
                 type="button"
                 onClick={() => setAuthTab("register")}
@@ -666,6 +648,24 @@ export default function MultiStoreWalletShell({
                     : locale === "es"
                       ? "Nuevo registro"
                       : "تسجيل جديد"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthTab("unlock")}
+                className={`min-h-[42px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  authTab === "unlock"
+                    ? "bg-white text-[#161514] shadow-sm"
+                    : "text-[#161514]/65 hover:text-[#161514]"
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5 text-[#F85B04]" />
+                <span>
+                  {locale === "fr"
+                    ? "Récupérer mes cartes"
+                    : locale === "es"
+                      ? "Recuperar tarjetas"
+                      : "استرجاع بطاقاتي"}
                 </span>
               </button>
             </div>
