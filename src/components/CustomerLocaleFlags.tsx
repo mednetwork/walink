@@ -59,24 +59,28 @@ export function SpainFlagSvg({ className = "w-5 h-3.5 rounded-[2px] shrink-0" }:
 const LOCALE_OPTIONS: ReadonlyArray<{
   code: Locale;
   shortLabel: string;
+  fullLabel: string;
   ariaLabel: string;
   Flag: React.ComponentType<FlagIconProps>;
 }> = [
   {
     code: "ar",
     shortLabel: "AR",
+    fullLabel: "العربية",
     ariaLabel: "العربية (المغرب)",
     Flag: MoroccoFlagSvg,
   },
   {
     code: "fr",
     shortLabel: "FR",
+    fullLabel: "Français",
     ariaLabel: "Français (France)",
     Flag: FranceFlagSvg,
   },
   {
     code: "es",
     shortLabel: "ES",
+    fullLabel: "Español",
     ariaLabel: "Español (España)",
     Flag: SpainFlagSvg,
   },
@@ -86,6 +90,7 @@ interface CustomerLocaleFlagBarProps {
   locale: Locale;
   onChange: (nextLocale: Locale) => void;
   compact?: boolean;
+  variant?: "pill" | "bar";
   className?: string;
 }
 
@@ -93,15 +98,22 @@ export function CustomerLocaleFlagBar({
   locale,
   onChange,
   compact = false,
+  variant = "pill",
   className = "",
 }: CustomerLocaleFlagBarProps) {
+  const isBar = variant === "bar";
+
   return (
     <div
       role="group"
       aria-label="Language selector"
-      className={`inline-flex items-center gap-1 rounded-full bg-white border border-[#161514]/12 p-1 shadow-sm ${className}`}
+      className={
+        isBar
+          ? `grid grid-cols-3 w-full items-center gap-1.5 rounded-2xl bg-white border border-[#161514]/12 p-1 shadow-sm ${className}`
+          : `inline-flex items-center gap-1 rounded-full bg-white border border-[#161514]/12 p-1 shadow-sm ${className}`
+      }
     >
-      {LOCALE_OPTIONS.map(({ code, shortLabel, ariaLabel, Flag }) => {
+      {LOCALE_OPTIONS.map(({ code, shortLabel, fullLabel, ariaLabel, Flag }) => {
         const active = locale === code;
         return (
           <button
@@ -110,8 +122,12 @@ export function CustomerLocaleFlagBar({
             onClick={() => onChange(code)}
             aria-label={ariaLabel}
             aria-pressed={active}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-full font-extrabold transition touch-manipulation cursor-pointer ${
-              compact ? "min-h-[34px] px-2.5 text-[11px]" : "min-h-[40px] px-3 text-xs"
+            className={`inline-flex items-center justify-center gap-1.5 font-extrabold transition touch-manipulation cursor-pointer ${
+              isBar
+                ? "w-full min-h-[42px] px-2 rounded-xl text-[11px]"
+                : compact
+                  ? "min-h-[34px] px-2.5 rounded-full text-[11px]"
+                  : "min-h-[40px] px-3 rounded-full text-xs"
             } ${
               active
                 ? "bg-[#161514] text-white shadow-sm"
@@ -119,7 +135,7 @@ export function CustomerLocaleFlagBar({
             }`}
           >
             <Flag className="w-[18px] h-[12px] rounded-[2px] ring-1 ring-black/10 shrink-0" />
-            <span>{shortLabel}</span>
+            <span className="truncate">{isBar ? fullLabel : shortLabel}</span>
           </button>
         );
       })}

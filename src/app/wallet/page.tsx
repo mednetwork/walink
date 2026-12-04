@@ -1,5 +1,5 @@
 import React from "react";
-import { Metadata } from "next";
+import { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import {
   loadCustomerWalletPayload,
@@ -12,6 +12,16 @@ import {
 import MultiStoreWalletShell from "@/components/MultiStoreWalletShell";
 
 export const dynamic = "force-dynamic";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  minimumScale: 1,
+  userScalable: false,
+  viewportFit: "cover",
+  themeColor: "#EFEAE4",
+};
 
 export const metadata: Metadata = {
   title: "بطاقاتي • محفظة الوفاء",

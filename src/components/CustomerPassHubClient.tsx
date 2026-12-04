@@ -5,6 +5,7 @@ import {
   Sparkles,
   Smartphone,
   Gift,
+  Bell,
   BellRing,
   MapPin,
   Star,
@@ -165,6 +166,7 @@ interface CampaignData {
 
 interface NotificationData {
   id: string;
+  customerId?: string | null;
   type: string;
   title: string;
   body: string;
@@ -539,6 +541,158 @@ function OfficialAppleWalletIcon({ className = "w-10 h-8" }: { className?: strin
   );
 }
 
+function getBroadcastReadStorageKey(passSerial: string): string {
+  return `walink_read_broadcast_${passSerial}`;
+}
+
+function readAcknowledgedBroadcastIds(passSerial: string): Set<string> {
+  if (typeof window === "undefined") {
+    return new Set();
+  }
+  try {
+    const raw = localStorage.getItem(getBroadcastReadStorageKey(passSerial));
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed.filter((item): item is string => typeof item === "string" && item.length > 0)
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function persistAcknowledgedBroadcastIds(passSerial: string, ids: Set<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const serialized = JSON.stringify(Array.from(ids).slice(-60));
+    localStorage.setItem(getBroadcastReadStorageKey(passSerial), serialized);
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+function isSafeNotificationActionUrl(rawUrl: string | null | undefined): rawUrl is string {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.startsWith("/admin")) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === "walink.ma" || host.endsWith(".walink.ma")) {
+      return parsed.pathname !== "/admin" && !parsed.pathname.startsWith("/admin/");
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveNotificationItemDisplay(
+  item: NotificationData,
+  locale: Locale,
+  merchant: MerchantData
+): { title: string; body: string } {
+  if (locale === "ar") {
+    return { title: item.title, body: item.body };
+  }
+  const localizedReward = getLocalizedRewardName(merchant.rewardName, locale);
+  const isPointsMode = normalizeCashbackType(merchant.cashbackType) === "POINTS";
+  if (item.type === "STAMP") {
+    return {
+      title:
+        locale === "fr"
+          ? "Nouveau tampon ajouté ! 🎉"
+          : "¡Nuevo sello añadido! 🎉",
+      body:
+        locale === "fr"
+          ? `Merci de votre visite ! Présentez votre carte pour débloquer ${localizedReward}.`
+          : `¡Gracias por tu visita! Muestra tu tarjeta para desbloquear ${localizedReward}.`,
+    };
+  }
+  if (item.type === "REWARD") {
+    return {
+      title:
+        locale === "fr"
+          ? "Félicitations pour votre récompense ! 🎁"
+          : "¡Felicidades por tu recompensa! 🎁",
+      body:
+        locale === "fr"
+          ? `Votre récompense (${localizedReward}) est prête chez ${merchant.name} !`
+          : `¡Tu recompensa (${localizedReward}) está lista en ${merchant.name}!`,
+    };
+  }
+  if (item.type === "CASHBACK") {
+    const pointsLabel = getPointsUnitLabel(locale);
+    return {
+      title:
+        locale === "fr"
+          ? isPointsMode
+            ? `Mise à jour de vos ${pointsLabel} ! 🪙`
+            : "Mise à jour du Cashback ! 💰"
+          : isPointsMode
+            ? `¡Actualización de tus ${pointsLabel}! 🪙`
+            : "¡Actualización de Cashback! 💰",
+      body: /[\u0600-\u06FF]/.test(item.body)
+        ? locale === "fr"
+          ? isPointsMode
+            ? `Votre solde de ${pointsLabel} a été mis à jour.`
+            : "Votre solde de cashback a été mis à jour."
+          : isPointsMode
+            ? `Tu saldo de ${pointsLabel} ha sido actualizado.`
+            : "Tu saldo de cashback ha sido actualizado."
+        : item.body,
+    };
+  }
+  if (item.type === "REVIEW") {
+    return {
+      title:
+        locale === "fr"
+          ? `Votre avis compte pour ${merchant.name} ⭐`
+          : `Tu opinión importa para ${merchant.name} ⭐`,
+      body:
+        locale === "fr"
+          ? "Merci pour votre visite ! Déposez un avis 5 étoiles sur Google Maps."
+          : "¡Gracias por tu visita! Deja una reseña de 5 estrellas en Google Maps.",
+    };
+  }
+  if (item.type === "RADAR") {
+    return {
+      title: merchant.name,
+      body:
+        locale === "fr"
+          ? "Vous êtes à proximité ! Passez nous rendre visite."
+          : "¡Estás cerca! Ven a visitarnos.",
+    };
+  }
+  if (item.type === "WINBACK") {
+    return {
+      title: locale === "fr" ? "Vous nous manquez ! 🎁" : "¡Te extrañamos! 🎁",
+      body:
+        locale === "fr"
+          ? `Passez chez ${merchant.name} cette semaine et profitez d'un avantage fidélité.`
+          : `¡Visita ${merchant.name} esta semana y aprovecha un beneficio de fidelidad!`,
+    };
+  }
+  if (item.type === "NEAR_REWARD") {
+    return {
+      title:
+        locale === "fr"
+          ? "Plus qu'un seul tampon ! ☕"
+          : "¡Solo te falta un sello! ☕",
+      body:
+        locale === "fr"
+          ? `Plus qu'un seul tampon pour obtenir ${localizedReward} chez ${merchant.name} !`
+          : `¡Solo te falta un sello para conseguir ${localizedReward} en ${merchant.name}!`,
+    };
+  }
+  return { title: item.title, body: item.body };
+}
+
 export default function CustomerPassHubClient({
   initialCustomer,
   initialMerchant,
@@ -610,8 +764,62 @@ export default function CustomerPassHubClient({
   const cashbackRate = merchant.cashbackRate || 10;
   const MerchantIconComponent = getMerchantLucideIcon(merchant.logoIcon || merchant.niche);
 
-  // Notifications banner stack
+  // Notifications banner stack & Unread Notifications Center
   const [activeBanner, setActiveBanner] = useState<NotificationBanner | null>(null);
+  const locallyReadNotifIdsRef = useRef<Set<string>>(new Set());
+  const broadcastReadIdsRef = useRef<Set<string>>(new Set());
+  const [unreadNotifications, setUnreadNotifications] = useState<NotificationData[]>(
+    () => initialNotifications.filter((n) => !n.isRead)
+  );
+  const [viewedNotifications, setViewedNotifications] = useState<NotificationData[]>([]);
+  const [isNotifModalOpen, setIsNotifModalOpen] = useState(false);
+
+  useEffect(() => {
+    const savedBroadcasts = readAcknowledgedBroadcastIds(initialCustomer.passSerial);
+    broadcastReadIdsRef.current = savedBroadcasts;
+    locallyReadNotifIdsRef.current = new Set(savedBroadcasts);
+    setUnreadNotifications(
+      initialNotifications.filter(
+        (n) => !n.isRead && !locallyReadNotifIdsRef.current.has(n.id)
+      )
+    );
+  }, [initialCustomer.passSerial, initialNotifications]);
+
+  const handleOpenNotificationsModal = useCallback(() => {
+    const snapshot = unreadNotifications;
+    setViewedNotifications(snapshot);
+    setIsNotifModalOpen(true);
+
+    if (snapshot.length === 0) {
+      return;
+    }
+
+    for (const item of snapshot) {
+      locallyReadNotifIdsRef.current.add(item.id);
+      if (item.customerId === null || item.customerId === undefined) {
+        broadcastReadIdsRef.current.add(item.id);
+      }
+    }
+    persistAcknowledgedBroadcastIds(
+      customerRef.current.passSerial,
+      broadcastReadIdsRef.current
+    );
+    setUnreadNotifications([]);
+
+    void fetch(
+      `/api/pass/${encodeURIComponent(customerRef.current.passSerial)}/notifications/read`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(8000),
+      }
+    ).catch(() => {});
+  }, [unreadNotifications]);
+
+  const handleCloseNotificationsModal = useCallback(() => {
+    setIsNotifModalOpen(false);
+    setViewedNotifications([]);
+  }, []);
 
   // Modals & Sheets
   const [isAppleWalletLoading, setIsAppleWalletLoading] = useState(false);
@@ -1576,7 +1784,16 @@ export default function CustomerPassHubClient({
             }, true);
           }
 
-          // 5. Detect Persisted Queue Notifications
+          // 5. Sync Unread Notifications Queue & Detect New Persisted Notifications
+          if (Array.isArray(data.notifications)) {
+            const incomingList = data.notifications as NotificationData[];
+            setUnreadNotifications(
+              incomingList.filter(
+                (n) => !n.isRead && !locallyReadNotifIdsRef.current.has(n.id)
+              )
+            );
+          }
+
           if (
             Array.isArray(data.notifications) &&
             data.notifications.length > 0
@@ -1907,14 +2124,16 @@ export default function CustomerPassHubClient({
   return (
     <div
       dir={isRTL ? "rtl" : "ltr"}
-      className="w-full max-w-[430px] mx-auto min-h-screen bg-[#EFEAE4] flex flex-col justify-between p-4 sm:p-5 pb-28 sm:pb-28 text-[#161514] selection:bg-[#F85B04] selection:text-white relative border-x border-[#161514]/10"
+      className="w-full max-w-[430px] mx-auto min-h-screen bg-[#EFEAE4] flex flex-col justify-between px-4 sm:px-5 text-[#161514] selection:bg-[#F85B04] selection:text-white relative border-x border-[#161514]/10"
       style={{
+        paddingTop: "calc(env(safe-area-inset-top, 0px) + 12px)",
+        paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 112px)",
         backgroundImage:
           "radial-gradient(circle at 50% 0%, rgba(0, 128, 105, 0.04) 0%, transparent 60%), radial-gradient(rgba(17, 27, 33, 0.04) 1px, transparent 1px)",
         backgroundSize: "100% 100%, 24px 24px",
       }}
     >
-      {/* iOS 18 Floating Notification Banner Stack */}
+      {/* iOS Floating Notification Banner Stack (Safe-area aware for all iPhone models) */}
       {activeBanner && (() => {
         const resolved = resolveBannerContent(
           activeBanner,
@@ -1924,7 +2143,10 @@ export default function CustomerPassHubClient({
           customer
         );
         return (
-          <div className="fixed top-3 left-0 right-0 z-50 px-4 max-w-[430px] mx-auto animate-in slide-in-from-top-4 duration-300">
+          <div
+            className="fixed left-0 right-0 z-50 px-4 max-w-[430px] mx-auto animate-in slide-in-from-top-4 duration-300"
+            style={{ top: "calc(env(safe-area-inset-top, 0px) + 10px)" }}
+          >
             <div className="p-3.5 rounded-3xl border border-[#161514]/10 shadow-xl flex items-start gap-3 bg-white/95 backdrop-blur-md">
               <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#F9742A] to-[#F85B04] text-white flex items-center justify-center flex-shrink-0 shadow-md">
                 {activeBanner.icon === "reward" ? (
@@ -1979,19 +2201,19 @@ export default function CustomerPassHubClient({
       })()}
 
       {/* Main Container */}
-      <div className="space-y-4 pt-1">
-        {/* Top Header: Merchant Icon, Store/Customer Name & Language Switcher */}
-        <div className="flex items-center justify-between pb-1">
-          <div className="flex items-center gap-2.5">
+      <div className="space-y-3.5 pt-1">
+        {/* Top Header: Merchant Icon, Store/Customer Name & Notifications Bell Button */}
+        <div className="flex items-center justify-between gap-2 pb-0.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div
               className="w-9 h-9 rounded-2xl flex items-center justify-center text-white shadow-sm border border-black/10 shrink-0"
               style={{ backgroundColor: merchant.primaryColor || "#008069" }}
             >
               <MerchantIconComponent className="w-5 h-5 text-white" />
             </div>
-            <div>
-              <h1 className="font-bold text-sm text-[#161514]">{merchant.name}</h1>
-              <span className="text-[11px] text-[#DA5004] font-semibold">
+            <div className="min-w-0">
+              <h1 className="font-bold text-sm text-[#161514] truncate">{merchant.name}</h1>
+              <span className="text-[11px] text-[#DA5004] font-semibold block truncate">
                 {locale === "fr"
                   ? `Bonjour ${customer.name}`
                   : locale === "es"
@@ -2002,11 +2224,29 @@ export default function CustomerPassHubClient({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {/* Corner Flag Language Selector Pill (Matched to Walink Warm Editorial Identity) */}
-            <CustomerLocaleFlagBar locale={locale} onChange={changeLocale} compact />
-          </div>
+          <button
+            type="button"
+            onClick={handleOpenNotificationsModal}
+            aria-label={
+              locale === "fr"
+                ? `Notifications non lues (${unreadNotifications.length})`
+                : locale === "es"
+                  ? `Notificaciones sin leer (${unreadNotifications.length})`
+                  : `الإشعارات غير المقروءة (${unreadNotifications.length})`
+            }
+            className="relative min-h-[44px] min-w-[44px] rounded-full bg-white hover:bg-[#FAF7F2] border border-[#161514]/12 text-[#161514] flex items-center justify-center shadow-sm transition active:scale-95 cursor-pointer shrink-0"
+          >
+            <Bell className="w-5 h-5" aria-hidden="true" />
+            {unreadNotifications.length > 0 && (
+              <span className="absolute -top-1 -end-1 min-w-[20px] h-5 px-1 rounded-full bg-[#F85B04] text-white text-[10px] font-extrabold tabular-nums flex items-center justify-center shadow-sm border-2 border-[#EFEAE4]">
+                {unreadNotifications.length > 99 ? "99+" : unreadNotifications.length}
+              </span>
+            )}
+          </button>
         </div>
+
+        {/* Full-Width Sleek Language Switcher Bar */}
+        <CustomerLocaleFlagBar locale={locale} onChange={changeLocale} variant="bar" />
 
         {/* Multi-Store Card Switcher & Primary Pin Bar */}
         {walletContext && (
@@ -2812,7 +3052,11 @@ export default function CustomerPassHubClient({
           role="dialog"
           aria-modal="true"
           aria-labelledby="passhub-delete-account-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center px-4"
+          style={{
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)",
+            paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)",
+          }}
         >
           <button
             type="button"
@@ -2885,7 +3129,11 @@ export default function CustomerPassHubClient({
       {isWalletModalOpen && (
         <div
           dir={isRTL ? "rtl" : "ltr"}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+          style={{
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)",
+            paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)",
+          }}
         >
           <div className="relative w-full max-w-sm bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-6 text-[#161514] space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[#161514]/10">
@@ -3013,7 +3261,11 @@ export default function CustomerPassHubClient({
         googleWalletModal.isOpen && (
         <div
           dir={isRTL ? "rtl" : "ltr"}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+          style={{
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)",
+            paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)",
+          }}
         >
           <div className="relative w-full max-w-sm bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-6 text-[#161514] space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[#161514]/10">
@@ -3165,7 +3417,13 @@ export default function CustomerPassHubClient({
 
       {/* Unified iOS & Android Home Screen Visual Guide Modal */}
       {isAndroidInstallModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+          style={{
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)",
+            paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)",
+          }}
+        >
           <div
             dir={isRTL ? "rtl" : "ltr"}
             className="relative w-full max-w-sm bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-6 text-[#161514] space-y-4"
@@ -3522,7 +3780,11 @@ export default function CustomerPassHubClient({
                 ? "Activar notificaciones"
                 : "تفعيل الإشعارات"
           }
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center px-4 animate-in fade-in duration-200"
+          style={{
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)",
+            paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)",
+          }}
         >
           <button
             type="button"
@@ -3630,7 +3892,11 @@ export default function CustomerPassHubClient({
                 ? `Valorar ${merchant.name}`
                 : `تقييم ${merchant.name}`
           }
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center px-4 animate-in fade-in duration-200"
+          style={{
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)",
+            paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)",
+          }}
         >
           <button
             type="button"
@@ -3769,6 +4035,154 @@ export default function CustomerPassHubClient({
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Unread Notifications Center Modal (marks read on open, clears on close) */}
+      {isNotifModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="passhub-unread-notifs-title"
+          className="fixed inset-0 z-50 flex items-center justify-center px-4 animate-in fade-in duration-200"
+          style={{
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)",
+            paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={handleCloseNotificationsModal}
+            aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
+            className="fixed inset-0 bg-black/55 backdrop-blur-sm cursor-default"
+          />
+          <div
+            dir={isRTL ? "rtl" : "ltr"}
+            className="relative z-10 w-full max-w-sm bg-white border border-[#161514]/10 rounded-3xl shadow-2xl p-5 text-[#161514] flex flex-col max-h-[78dvh] space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#161514]/10">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-[#F85B04]/10 text-[#F85B04] flex items-center justify-center shrink-0">
+                  <Bell className="w-4 h-4" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2
+                    id="passhub-unread-notifs-title"
+                    className="text-sm font-extrabold text-[#161514]"
+                  >
+                    {locale === "fr"
+                      ? "Notifications"
+                      : locale === "es"
+                        ? "Notificaciones"
+                        : "الإشعارات"}
+                  </h2>
+                  <p className="text-[11px] text-[#161514]/60">
+                    {locale === "fr"
+                      ? "Marquées comme lues à la fermeture"
+                      : locale === "es"
+                        ? "Se limpiarán al cerrar esta ventana"
+                        : "تُحذف من هنا تلقائياً بعد الإغلاق"}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCloseNotificationsModal}
+                aria-label={locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
+                className="min-h-[44px] min-w-[44px] rounded-full bg-[#EFEAE4] hover:bg-[#E5DFD7] text-[#161514]/75 flex items-center justify-center transition cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2.5 pe-0.5">
+              {viewedNotifications.length === 0 ? (
+                <div className="py-10 px-4 text-center space-y-2">
+                  <div className="mx-auto w-12 h-12 rounded-2xl bg-[#EFEAE4] text-[#161514]/45 flex items-center justify-center">
+                    <Bell className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <p className="text-xs font-bold text-[#161514]/70">
+                    {locale === "fr"
+                      ? "Aucune nouvelle notification pour le moment"
+                      : locale === "es"
+                        ? "No hay notificaciones sin leer por ahora"
+                        : "لا توجد إشعارات غير مقروءة حالياً"}
+                  </p>
+                </div>
+              ) : (
+                viewedNotifications.map((item) => {
+                  const display = resolveNotificationItemDisplay(
+                    item,
+                    locale,
+                    merchant
+                  );
+                  const safeActionUrl = isSafeNotificationActionUrl(item.actionUrl)
+                    ? item.actionUrl
+                    : null;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-3.5 rounded-2xl bg-[#EFEAE4]/65 border border-[#161514]/10 flex items-start gap-3"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#F9742A] to-[#F85B04] text-white flex items-center justify-center shrink-0 shadow-sm">
+                        {item.type === "REWARD" || item.type === "WINBACK" ? (
+                          <Gift className="w-4 h-4" aria-hidden="true" />
+                        ) : item.type === "CASHBACK" ? (
+                          <Coins className="w-4 h-4" aria-hidden="true" />
+                        ) : item.type === "RADAR" ? (
+                          <MapPin className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <Sparkles className="w-4 h-4" aria-hidden="true" />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-[#161514] truncate">
+                            {display.title}
+                          </span>
+                          <span className="text-[10px] text-[#161514]/55 font-medium shrink-0">
+                            {formatTimeAgo(item.createdAt, locale)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#161514]/75 leading-relaxed">
+                          {display.body}
+                        </p>
+                        {safeActionUrl && (
+                          <div className="pt-1">
+                            <a
+                              href={safeActionUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#DA5004] hover:underline"
+                            >
+                              <span>
+                                {locale === "fr"
+                                  ? "Ouvrir"
+                                  : locale === "es"
+                                    ? "Abrir"
+                                    : "فتح الرابط"}
+                              </span>
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </a>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleCloseNotificationsModal}
+              className="w-full min-h-[44px] rounded-2xl bg-[#161514] hover:bg-[#2C2A28] text-white text-xs font-extrabold transition cursor-pointer"
+            >
+              {locale === "fr" ? "Fermer" : locale === "es" ? "Cerrar" : "إغلاق"}
+            </button>
           </div>
         </div>
       )}

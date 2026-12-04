@@ -316,6 +316,7 @@ export interface WalletCardEntry {
   } | null;
   notifications: Array<{
     id: string;
+    customerId: string | null;
     type: string;
     title: string;
     body: string;
@@ -414,6 +415,7 @@ export async function loadCustomerWalletPayload(
           take: 20,
           select: {
             id: true,
+            customerId: true,
             type: true,
             title: true,
             body: true,

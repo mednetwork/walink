@@ -1,5 +1,5 @@
 import React from "react";
-import { Metadata } from "next";
+import { Metadata, Viewport } from "next";
 import { AlertCircle } from "lucide-react";
 import prisma from "@/lib/prisma";
 import { normalizeStampMethod } from "@/lib/daily-stamp-code";
@@ -9,6 +9,16 @@ import {
 } from "@/lib/customer-session";
 import { signPassBootstrapToken } from "@/lib/customer-session-token";
 import MultiStoreWalletShell from "@/components/MultiStoreWalletShell";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  minimumScale: 1,
+  userScalable: false,
+  viewportFit: "cover",
+  themeColor: "#EFEAE4",
+};
 
 interface PassPageProps {
   params: {
@@ -98,7 +108,7 @@ export default async function CustomerPassPage({ params }: PassPageProps) {
         ],
       },
       orderBy: { createdAt: "desc" },
-      take: 5,
+      take: 20,
     }),
   ]);
 
@@ -188,6 +198,7 @@ export default async function CustomerPassPage({ params }: PassPageProps) {
 
   const serializedNotifications = notifications.map((n) => ({
     id: n.id,
+    customerId: n.customerId ?? null,
     type: n.type,
     title: n.title,
     body: n.body,

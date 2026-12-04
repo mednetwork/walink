@@ -611,10 +611,14 @@ export default function MultiStoreWalletShell({
       <main
         dir={isRtl ? "rtl" : "ltr"}
         lang={locale}
-        className="min-h-[100dvh] safe-area-top safe-area-bottom w-full bg-[#EFEAE4] text-[#161514] flex flex-col items-center justify-center px-4 py-8"
+        className="min-h-[100dvh] w-full bg-[#EFEAE4] text-[#161514] flex flex-col items-center px-4"
+        style={{
+          paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)",
+          paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 20px)",
+        }}
       >
-        <div className="w-full max-w-md space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="w-full max-w-md space-y-3.5 my-auto">
+          <div className="flex items-center justify-between gap-2">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-bold shadow-sm border border-[#161514]/10">
               <ShieldCheck className="h-4 w-4 text-[#F85B04]" />
               <span>
@@ -625,9 +629,9 @@ export default function MultiStoreWalletShell({
                     : "Walink • بطاقاتي"}
               </span>
             </div>
-
-            <CustomerLocaleFlagBar locale={locale} onChange={setLocale} />
           </div>
+
+          <CustomerLocaleFlagBar locale={locale} onChange={setLocale} variant="bar" />
 
           <section className="rounded-3xl bg-white p-5 sm:p-6 shadow-sm border border-[#161514]/10 space-y-5">
             {/* Switch between New Registration and Recovery */}
@@ -1135,10 +1139,14 @@ export default function MultiStoreWalletShell({
       <main
         dir={isRtl ? "rtl" : "ltr"}
         lang={locale}
-        className="min-h-[100dvh] w-full max-w-[430px] mx-auto bg-[#EFEAE4] text-[#161514] flex flex-col justify-between p-4 pb-28 border-x border-[#161514]/10"
+        className="min-h-[100dvh] w-full max-w-[430px] mx-auto bg-[#EFEAE4] text-[#161514] flex flex-col justify-between px-4 border-x border-[#161514]/10"
+        style={{
+          paddingTop: "calc(env(safe-area-inset-top, 0px) + 14px)",
+          paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 112px)",
+        }}
       >
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
+        <div className="space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
             <div className="inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs font-bold shadow-sm border border-[#161514]/10">
               <Sparkles className="h-4 w-4 text-[#F85B04]" />
               <span>
@@ -1151,9 +1159,9 @@ export default function MultiStoreWalletShell({
       : "بطاقاتي • Walink"}
               </span>
             </div>
-
-            <CustomerLocaleFlagBar locale={locale} onChange={setLocale} compact />
           </div>
+
+          <CustomerLocaleFlagBar locale={locale} onChange={setLocale} variant="bar" />
 
           <section className="rounded-3xl bg-white p-6 shadow-sm border border-[#161514]/10 text-center space-y-5">
             <div className="mx-auto w-14 h-14 rounded-2xl bg-[#F85B04]/10 text-[#F85B04] flex items-center justify-center">
@@ -1339,7 +1347,11 @@ export default function MultiStoreWalletShell({
             role="dialog"
             aria-modal="true"
             aria-labelledby="wallet-delete-account-title"
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center px-4"
+            style={{
+              paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)",
+              paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)",
+            }}
           >
             <button
               type="button"
