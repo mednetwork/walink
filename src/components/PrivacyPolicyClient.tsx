@@ -226,7 +226,7 @@ export default function PrivacyPolicyClient() {
                 Walink <span className="text-xs px-1.5 py-0.5 rounded-md bg-[#F85B04]/10 text-[#DA5004] font-mono">PRIVACY</span>
               </span>
               <span className="text-[10px] text-[#161514]/60 font-medium hidden sm:inline">
-                حماية المعطيات الشخصية
+                {content.badge}
               </span>
             </div>
           </Link>

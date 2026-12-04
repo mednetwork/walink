@@ -48,6 +48,22 @@ export function getSavedLocale(): Locale {
   return "ar";
 }
 
+function getUrlLocaleParam(): Locale | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = new URLSearchParams(window.location.search)
+      .get("lang")
+      ?.trim()
+      .toLowerCase();
+    if (raw === "ar" || raw === "fr" || raw === "es") {
+      return raw;
+    }
+  } catch {
+    // Ignore malformed search params
+  }
+  return null;
+}
+
 export function I18nProvider({
   children,
   initialLocale,
@@ -60,8 +76,18 @@ export function I18nProvider({
   const [locale, setLocaleState] = useState<Locale>(initialLocale || "ar");
 
   useEffect(() => {
+    const urlLocale = getUrlLocaleParam();
     let chosen: Locale;
-    if (autoDetectPhone) {
+    if (urlLocale) {
+      chosen = urlLocale;
+      try {
+        localStorage.setItem("walink_locale", urlLocale);
+        localStorage.setItem("walink_locale_manual", "true");
+        document.cookie = `walink_locale=${urlLocale}; path=/; max-age=31536000; SameSite=Lax`;
+      } catch {
+        // ignore storage errors
+      }
+    } else if (autoDetectPhone) {
       // Mode B: detect phone OS language
       const saved = getSavedLocale();
       if (saved && localStorage.getItem("walink_locale_manual")) {
@@ -105,6 +131,17 @@ export function I18nProvider({
       document.cookie = `walink_locale=${newLocale}; path=/; max-age=31536000; SameSite=Lax`;
     } catch {
       // ignore
+    }
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has("lang")) {
+          url.searchParams.set("lang", newLocale);
+          window.history.replaceState({}, "", url.toString());
+        }
+      } catch {
+        // ignore history.replaceState restrictions
+      }
     }
     window.dispatchEvent(
       new CustomEvent("walink_locale_change", { detail: newLocale })

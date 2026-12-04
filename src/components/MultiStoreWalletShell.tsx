@@ -1107,7 +1107,7 @@ export default function MultiStoreWalletShell({
 
             <div className="pt-2 border-t border-[#161514]/10 flex items-center justify-center gap-4 text-[11px] text-[#161514]/60">
               <a
-                href="https://walink.ma/privacy"
+                href={`https://walink.ma/privacy?lang=${locale}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="underline hover:text-[#161514]"
@@ -1119,7 +1119,7 @@ export default function MultiStoreWalletShell({
                     : "سياسة الخصوصية"}
               </a>
               <a
-                href="https://walink.ma/support"
+                href={`https://walink.ma/support?lang=${locale}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="underline hover:text-[#161514]"

@@ -282,7 +282,7 @@ ${message.trim()}
                   Walink <span className="text-xs px-1.5 py-0.5 rounded-md bg-[#F85B04]/10 text-[#DA5004] font-mono">SUPPORT</span>
                 </span>
                 <span className="text-[10px] text-[#161514]/60 font-medium hidden sm:inline">
-                  مركز خدمة العملاء والمساعدة
+                  {content.badge}
                 </span>
               </div>
             </Link>
