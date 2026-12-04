@@ -1,14 +1,15 @@
 import fs from "fs";
 import path from "path";
 
-const RUNTIME_ENV_LOADED_SYM = Symbol.for("walink.runtime.env.loaded.v1");
+const RUNTIME_ENV_LOADED_SYM = Symbol.for("walink.runtime.env.loaded.v2");
+const RUNTIME_ENV_FOUND_SYM = Symbol.for("walink.runtime.env.found.v2");
 const ENV_FILENAMES = [
   ".env.production.local",
   ".env.local",
   ".env.production",
   ".env",
 ] as const;
-const MAX_PARENT_LEVELS = 5;
+const MAX_PARENT_LEVELS = 6;
 
 function parseEnvLineValue(rawPart: string): string {
   const trimmed = rawPart.trim();
@@ -79,36 +80,90 @@ function addUniqueDir(dirs: string[], seen: Set<string>, candidate: string): voi
   }
 }
 
-function collectCandidateDirs(startDir: string): string[] {
-  const dirs: string[] = [];
-  const seen = new Set<string>();
-  let current = path.resolve(startDir);
-
-  for (let depth = 0; depth <= MAX_PARENT_LEVELS; depth += 1) {
-    addUniqueDir(dirs, seen, current);
-    const siblingPublicHtml = path.join(current, "public_html");
+function expandDirWithHostingerSiblings(
+  dirs: string[],
+  seen: Set<string>,
+  dir: string
+): void {
+  addUniqueDir(dirs, seen, dir);
+  const subCandidates = [
+    path.join(dir, "public_html"),
+    path.join(dir, "nodejs"),
+    path.join(dir, ".builds", "config"),
+    path.join(dir, ".builds"),
+  ];
+  for (const candidate of subCandidates) {
     try {
-      if (fs.existsSync(siblingPublicHtml)) {
-        addUniqueDir(dirs, seen, siblingPublicHtml);
+      if (fs.existsSync(candidate)) {
+        addUniqueDir(dirs, seen, candidate);
       }
     } catch {
       // ignore stat errors
     }
-    const parent = path.dirname(current);
-    if (parent === current) {
-      break;
+  }
+}
+
+function collectCandidateDirs(): string[] {
+  const dirs: string[] = [];
+  const seen = new Set<string>();
+  const seeds: string[] = [process.cwd()];
+
+  if (typeof process.argv[1] === "string" && process.argv[1].trim()) {
+    seeds.push(path.dirname(process.argv[1]));
+  }
+  const homeDir = (process.env.HOME || "").trim();
+  if (homeDir) {
+    seeds.push(homeDir);
+    const domainsRoot = path.join(homeDir, "domains");
+    try {
+      if (fs.existsSync(domainsRoot)) {
+        for (const entry of fs.readdirSync(domainsRoot, { withFileTypes: true })) {
+          if (entry.isDirectory()) {
+            const domainPath = path.join(domainsRoot, entry.name);
+            expandDirWithHostingerSiblings(dirs, seen, domainPath);
+          }
+        }
+      }
+    } catch {
+      // ignore readdir errors
     }
-    current = parent;
+  }
+
+  for (const seed of seeds) {
+    let current = path.resolve(seed);
+    for (let depth = 0; depth <= MAX_PARENT_LEVELS; depth += 1) {
+      expandDirWithHostingerSiblings(dirs, seen, current);
+      const parent = path.dirname(current);
+      if (parent === current) {
+        break;
+      }
+      current = parent;
+    }
   }
 
   return dirs;
 }
 
+export function getRuntimeEnvDiagnostics(): {
+  cwd: string;
+  argv1: string;
+  homeSet: boolean;
+  foundFiles: string[];
+} {
+  const foundStore = globalThis as Record<symbol, string[] | undefined>;
+  return {
+    cwd: typeof process.cwd === "function" ? process.cwd() : "",
+    argv1: typeof process.argv[1] === "string" ? process.argv[1] : "",
+    homeSet: Boolean(process.env.HOME),
+    foundFiles: foundStore[RUNTIME_ENV_FOUND_SYM] || [],
+  };
+}
+
 /**
  * Lazily hydrates missing or empty server-only environment variables from ancestor
- * `.env` files on Node.js hosts where Next.js standalone subdomain processes omit
- * newly added environment variables. Never overwrites non-empty `process.env` keys
- * and never logs secret values.
+ * and Hostinger `.env` files on Node.js hosts where Next.js standalone subdomain
+ * processes omit newly added environment variables. Never overwrites non-empty
+ * `process.env` keys and never logs secret values.
  */
 export function ensureRuntimeEnvLoaded(): void {
   if (typeof process === "undefined" || typeof process.cwd !== "function") {
@@ -122,7 +177,8 @@ export function ensureRuntimeEnvLoaded(): void {
   globalStore[RUNTIME_ENV_LOADED_SYM] = true;
 
   let loadedCount = 0;
-  const candidateDirs = collectCandidateDirs(process.cwd());
+  const foundFiles: string[] = [];
+  const candidateDirs = collectCandidateDirs();
 
   for (const dir of candidateDirs) {
     for (const filename of ENV_FILENAMES) {
@@ -131,6 +187,7 @@ export function ensureRuntimeEnvLoaded(): void {
         if (!fs.existsSync(envPath)) {
           continue;
         }
+        foundFiles.push(envPath);
         const raw = fs.readFileSync(envPath, "utf8");
         const entries = parseEnvContent(raw);
         for (const [key, value] of Object.entries(entries)) {
@@ -148,7 +205,12 @@ export function ensureRuntimeEnvLoaded(): void {
     }
   }
 
+  const foundStore = globalThis as Record<symbol, string[] | undefined>;
+  foundStore[RUNTIME_ENV_FOUND_SYM] = foundFiles;
+
   if (loadedCount > 0) {
-    console.log(`[RuntimeEnv] Hydrated ${loadedCount} missing server env key(s) from .env`);
+    console.log(
+      `[RuntimeEnv] Hydrated ${loadedCount} missing server env key(s) from ${foundFiles.length} env file(s)`
+    );
   }
 }

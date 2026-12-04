@@ -2,7 +2,10 @@ import crypto from "crypto";
 import http2 from "node:http2";
 import prisma from "@/lib/prisma";
 import { signGoogleJwt } from "@/lib/google-wallet";
-import { ensureRuntimeEnvLoaded } from "@/lib/runtime-env";
+import {
+  ensureRuntimeEnvLoaded,
+  getRuntimeEnvDiagnostics,
+} from "@/lib/runtime-env";
 import { runWithBoundedConcurrency } from "@/lib/utils";
 
 const APNS_PROD_HOST = "https://api.push.apple.com:443";
@@ -522,8 +525,9 @@ async function sendApnsNotifications(
     const hasApnsTeam = Boolean((process.env.APPLE_APNS_TEAM_ID || "").trim());
     const hasApnsBundle = Boolean((process.env.APPLE_APNS_BUNDLE_ID || "").trim());
     const hasCron = Boolean((process.env.CRON_SECRET || "").trim());
+    const envDiag = getRuntimeEnvDiagnostics();
     console.warn(
-      `[NativePush APNs] Skipping send (${items.length} device(s)): missing/invalid APNs env (hasKeyId=${Boolean(config.keyId)} keyIdLen=${keyIdLen} hasTeamId=${Boolean(config.teamId)} hasApnsTeam=${hasApnsTeam} hasApnsBundle=${hasApnsBundle} hasPemHeader=${config.privateKey.includes("PRIVATE KEY")} p8Len=${p8Len} hasCron=${hasCron} apnsEnvKeys=[${apnsEnvKeys}] bundleId=${config.bundleId})`
+      `[NativePush APNs] Skipping send (${items.length} device(s)): missing/invalid APNs env (hasKeyId=${Boolean(config.keyId)} keyIdLen=${keyIdLen} hasTeamId=${Boolean(config.teamId)} hasApnsTeam=${hasApnsTeam} hasApnsBundle=${hasApnsBundle} hasPemHeader=${config.privateKey.includes("PRIVATE KEY")} p8Len=${p8Len} hasCron=${hasCron} apnsEnvKeys=[${apnsEnvKeys}] cwd=${envDiag.cwd} argv1=${envDiag.argv1} homeSet=${envDiag.homeSet} foundEnv=[${envDiag.foundFiles.join(",")}] bundleId=${config.bundleId})`
     );
     return { sent: 0, deadTokenHashes: [] };
   }
