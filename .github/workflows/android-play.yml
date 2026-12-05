@@ -83,8 +83,20 @@ jobs:
             mobile/android/app/build/outputs/apk/release/*.apk
           retention-days: 14
 
+      - name: Check Google Play upload credentials
+        id: play_creds
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON" ] && [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "can_upload=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "can_upload=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Upload AAB to Google Play Console (Internal Track)
-        if: ${{ (github.event_name == 'push' || inputs.upload_to_play == 'true') && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' && secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        if: (github.event_name == 'push' || inputs.upload_to_play == 'true') && steps.play_creds.outputs.can_upload == 'true'
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
