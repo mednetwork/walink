@@ -303,19 +303,45 @@ export default function PrivacyPolicyClient() {
           );
         })}
 
-        {/* Support CTA box */}
+        {/* Support & Account Deletion CTA box */}
         <div className="bg-[#F85B04] rounded-3xl p-6 sm:p-8 text-white shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="space-y-1 text-center sm:text-right">
-            <h3 className="font-bold text-base sm:text-lg">هل لديك أي سؤال حول بياناتك؟</h3>
-            <p className="text-xs text-white/85">فريق الدعم الفني جاهز للرد على جميع استفساراتك فوراً.</p>
+          <div className={`space-y-1 text-center ${isRTL ? "sm:text-right" : "sm:text-left"}`}>
+            <h3 className="font-bold text-base sm:text-lg">
+              {locale === "fr"
+                ? "Des questions ou une demande de suppression de compte ?"
+                : locale === "es"
+                  ? "¿Preguntas o solicitud de eliminación de cuenta?"
+                  : "هل لديك سؤال حول بياناتك أو طلب حذف الحساب؟"}
+            </h3>
+            <p className="text-xs text-white/85">
+              {locale === "fr"
+                ? "Notre équipe support répond rapidement, ou vous pouvez demander la suppression définitive en ligne."
+                : locale === "es"
+                  ? "Nuestro equipo de soporte responde rápido, o puedes solicitar la eliminación definitiva en línea."
+                  : "فريق الدعم جاهز لمساعدتك، كما يمكنك تقديم طلب حذف حسابك وبياناتك نهائياً عبر الإنترنت."}
+            </p>
           </div>
-          <Link
-            href="/support"
-            className="min-h-[44px] py-3 px-6 rounded-2xl bg-[#161514] text-white hover:bg-[#2A2826] font-bold text-xs flex items-center gap-2 shadow-md transition shrink-0"
-          >
-            <span>{t.footer.supportLink}</span>
-            <ArrowIcon className="w-3.5 h-3.5" />
-          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 shrink-0">
+            <Link
+              href={`/delete-account?lang=${locale}`}
+              className="min-h-[44px] py-3 px-5 rounded-2xl bg-white text-[#161514] hover:bg-[#FAF7F2] font-bold text-xs flex items-center gap-2 shadow-md transition-colors shrink-0"
+            >
+              <span>
+                {locale === "fr"
+                  ? "Supprimer mon compte"
+                  : locale === "es"
+                    ? "Eliminar mi cuenta"
+                    : "طلب حذف الحساب"}
+              </span>
+            </Link>
+            <Link
+              href={`/support?lang=${locale}`}
+              className="min-h-[44px] py-3 px-5 rounded-2xl bg-[#161514] text-white hover:bg-[#2A2826] font-bold text-xs flex items-center gap-2 shadow-md transition-colors shrink-0"
+            >
+              <span>{t.footer.supportLink}</span>
+              <ArrowIcon className="w-3.5 h-3.5" />
+            </Link>
+          </div>
         </div>
       </main>
 
@@ -325,15 +351,23 @@ export default function PrivacyPolicyClient() {
           <p>© {new Date().getFullYear()} Walink (walink.ma) • {t.footer.copyright}</p>
 
           <div className="flex flex-wrap items-center justify-center gap-4 text-white/70">
-            <Link href="/" className="hover:text-[#FA7F3B] transition py-1">
+            <Link href="/" className="hover:text-[#FA7F3B] transition-colors py-1">
               {t.footer.homeLink}
             </Link>
             <span>•</span>
-            <Link href="/support" className="hover:text-[#FA7F3B] transition py-1">
+            <Link href={`/delete-account?lang=${locale}`} className="hover:text-[#FA7F3B] transition-colors py-1">
+              {locale === "fr"
+                ? "Supprimer le compte"
+                : locale === "es"
+                  ? "Eliminar cuenta"
+                  : "حذف الحساب"}
+            </Link>
+            <span>•</span>
+            <Link href={`/support?lang=${locale}`} className="hover:text-[#FA7F3B] transition-colors py-1">
               {t.footer.supportLink}
             </Link>
             <span>•</span>
-            <Link href="/terms" className="hover:text-[#FA7F3B] transition py-1">
+            <Link href={`/terms?lang=${locale}`} className="hover:text-[#FA7F3B] transition-colors py-1">
               {t.footer.termsLink}
             </Link>
           </div>
