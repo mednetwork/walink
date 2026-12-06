@@ -65,6 +65,9 @@ import {
   Crown,
   Flame,
   Star,
+  Trash2,
+  AlertTriangle,
+  X,
 } from "lucide-react";
 import { NICHE_PRESETS, PLANS_INFO } from "@/lib/constants";
 import {
@@ -322,6 +325,62 @@ export default function MerchantForm({
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isStandModalOpen, setIsStandModalOpen] = useState<boolean>(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState<boolean>(false);
+  const [confirmDeleteSlug, setConfirmDeleteSlug] = useState<string>("");
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isDeleteModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isDeleting) {
+        setIsDeleteModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isDeleteModalOpen, isDeleting]);
+
+  const expectedDeleteSlug = (initialData?.slug || formData.slug || "").trim();
+  const isDeleteSlugMatched =
+    expectedDeleteSlug.length > 0 &&
+    confirmDeleteSlug.trim().toLowerCase() === expectedDeleteSlug.toLowerCase();
+
+  const handleDeleteMerchant = async () => {
+    if (!isEdit || !initialData?.id || !isDeleteSlugMatched || isDeleting) {
+      return;
+    }
+
+    setIsDeleting(true);
+    setDeleteError(null);
+
+    try {
+      const res = await fetch(`/api/admin/merchants/${encodeURIComponent(initialData.id)}`, {
+        method: "DELETE",
+        signal: AbortSignal.timeout(20000),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+      };
+
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "تعذر حذف المتجر، يرجى المحاولة مرة أخرى.");
+      }
+
+      setIsDeleteModalOpen(false);
+      router.push("/admin");
+      router.refresh();
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "حدث خطأ غير متوقع أثناء حذف المتجر.";
+      setDeleteError(msg);
+      setIsDeleting(false);
+    }
+  };
   const [previewStamps, setPreviewStamps] = useState<number>(3);
   const [previewLoyaltyType, setPreviewLoyaltyType] = useState<"STAMPS" | "CASHBACK">("STAMPS");
   const [standMode, setStandMode] = useState<"AUTO" | "PREGENERATED">("AUTO");
@@ -714,8 +773,9 @@ export default function MerchantForm({
 
       {/* Split-Screen Layout: Form on Right, Live iPhone & Stand Preview on Left */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start text-[#161514]">
-        {/* Right Column: Form Inputs (7 cols on lg) */}
-        <form onSubmit={handleSubmit} className="lg:col-span-7 space-y-6">
+        {/* Right Column: Form Inputs + Danger Zone (7 cols on lg) */}
+        <div className="lg:col-span-7 space-y-6">
+        <form onSubmit={handleSubmit} className="space-y-6">
           {/* Section 1: Niche Preset Chips */}
           <div className="bg-white p-6 rounded-3xl border border-[#161514]/10 shadow-sm space-y-4">
             <div>
@@ -2399,6 +2459,65 @@ export default function MerchantForm({
           </div>
         </form>
 
+        {/* Danger Zone — Delete Merchant (Edit Mode Only) */}
+        {isEdit && initialData?.id && (
+          <section
+            aria-labelledby="danger-zone-heading"
+            className="mt-6 bg-white p-6 rounded-3xl border border-rose-200 shadow-sm space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h2
+                  id="danger-zone-heading"
+                  className="text-base font-bold text-rose-700"
+                >
+                  منطقة الخطر — حذف المتجر نهائياً
+                </h2>
+                <p className="text-xs text-[#161514]/65 leading-relaxed">
+                  هذا الإجراء نهائي ولا يمكن التراجع عنه. يُرجى مراجعة تفاصيل الحذف قبل المتابعة:
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200/80 space-y-1.5">
+                <p className="font-bold text-rose-800">سيتم حذفه نهائياً:</p>
+                <ul className="space-y-1 text-rose-900/85 list-disc list-inside leading-relaxed">
+                  <li>جميع بيانات المتجر، الفروع، الفواتير، الحملات، الإشعارات، وسجل العمليات.</li>
+                  <li>بطاقة ولاء هذا المتجر فقط من محافظ الزبائن.</li>
+                </ul>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 space-y-1.5">
+                <p className="font-bold text-emerald-800">سيتم الاحتفاظ به بأمان:</p>
+                <ul className="space-y-1 text-emerald-900/85 list-disc list-inside leading-relaxed">
+                  <li>حسابات الزبائن في تطبيق Walink وبطاقاتهم في المتاجر الأخرى.</li>
+                  <li>الحوامل الذكية (QR Stands) تعود تلقائياً للمخزون المتاح.</li>
+                </ul>
+              </div>
+            </div>
+
+            <div className="pt-1 flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDeleteSlug("");
+                  setDeleteError(null);
+                  setIsDeleteModalOpen(true);
+                }}
+                className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>حذف المتجر نهائياً</span>
+              </button>
+            </div>
+          </section>
+        )}
+        </div>
+
         {/* Left Column: Sticky Live iPhone Pass Preview & Stand Quick View (5 cols on lg) */}
         <div className="lg:col-span-5 sticky top-24 space-y-6">
           <div className="bg-white p-6 rounded-3xl border border-[#161514]/10 shadow-sm relative overflow-hidden">
@@ -2532,6 +2651,135 @@ export default function MerchantForm({
           primaryColor: formData.primaryColor,
         }}
       />
+
+      {/* Delete Merchant Confirmation Modal */}
+      {isEdit && initialData?.id && isDeleteModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-merchant-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            aria-label="إغلاق نافذة التأكيد"
+            disabled={isDeleting}
+            onClick={() => {
+              if (!isDeleting) setIsDeleteModalOpen(false);
+            }}
+            className="fixed inset-0 bg-black/65 backdrop-blur-sm cursor-default"
+          />
+
+          <div className="relative z-10 w-full max-w-md bg-white rounded-3xl border border-rose-200 shadow-2xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="delete-merchant-modal-title"
+                    className="text-base font-bold text-[#161514]"
+                  >
+                    تأكيد حذف المتجر نهائياً
+                  </h3>
+                  <p className="text-xs text-[#161514]/65 truncate">
+                    {initialData.name || formData.name}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                aria-label="إغلاق"
+                disabled={isDeleting}
+                onClick={() => {
+                  if (!isDeleting) setIsDeleteModalOpen(false);
+                }}
+                className="min-h-[44px] min-w-[44px] -mt-1 -me-1 rounded-xl flex items-center justify-center text-[#161514]/65 hover:text-[#161514] hover:bg-[#EFEAE4] transition disabled:opacity-40 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 leading-relaxed space-y-1">
+              <p className="font-bold">
+                سيتم حذف جميع بيانات هذا المتجر وإزالة بطاقته من محافظ جميع الزبائن فوراً.
+              </p>
+              <p className="text-rose-800">
+                حسابات الزبائن في التطبيق وبطاقاتهم في المتاجر الأخرى لن تتأثر.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label
+                htmlFor="delete-merchant-slug-confirm"
+                className="block text-xs font-semibold text-[#161514]"
+              >
+                للتأكيد، اكتب معرّف المتجر (slug):{" "}
+                <code
+                  dir="ltr"
+                  className="px-1.5 py-0.5 rounded-md bg-[#EFEAE4] border border-[#161514]/15 font-mono font-bold text-rose-700"
+                >
+                  {expectedDeleteSlug}
+                </code>
+              </label>
+              <input
+                id="delete-merchant-slug-confirm"
+                type="text"
+                dir="ltr"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={isDeleting}
+                value={confirmDeleteSlug}
+                onChange={(e) => setConfirmDeleteSlug(e.target.value)}
+                placeholder={expectedDeleteSlug}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-[#EFEAE4] border border-[#161514]/15 focus:border-rose-500 focus:bg-white focus:outline-none text-base font-mono text-[#161514] disabled:opacity-60"
+              />
+            </div>
+
+            {deleteError && (
+              <div
+                role="alert"
+                className="p-3 rounded-2xl bg-rose-50 border border-rose-300 text-rose-700 text-xs font-semibold flex items-center gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={!isDeleteSlugMatched || isDeleting}
+                onClick={handleDeleteMerchant}
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition cursor-pointer"
+              >
+                {isDeleting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>جاري الحذف النهائي...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4" />
+                    <span>تأكيد الحذف النهائي</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setIsDeleteModalOpen(false)}
+                className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/15 text-[#161514] font-semibold text-xs transition disabled:opacity-50 cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

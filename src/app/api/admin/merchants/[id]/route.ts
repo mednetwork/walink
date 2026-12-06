@@ -1,8 +1,14 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSuperAdmin } from "@/lib/auth";
 import { hasRadarAndReviewsFeature, normalizeMerchantPlan } from "@/lib/pricing";
-import { invalidateMerchantCache, standByCodeCache } from "@/lib/cache";
+import {
+  invalidateActiveWalletStoresCache,
+  invalidateMerchantCache,
+  invalidateStandCache,
+  standByCodeCache,
+} from "@/lib/cache";
 import {
   generateSelfStampSecret,
   normalizeSelfStampCooldownHours,
@@ -283,6 +289,7 @@ export async function PATCH(
     invalidateMerchantCache(existingMerchant.slug);
     invalidateMerchantCache(updated.slug);
     standByCodeCache.clear();
+    invalidateActiveWalletStoresCache();
 
     const radarLocationsChanged =
       updated.plan !== existingMerchant.plan ||
@@ -315,15 +322,151 @@ export async function DELETE(
     }
     const { id } = params;
 
-    const deleted = await prisma.merchant.delete({
+    const merchant = await prisma.merchant.findUnique({
       where: { id },
-      select: { slug: true },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        customers: {
+          select: {
+            phone: true,
+            name: true,
+            passSerial: true,
+          },
+        },
+        qrStands: {
+          select: {
+            code: true,
+          },
+        },
+      },
     });
 
-    invalidateMerchantCache(deleted.slug);
-    standByCodeCache.clear();
+    if (!merchant) {
+      return NextResponse.json({ error: "المحل غير موجود" }, { status: 404 });
+    }
 
-    return NextResponse.json({ success: true, message: "تم حذف المحل بنجاح" });
+    // 1. Preserve every customer account in CustomerIdentity in O(1) batch queries (Zero N+1)
+    //    so deleting a store removes ONLY this store's loyalty card and never deletes customers.
+    const uniquePhoneToName = new Map<string, string>();
+    const deletedPassSerials: string[] = [];
+
+    for (const card of merchant.customers) {
+      const cleanPhone = card.phone.trim();
+      if (cleanPhone && !uniquePhoneToName.has(cleanPhone)) {
+        uniquePhoneToName.set(cleanPhone, card.name.trim() || "زبون والينك");
+      }
+      if (card.passSerial) {
+        deletedPassSerials.push(card.passSerial);
+      }
+    }
+
+    const uniquePhones = Array.from(uniquePhoneToName.keys());
+    if (uniquePhones.length > 0) {
+      const existingIdentities = await prisma.customerIdentity.findMany({
+        where: { phone: { in: uniquePhones } },
+        select: { phone: true },
+      });
+      const existingPhoneSet = new Set(existingIdentities.map((item) => item.phone));
+
+      const missingIdentities = uniquePhones
+        .filter((phone) => !existingPhoneSet.has(phone))
+        .map((phone) => ({
+          phone,
+          name: uniquePhoneToName.get(phone) || "زبون والينك",
+          referralCode: `WL${crypto.randomBytes(5).toString("hex").toUpperCase()}`,
+        }));
+
+      if (missingIdentities.length > 0) {
+        await prisma.customerIdentity.createMany({
+          data: missingIdentities,
+          skipDuplicates: true,
+        });
+      }
+    }
+
+    const linkedStandCodes = merchant.qrStands.map((stand) => stand.code);
+
+    // 2. Atomically unlink QR stands, delete all merchant-scoped data & cards (leaf-to-parent),
+    //    and repair CustomerIdentity.defaultPassSerial if it pointed to a deleted card.
+    const txResult = await prisma.$transaction(
+      async (tx) => {
+        await tx.qrStand.updateMany({
+          where: { merchantId: id },
+          data: {
+            merchantId: null,
+            branchName: null,
+            assignedAt: null,
+          },
+        });
+
+        await tx.notification.deleteMany({ where: { merchantId: id } });
+        await tx.transaction.deleteMany({ where: { merchantId: id } });
+        await tx.pointUsage.deleteMany({ where: { merchantId: id } });
+        await tx.campaign.deleteMany({ where: { merchantId: id } });
+        await tx.merchantInvoice.deleteMany({ where: { merchantId: id } });
+        const deletedCards = await tx.customer.deleteMany({
+          where: { merchantId: id },
+        });
+        await tx.merchant.delete({ where: { id } });
+
+        if (deletedPassSerials.length > 0) {
+          const affectedIdentities = await tx.customerIdentity.findMany({
+            where: { defaultPassSerial: { in: deletedPassSerials } },
+            select: { id: true, phone: true },
+          });
+
+          if (affectedIdentities.length > 0) {
+            const affectedPhones = affectedIdentities.map((item) => item.phone);
+            const remainingCards = await tx.customer.findMany({
+              where: { phone: { in: affectedPhones } },
+              orderBy: { lastVisitAt: "desc" },
+              select: { phone: true, passSerial: true },
+            });
+
+            const newestPassByPhone = new Map<string, string>();
+            for (const card of remainingCards) {
+              if (!newestPassByPhone.has(card.phone)) {
+                newestPassByPhone.set(card.phone, card.passSerial);
+              }
+            }
+
+            await Promise.all(
+              affectedIdentities.map((identity) =>
+                tx.customerIdentity.update({
+                  where: { id: identity.id },
+                  data: {
+                    defaultPassSerial: newestPassByPhone.get(identity.phone) ?? null,
+                  },
+                })
+              )
+            );
+          }
+        }
+
+        return {
+          deletedCardsCount: deletedCards.count,
+        };
+      },
+      { timeout: 20000 }
+    );
+
+    // 3. Full cache invalidation (merchant public config, unlinked QR stands, active wallet stores)
+    invalidateMerchantCache(merchant.slug);
+    for (const code of linkedStandCodes) {
+      invalidateStandCache(code);
+    }
+    standByCodeCache.clear();
+    invalidateActiveWalletStoresCache();
+
+    return NextResponse.json({
+      success: true,
+      message: "تم حذف المتجر وبطاقاته بنجاح مع الإبقاء على حسابات الزبائن",
+      deletedCardsCount: txResult.deletedCardsCount,
+      preservedCustomersCount: uniquePhones.length,
+      unlinkedStandsCount: linkedStandCodes.length,
+    });
   } catch (error: unknown) {
     console.error("Error deleting merchant:", error);
     const msg = error instanceof Error ? error.message : "تعذر حذف المحل";

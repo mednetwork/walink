@@ -247,3 +247,37 @@ export function invalidateStandCache(code?: string | null): void {
   if (!code || typeof code !== "string") return;
   standByCodeCache.delete(`stand:${code.trim().toUpperCase()}`);
 }
+
+export interface CachedPublicWalletStoreSummary {
+  id: string;
+  slug: string;
+  name: string;
+  niche: string;
+  city: string;
+  logoIcon: string;
+  primaryColor: string;
+  rewardName: string;
+  loyaltyMode: string;
+  cashbackType: string;
+  minCashbackRedeem: number;
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __walinkActiveWalletStoresCache:
+    | LRUTTLCache<CachedPublicWalletStoreSummary[]>
+    | undefined;
+}
+
+export const activeWalletStoresCache =
+  globalThis.__walinkActiveWalletStoresCache ??
+  new LRUTTLCache<CachedPublicWalletStoreSummary[]>({
+    maxSize: 5,
+    defaultTtlMs: 60_000,
+  });
+
+globalThis.__walinkActiveWalletStoresCache = activeWalletStoresCache;
+
+export function invalidateActiveWalletStoresCache(): void {
+  activeWalletStoresCache.clear();
+}

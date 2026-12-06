@@ -1,31 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import {
-  LRUTTLCache,
+  activeWalletStoresCache,
   getCachedMerchantPublicBySlug,
   getCachedStandByCode,
+  type CachedPublicWalletStoreSummary,
 } from "@/lib/cache";
 
 export const dynamic = "force-dynamic";
 
-export interface PublicWalletStoreSummary {
-  id: string;
-  slug: string;
-  name: string;
-  niche: string;
-  city: string;
-  logoIcon: string;
-  primaryColor: string;
-  rewardName: string;
-  loyaltyMode: string;
-  cashbackType: string;
-  minCashbackRedeem: number;
-}
+export type PublicWalletStoreSummary = CachedPublicWalletStoreSummary;
 
-const storesCache = new LRUTTLCache<PublicWalletStoreSummary[]>({
-  maxSize: 5,
-  defaultTtlMs: 60_000,
-});
+const storesCache = activeWalletStoresCache;
 
 const CACHE_KEY = "active-wallet-stores-v1";
 
