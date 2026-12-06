@@ -1,23 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireSuperAdmin } from "@/lib/auth";
-import { buildBillingRows } from "@/lib/billing";
+import {
+  BILLING_OVERRIDES_SETTING_KEY,
+  buildBillingOverview,
+  formatIsoYmd,
+  parseBillingOverrides,
+  toCasablancaYmd,
+  type MerchantBillingOverride,
+} from "@/lib/billing";
 import {
   INSTALLATION_FEE_MAD,
-  computeMonthlySubscriptionFee,
-  computePointsFee,
-  formatBillingMonth,
-  normalizeBillingMonth,
   normalizeMerchantPlan,
 } from "@/lib/pricing";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
     if (!(await requireSuperAdmin(req))) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    const monthParam = req.nextUrl.searchParams.get("month");
-    const data = await buildBillingRows(monthParam);
+    const data = await buildBillingOverview();
     return NextResponse.json(data);
   } catch (error: unknown) {
     console.error("[AdminBilling] GET error:", error);
@@ -26,164 +30,260 @@ export async function GET(req: NextRequest) {
   }
 }
 
+interface BillingPatchPayload {
+  action?:
+    | "TOGGLE_FREE"
+    | "UPDATE_NEXT_PLAN"
+    | "UPDATE_INVOICE_STATUS"
+    | "TOGGLE_INSTALLATION";
+  merchantId?: string;
+  invoiceId?: string;
+  isFree?: boolean;
+  nextCyclePlan?: string;
+  nextCycleBranches?: number;
+  effectiveCycle?: number;
+  status?: string;
+  installationFee?: number;
+}
+
 export async function PATCH(req: NextRequest) {
   try {
     if (!(await requireSuperAdmin(req))) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    const body = (await req.json()) as {
-      merchantId?: string;
-      month?: string;
-      status?: string;
-      installationFee?: number;
-      notes?: string | null;
-    };
 
-    if (!body.merchantId) {
+    const body = (await req.json()) as BillingPatchPayload;
+    const action = body.action;
+
+    if (!action) {
       return NextResponse.json(
-        { error: "معرف المتجر مطلوب" },
+        { error: "نوع العملية غير محدد" },
         { status: 400 }
       );
     }
 
-    const month = normalizeBillingMonth(body.month);
+    if (action === "TOGGLE_FREE") {
+      if (!body.merchantId) {
+        return NextResponse.json({ error: "معرف المتجر مطلوب" }, { status: 400 });
+      }
+      const merchantId = body.merchantId;
+      const nextIsFree = Boolean(body.isFree);
+      const todayIso = formatIsoYmd(toCasablancaYmd(new Date()));
 
-    const merchant = await prisma.merchant.findUnique({
-      where: { id: body.merchantId },
-      select: {
-        id: true,
-        plan: true,
-        maxBranches: true,
-        createdAt: true,
-      },
-    });
-
-    if (!merchant) {
-      return NextResponse.json({ error: "المتجر غير موجود" }, { status: 404 });
-    }
-
-    const createdMonth = formatBillingMonth(merchant.createdAt);
-    if (createdMonth > month) {
-      return NextResponse.json(
-        { error: "لا يمكن إصدار فاتورة لشهر يسبق تاريخ إنشاء المتجر" },
-        { status: 400 }
-      );
-    }
-
-    const safeBranches = Math.max(1, merchant.maxBranches || 1);
-    const normalizedPlan = normalizeMerchantPlan(merchant.plan, safeBranches);
-    const liveSubscriptionFee = computeMonthlySubscriptionFee(
-      normalizedPlan,
-      safeBranches
-    );
-
-    const updatedInvoice = await prisma.$transaction(async (tx) => {
-      // Lock the Merchant row exclusively to serialize concurrent invoice updates for the same period
-      await tx.$queryRaw`SELECT id FROM \`Merchant\` WHERE id = ${merchant.id} FOR UPDATE`;
-
-      const [existing, pointAgg] = await Promise.all([
-        tx.merchantInvoice.findUnique({
-          where: {
-            merchantId_month: {
-              merchantId: merchant.id,
-              month,
-            },
-          },
-        }),
-        tx.pointUsage.aggregate({
-          where: {
-            merchantId: merchant.id,
-            billingMonth: month,
-          },
-          _sum: { points: true },
-        }),
-      ]);
-
-      const nextStatus =
-        body.status === "PAID" || body.status === "UNPAID"
-          ? body.status
-          : existing?.status === "PAID"
-          ? "PAID"
-          : "UNPAID";
-
-      const livePointsUsed = pointAgg._sum.points ?? 0;
-      const livePointsFee = computePointsFee(livePointsUsed);
-
-      const resolvedInstallationFee =
-        typeof body.installationFee === "number" && !isNaN(body.installationFee)
-          ? Math.max(0, Number(body.installationFee))
-          : existing
-          ? existing.installationFee
-          : createdMonth === month
-          ? INSTALLATION_FEE_MAD
-          : 0;
-
-      const subscriptionFee =
-        existing && existing.status === "PAID" && nextStatus === "PAID"
-          ? existing.subscriptionFee
-          : liveSubscriptionFee;
-      const pointsUsed =
-        existing && existing.status === "PAID" && nextStatus === "PAID"
-          ? existing.pointsUsed
-          : livePointsUsed;
-      const pointsFee =
-        existing && existing.status === "PAID" && nextStatus === "PAID"
-          ? existing.pointsFee
-          : livePointsFee;
-      const totalAmount = Number(
-        (subscriptionFee + resolvedInstallationFee + pointsFee).toFixed(2)
-      );
-
-      return tx.merchantInvoice.upsert({
-        where: {
-          merchantId_month: {
-            merchantId: merchant.id,
-            month,
-          },
-        },
-        create: {
-          merchantId: merchant.id,
-          month,
-          planSnapshot: normalizedPlan,
-          branchesSnapshot:
-            normalizedPlan === "MULTI" ? Math.max(2, safeBranches) : 1,
-          subscriptionFee,
-          installationFee: resolvedInstallationFee,
-          pointsUsed,
-          pointsFee,
-          totalAmount,
-          status: nextStatus,
-          paidAt: nextStatus === "PAID" ? new Date() : null,
-          notes: body.notes ?? null,
-        },
-        update: {
-          planSnapshot: normalizedPlan,
-          branchesSnapshot:
-            normalizedPlan === "MULTI" ? Math.max(2, safeBranches) : 1,
-          subscriptionFee,
-          installationFee: resolvedInstallationFee,
-          pointsUsed,
-          pointsFee,
-          totalAmount,
-          status: nextStatus,
-          paidAt:
-            nextStatus === "PAID"
-              ? existing?.paidAt || new Date()
-              : null,
-          ...(body.notes !== undefined ? { notes: body.notes } : {}),
-        },
+      const merchantExists = await prisma.merchant.findUnique({
+        where: { id: merchantId },
+        select: { id: true },
       });
-    });
+      if (!merchantExists) {
+        return NextResponse.json({ error: "المتجر غير موجود" }, { status: 404 });
+      }
 
-    const refreshed = await buildBillingRows(month);
-    return NextResponse.json({
-      success: true,
-      invoice: updatedInvoice,
-      ...refreshed,
-    });
+      await prisma.$transaction(async (tx) => {
+        // Ensure SystemSetting row exists before exclusive FOR UPDATE row lock
+        await tx.systemSetting.upsert({
+          where: { key: BILLING_OVERRIDES_SETTING_KEY },
+          create: { key: BILLING_OVERRIDES_SETTING_KEY, value: "{}" },
+          update: {},
+        });
+
+        await tx.$queryRaw`SELECT \`key\` FROM \`SystemSetting\` WHERE \`key\` = ${BILLING_OVERRIDES_SETTING_KEY} FOR UPDATE`;
+
+        const setting = await tx.systemSetting.findUnique({
+          where: { key: BILLING_OVERRIDES_SETTING_KEY },
+          select: { value: true },
+        });
+
+        const overrides = parseBillingOverrides(setting?.value);
+        const current: MerchantBillingOverride = overrides[merchantId] || {};
+
+        if (nextIsFree) {
+          overrides[merchantId] = {
+            ...current,
+            isFree: true,
+            freeSince: todayIso,
+          };
+        } else {
+          // When exiting Free mode, anchor billing to today so free periods are never retroactively billed
+          overrides[merchantId] = {
+            ...current,
+            isFree: false,
+            freeSince: null,
+            billingAnchorDate: todayIso,
+            skipCyclesBefore: todayIso,
+          };
+        }
+
+        await tx.systemSetting.update({
+          where: { key: BILLING_OVERRIDES_SETTING_KEY },
+          data: { value: JSON.stringify(overrides) },
+        });
+      });
+
+      const overview = await buildBillingOverview();
+      return NextResponse.json({
+        success: true,
+        message: nextIsFree
+          ? "تم تفعيل الوضع المجاني للمتجر بنجاح"
+          : "تم إعادة تفعيل الفوترة للمتجر ابتداءً من اليوم",
+        ...overview,
+      });
+    }
+
+    if (action === "UPDATE_NEXT_PLAN") {
+      if (!body.merchantId) {
+        return NextResponse.json({ error: "معرف المتجر مطلوب" }, { status: 400 });
+      }
+      const merchantId = body.merchantId;
+      const rawBranches = Math.max(1, Math.floor(Number(body.nextCycleBranches) || 1));
+      const normalizedPlan = normalizeMerchantPlan(body.nextCyclePlan, rawBranches);
+      const effectiveBranches = normalizedPlan === "MULTI" ? Math.max(2, rawBranches) : 1;
+      const effectiveCycle = Math.max(1, Math.floor(Number(body.effectiveCycle) || 1));
+
+      const merchantExists = await prisma.merchant.findUnique({
+        where: { id: merchantId },
+        select: { id: true },
+      });
+      if (!merchantExists) {
+        return NextResponse.json({ error: "المتجر غير موجود" }, { status: 404 });
+      }
+
+      await prisma.$transaction(async (tx) => {
+        await tx.systemSetting.upsert({
+          where: { key: BILLING_OVERRIDES_SETTING_KEY },
+          create: { key: BILLING_OVERRIDES_SETTING_KEY, value: "{}" },
+          update: {},
+        });
+
+        await tx.$queryRaw`SELECT \`key\` FROM \`SystemSetting\` WHERE \`key\` = ${BILLING_OVERRIDES_SETTING_KEY} FOR UPDATE`;
+
+        const setting = await tx.systemSetting.findUnique({
+          where: { key: BILLING_OVERRIDES_SETTING_KEY },
+          select: { value: true },
+        });
+
+        const overrides = parseBillingOverrides(setting?.value);
+        const current: MerchantBillingOverride = overrides[merchantId] || {};
+
+        overrides[merchantId] = {
+          ...current,
+          nextCyclePlan: normalizedPlan,
+          nextCycleBranches: effectiveBranches,
+          nextCycleEffectiveCycle: effectiveCycle,
+        };
+
+        await tx.systemSetting.update({
+          where: { key: BILLING_OVERRIDES_SETTING_KEY },
+          data: { value: JSON.stringify(overrides) },
+        });
+      });
+
+      const overview = await buildBillingOverview();
+      return NextResponse.json({
+        success: true,
+        message: "تم جدولة تعديل الاشتراك ليُطبّق في الدورة الشهرية القادمة",
+        ...overview,
+      });
+    }
+
+    if (action === "UPDATE_INVOICE_STATUS") {
+      if (!body.invoiceId) {
+        return NextResponse.json({ error: "معرف الفاتورة مطلوب" }, { status: 400 });
+      }
+      const invoiceId = body.invoiceId;
+      const nextStatus = body.status === "PAID" ? "PAID" : "UNPAID";
+
+      const updated = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM \`MerchantInvoice\` WHERE id = ${invoiceId} FOR UPDATE`;
+
+        const existing = await tx.merchantInvoice.findUnique({
+          where: { id: invoiceId },
+          select: { id: true },
+        });
+        if (!existing) {
+          return null;
+        }
+
+        return tx.merchantInvoice.update({
+          where: { id: invoiceId },
+          data: {
+            status: nextStatus,
+            paidAt: nextStatus === "PAID" ? new Date() : null,
+          },
+        });
+      });
+
+      if (!updated) {
+        return NextResponse.json({ error: "الفاتورة غير موجودة" }, { status: 404 });
+      }
+
+      const overview = await buildBillingOverview();
+      return NextResponse.json({
+        success: true,
+        message:
+          nextStatus === "PAID"
+            ? "تم تأكيد تسديد الفاتورة بنجاح"
+            : "تم إرجاع الفاتورة إلى غير مسددة",
+        ...overview,
+      });
+    }
+
+    if (action === "TOGGLE_INSTALLATION") {
+      if (!body.invoiceId) {
+        return NextResponse.json({ error: "معرف الفاتورة مطلوب" }, { status: 400 });
+      }
+      const invoiceId = body.invoiceId;
+
+      const result = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM \`MerchantInvoice\` WHERE id = ${invoiceId} FOR UPDATE`;
+
+        const existing = await tx.merchantInvoice.findUnique({
+          where: { id: invoiceId },
+        });
+        if (!existing) {
+          return { error: "الفاتورة غير موجودة", status: 404 as const };
+        }
+        if (existing.status === "PAID") {
+          return { error: "لا يمكن تعديل رسوم فاتورة مسددة", status: 400 as const };
+        }
+
+        const nextInstallationFee =
+          typeof body.installationFee === "number" && !Number.isNaN(body.installationFee)
+            ? Math.max(0, Number(body.installationFee))
+            : existing.installationFee > 0
+            ? 0
+            : INSTALLATION_FEE_MAD;
+
+        const nextTotal = Number(
+          (existing.subscriptionFee + nextInstallationFee + existing.pointsFee).toFixed(2)
+        );
+
+        await tx.merchantInvoice.update({
+          where: { id: invoiceId },
+          data: {
+            installationFee: nextInstallationFee,
+            totalAmount: nextTotal,
+          },
+        });
+
+        return { error: null, status: 200 as const };
+      });
+
+      if (result.error) {
+        return NextResponse.json({ error: result.error }, { status: result.status });
+      }
+
+      const overview = await buildBillingOverview();
+      return NextResponse.json({
+        success: true,
+        message: "تم تحديث رسوم التثبيت في الفاتورة",
+        ...overview,
+      });
+    }
+
+    return NextResponse.json({ error: "عملية غير مدعومة" }, { status: 400 });
   } catch (error: unknown) {
     console.error("[AdminBilling] PATCH error:", error);
-    const msg = error instanceof Error ? error.message : "تعذر تحديث حالة الفاتورة";
+    const msg = error instanceof Error ? error.message : "تعذر تحديث الفوترة";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

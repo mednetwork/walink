@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Receipt,
@@ -15,470 +15,1151 @@ import {
   Wrench,
   ExternalLink,
   RefreshCw,
+  Download,
+  Gift,
+  ChevronRight,
+  ChevronLeft,
+  ArrowRight,
+  Sparkles,
+  AlertCircle,
+  Check,
+  Store,
 } from "lucide-react";
-import type { BillingRowDto, BillingSummaryDto } from "@/lib/billing";
-import { formatWhatsAppDigits, INSTALLATION_FEE_MAD } from "@/lib/pricing";
+import type {
+  BillingInvoiceDto,
+  BillingOverviewDto,
+  MerchantBillingProfileDto,
+} from "@/lib/billing";
+import {
+  computeMonthlySubscriptionFee,
+  INSTALLATION_FEE_MAD,
+  type NormalizedMerchantPlan,
+} from "@/lib/pricing";
+import {
+  downloadCorporateInvoicePdf,
+  shareCorporateInvoiceViaWhatsApp,
+} from "@/lib/invoice-pdf";
 
 interface AdminBillingClientProps {
-  initialMonth: string;
-  initialRows: BillingRowDto[];
-  initialSummary: BillingSummaryDto;
+  initialOverview: BillingOverviewDto;
+}
+
+const PAID_PAGE_SIZE = 5;
+
+function formatMadAr(amount: number): string {
+  return `${Number(amount || 0).toLocaleString("en-US", {
+    minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })} DH`;
+}
+
+function getPlanBadgeLabel(plan: NormalizedMerchantPlan, branches: number): string {
+  if (plan === "STARTER") return "Starter • 149 DH";
+  if (plan === "MULTI") return `Multi (${Math.max(2, branches)} فروع)`;
+  return "Growth • 199 DH";
 }
 
 export default function AdminBillingClient({
-  initialMonth,
-  initialRows,
-  initialSummary,
+  initialOverview,
 }: AdminBillingClientProps) {
-  const [selectedMonth, setSelectedMonth] = useState(initialMonth);
-  const [rows, setRows] = useState<BillingRowDto[]>(initialRows);
-  const [summary, setSummary] = useState<BillingSummaryDto>(initialSummary);
-  const [statusFilter, setStatusFilter] = useState<"ALL" | "PAID" | "UNPAID">("ALL");
-  const [searchTerm, setSearchTerm] = useState("");
-  const [isLoadingMonth, setIsLoadingMonth] = useState(false);
-  const [updatingMerchantId, setUpdatingMerchantId] = useState<string | null>(null);
-  const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+  const [overview, setOverview] = useState<BillingOverviewDto>(initialOverview);
+  const [searchTerm, setSearchTerm] = useState<string>("");
+  const [listFilter, setListFilter] = useState<"ALL" | "UNPAID" | "FREE" | "CLEAR">("ALL");
+  const [selectedMerchantId, setSelectedMerchantId] = useState<string>(
+    initialOverview.merchants[0]?.merchantId || ""
+  );
+  const [mobileShowDetail, setMobileShowDetail] = useState<boolean>(false);
+  const [mobileTab, setMobileTab] = useState<"UNPAID" | "PAID" | "PLAN">("UNPAID");
+  const [paidPage, setPaidPage] = useState<number>(1);
 
-  const loadMonthData = async (monthValue: string) => {
-    setSelectedMonth(monthValue);
-    setIsLoadingMonth(true);
-    setFeedbackBanner(null);
-    try {
-      const res = await fetch(`/api/admin/billing?month=${encodeURIComponent(monthValue)}`, {
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        month: string;
-        rows: BillingRowDto[];
-        summary: BillingSummaryDto;
-      };
-      setRows(data.rows || []);
-      setSummary(data.summary);
-    } catch (err) {
-      console.error("Failed to fetch billing month:", err);
-    } finally {
-      setIsLoadingMonth(false);
-    }
-  };
+  // Next-cycle subscription editor state
+  const [draftPlan, setDraftPlan] = useState<NormalizedMerchantPlan>("GROWTH");
+  const [draftBranches, setDraftBranches] = useState<number>(2);
 
-  const handleToggleStatus = async (row: BillingRowDto) => {
-    const nextStatus = row.status === "PAID" ? "UNPAID" : "PAID";
-    setUpdatingMerchantId(row.merchantId);
-    setFeedbackBanner(null);
-    try {
-      const res = await fetch("/api/admin/billing", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          merchantId: row.merchantId,
-          month: selectedMonth,
-          status: nextStatus,
-        }),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        rows: BillingRowDto[];
-        summary: BillingSummaryDto;
-      };
-      setRows(data.rows);
-      setSummary(data.summary);
-      setFeedbackBanner(
-        nextStatus === "PAID"
-          ? `✅ تم تأكيد استخلاص فاتورة "${row.name}" لشهر ${selectedMonth}`
-          : `⏳ تم إرجاع فاتورة "${row.name}" إلى غير مدفوعة`
-      );
-    } catch (err) {
-      console.error("Failed to update invoice status:", err);
-    } finally {
-      setUpdatingMerchantId(null);
-    }
-  };
+  // Loading & feedback states
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
-  const handleToggleInstallation = async (row: BillingRowDto) => {
-    if (row.status === "PAID") return;
-    const nextFee = row.installationFee > 0 ? 0 : INSTALLATION_FEE_MAD;
-    setUpdatingMerchantId(row.merchantId);
-    try {
-      const res = await fetch("/api/admin/billing", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          merchantId: row.merchantId,
-          month: selectedMonth,
-          status: "UNPAID",
-          installationFee: nextFee,
-        }),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        rows: BillingRowDto[];
-        summary: BillingSummaryDto;
-      };
-      setRows(data.rows);
-      setSummary(data.summary);
-    } catch (err) {
-      console.error("Failed to toggle installation fee:", err);
-    } finally {
-      setUpdatingMerchantId(null);
-    }
-  };
+  const filteredMerchants = useMemo(() => {
+    return overview.merchants.filter((m) => {
+      if (listFilter === "UNPAID" && (m.isFree || m.unpaidCount === 0)) return false;
+      if (listFilter === "FREE" && !m.isFree) return false;
+      if (listFilter === "CLEAR" && (m.isFree || m.unpaidCount > 0)) return false;
 
-  const filteredRows = useMemo(() => {
-    return rows.filter((row) => {
-      if (statusFilter !== "ALL" && row.status !== statusFilter) return false;
       if (searchTerm.trim()) {
-        const q = searchTerm.toLowerCase();
+        const q = searchTerm.trim().toLowerCase();
         return (
-          row.name.toLowerCase().includes(q) ||
-          row.slug.toLowerCase().includes(q) ||
-          row.city.toLowerCase().includes(q)
+          m.name.toLowerCase().includes(q) ||
+          m.slug.toLowerCase().includes(q) ||
+          m.city.toLowerCase().includes(q) ||
+          (m.phone || "").toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [rows, statusFilter, searchTerm]);
+  }, [overview.merchants, listFilter, searchTerm]);
 
-  const buildWhatsAppInvoiceUrl = (row: BillingRowDto): string | null => {
-    const waDigits = formatWhatsAppDigits(row.phone);
-    if (!waDigits) return null;
+  const selectedMerchant: MerchantBillingProfileDto | null = useMemo(() => {
+    const exact = overview.merchants.find((m) => m.merchantId === selectedMerchantId);
+    if (exact) return exact;
+    return filteredMerchants[0] || overview.merchants[0] || null;
+  }, [overview.merchants, filteredMerchants, selectedMerchantId]);
 
-    const planLabel =
-      row.plan === "STARTER"
-        ? "الباقة الأساسية (149 درهم/شهر)"
-        : row.plan === "MULTI"
-        ? `باقة الفروع (${row.maxBranches} فروع)`
-        : "المتجر العادي (199 درهم/شهر)";
+  // Reset pagination & sync plan editor whenever switching merchants
+  useEffect(() => {
+    setPaidPage(1);
+    if (!selectedMerchant) return;
+    const effectivePlan = selectedMerchant.nextCyclePlan || selectedMerchant.currentPlan;
+    const effectiveBranches =
+      selectedMerchant.nextCycleBranches || selectedMerchant.currentBranches;
+    setDraftPlan(effectivePlan);
+    setDraftBranches(effectivePlan === "MULTI" ? Math.max(2, effectiveBranches) : 2);
+  }, [selectedMerchant?.merchantId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const lines = [
-      `السلام عليكم *${row.name}* 👋`,
-      `📄 *فاتورة اشتراك Walink — شهر ${row.month}*`,
-      `• الباقة: ${planLabel}`,
-      `• الاشتراك الشهري: *${row.subscriptionFee} درهم*`,
-    ];
-
-    if (row.installationFee > 0) {
-      lines.push(`• رسوم التثبيت والإعداد (أول مرة): *${row.installationFee} درهم*`);
-    }
-
-    lines.push(
-      `• النقاط المستهلكة: ${row.pointsUsed.toLocaleString()} نقطة × 0.1 درهم = *${row.pointsFee.toFixed(2)} درهم*`
-    );
-    lines.push(`💰 *المبلغ الإجمالي المستحق: ${row.totalAmount.toFixed(2)} درهم*`);
-    lines.push(
-      row.status === "PAID"
-        ? "✅ الحالة: *مدفوعة* — شكراً لثقتكم!"
-        : "⏳ الحالة: *في انتظار التسديد*"
-    );
-
-    return `https://wa.me/${waDigits}?text=${encodeURIComponent(lines.join("\n"))}`;
+  const handleSelectMerchant = (merchantId: string) => {
+    setSelectedMerchantId(merchantId);
+    setPaidPage(1);
+    setFeedback(null);
+    setMobileShowDetail(true);
+    setMobileTab("UNPAID");
   };
 
-  return (
-    <div className="space-y-6 pb-20" dir="rtl">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#161514] flex items-center gap-2.5">
-            <span className="p-2 rounded-2xl bg-[#F85B04]/10 text-[#DA5004] border border-[#F85B04]/25">
-              <Receipt className="w-6 h-6" />
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/billing", { signal: AbortSignal.timeout(10000) });
+      if (!res.ok) {
+        throw new Error("تعذر تحديث بيانات الفوترة");
+      }
+      const data = (await res.json()) as BillingOverviewDto;
+      setOverview(data);
+    } catch (err: unknown) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "تعذر تحديث بيانات الفوترة",
+      });
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  const runBillingPatch = async (
+    payload: Record<string, unknown>,
+    key: string
+  ) => {
+    setBusyKey(key);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/billing", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10000),
+      });
+      const data = (await res.json()) as BillingOverviewDto & {
+        success?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "تعذر حفظ التحديث");
+      }
+      setOverview({
+        generatedAt: data.generatedAt,
+        merchants: data.merchants,
+        summary: data.summary,
+      });
+      if (data.message) {
+        setFeedback({ type: "success", text: data.message });
+      }
+    } catch (err: unknown) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "حدث خطأ غير متوقع",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleToggleFree = async (merchant: MerchantBillingProfileDto) => {
+    await runBillingPatch(
+      {
+        action: "TOGGLE_FREE",
+        merchantId: merchant.merchantId,
+        isFree: !merchant.isFree,
+      },
+      `free:${merchant.merchantId}`
+    );
+  };
+
+  const handleSaveNextPlan = async (merchant: MerchantBillingProfileDto) => {
+    const branches = draftPlan === "MULTI" ? Math.max(2, draftBranches) : 1;
+    await runBillingPatch(
+      {
+        action: "UPDATE_NEXT_PLAN",
+        merchantId: merchant.merchantId,
+        nextCyclePlan: draftPlan,
+        nextCycleBranches: branches,
+        effectiveCycle: merchant.activeCycle.cycleNumber + 1,
+      },
+      `plan:${merchant.merchantId}`
+    );
+  };
+
+  const handleToggleInvoiceStatus = async (invoice: BillingInvoiceDto) => {
+    const nextStatus = invoice.status === "PAID" ? "UNPAID" : "PAID";
+    await runBillingPatch(
+      {
+        action: "UPDATE_INVOICE_STATUS",
+        invoiceId: invoice.id,
+        status: nextStatus,
+      },
+      `status:${invoice.id}`
+    );
+  };
+
+  const handleToggleInstallation = async (invoice: BillingInvoiceDto) => {
+    if (invoice.status === "PAID") return;
+    await runBillingPatch(
+      {
+        action: "TOGGLE_INSTALLATION",
+        invoiceId: invoice.id,
+        installationFee: invoice.installationFee > 0 ? 0 : INSTALLATION_FEE_MAD,
+      },
+      `install:${invoice.id}`
+    );
+  };
+
+  const handleDownloadPdf = async (
+    merchant: MerchantBillingProfileDto,
+    invoice: BillingInvoiceDto
+  ) => {
+    setBusyKey(`pdf:${invoice.id}`);
+    setFeedback(null);
+    try {
+      const filename = await downloadCorporateInvoicePdf(merchant, invoice);
+      setFeedback({
+        type: "success",
+        text: `تم تحميل الفاتورة بنجاح (${filename})`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "تعذر توليد ملف PDF",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleShareWhatsApp = async (
+    merchant: MerchantBillingProfileDto,
+    invoice: BillingInvoiceDto
+  ) => {
+    setBusyKey(`wa:${invoice.id}`);
+    setFeedback(null);
+    try {
+      const mode = await shareCorporateInvoiceViaWhatsApp(merchant, invoice);
+      setFeedback({
+        type: "success",
+        text:
+          mode === "shared"
+            ? "تم فتح نافذة مشاركة ملف الـ PDF بنجاح"
+            : "تم تحميل ملف الـ PDF وفتح محادثة الواتساب لإرفاقه مباشرة",
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "تعذر مشاركة الفاتورة عبر واتساب",
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  // Pagination for paid invoices of selected merchant
+  const paidInvoices = selectedMerchant?.paidInvoices || [];
+  const totalPaidPages = Math.max(1, Math.ceil(paidInvoices.length / PAID_PAGE_SIZE));
+  const safePaidPage = Math.min(paidPage, totalPaidPages);
+  const paginatedPaidInvoices = paidInvoices.slice(
+    (safePaidPage - 1) * PAID_PAGE_SIZE,
+    safePaidPage * PAID_PAGE_SIZE
+  );
+
+  const previewDraftFee = computeMonthlySubscriptionFee(
+    draftPlan,
+    draftPlan === "MULTI" ? Math.max(2, draftBranches) : 1
+  );
+
+  const renderPlanSection = (merchant: MerchantBillingProfileDto) => (
+    <section className="bg-white rounded-3xl border border-[#161514]/10 shadow-sm p-5 space-y-5">
+      {/* Top Row: Store Title + Free Toggle */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#161514]/10">
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-lg font-extrabold text-[#161514] truncate">
+              {merchant.name}
+            </h2>
+            {merchant.isFree ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-violet-100 text-violet-800 border border-violet-200">
+                <Gift className="w-3 h-3" />
+                مجاني (معفى)
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#F85B04]/10 text-[#DA5004] border border-[#F85B04]/25">
+                {getPlanBadgeLabel(merchant.currentPlan, merchant.currentBranches)}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-[#161514]/65 flex items-center gap-2 flex-wrap">
+            <span>{merchant.city}</span>
+            <span>•</span>
+            <span dir="ltr" className="font-mono">
+              /{merchant.slug}
             </span>
-            <span>فوترة المتاجر الشهرية والاشتراكات</span>
-          </h1>
-          <p className="text-xs text-[#161514]/65 mt-1">
-            متابعة الاشتراك الشهري (149 / 199 / +100 لكل فرع)، رسوم التثبيت (300 درهم أول مرة)، واستهلاك النقاط (0.1 درهم/نقطة).
+            <span>•</span>
+            <span>تاريخ الاشتراك: {merchant.subscribedDateLabel}</span>
           </p>
         </div>
 
-        {/* Month Picker */}
-        <div className="flex items-center gap-2 bg-white border border-[#161514]/15 rounded-2xl px-3.5 py-2 shadow-sm">
-          <Calendar className="w-4 h-4 text-[#DA5004]" />
-          <label htmlFor="billing-month-picker" className="text-xs font-bold text-[#161514]">
-            الشهر:
-          </label>
-          <input
-            id="billing-month-picker"
-            type="month"
-            value={selectedMonth}
-            onChange={(e) => loadMonthData(e.target.value)}
-            className="text-xs font-mono font-bold text-[#DA5004] bg-transparent focus:outline-none cursor-pointer"
-          />
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <button
             type="button"
-            onClick={() => loadMonthData(selectedMonth)}
-            aria-label="تحديث الفواتير"
-            className="p-1.5 rounded-lg hover:bg-[#EFEAE4] text-[#161514]/65 transition"
+            disabled={busyKey === `free:${merchant.merchantId}`}
+            onClick={() => handleToggleFree(merchant)}
+            className={`min-h-[44px] px-4 py-2 rounded-2xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+              merchant.isFree
+                ? "bg-violet-600 hover:bg-violet-700 text-white shadow-sm"
+                : "bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200"
+            }`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoadingMonth ? "animate-spin text-[#DA5004]" : ""}`} />
+            {busyKey === `free:${merchant.merchantId}` ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Gift className="w-4 h-4" />
+            )}
+            <span>{merchant.isFree ? "إلغاء المجاني" : "تعيين كمجاني"}</span>
           </button>
+
+          <Link
+            href={`/admin/merchants/${merchant.merchantId}`}
+            className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/15 text-[#161514] text-xs font-semibold flex items-center gap-1.5 transition"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>تعديل المتجر</span>
+          </Link>
         </div>
       </div>
 
-      {/* Feedback Banner */}
-      {feedbackBanner && (
-        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center justify-between">
-          <span>{feedbackBanner}</span>
-          <button
-            type="button"
-            onClick={() => setFeedbackBanner(null)}
-            className="text-emerald-700 hover:text-emerald-950 text-[11px] font-semibold"
-          >
-            إخفاء
-          </button>
+      {/* Active Monthly Anniversary Cycle Progress */}
+      {merchant.isFree ? (
+        <div className="p-4 rounded-2xl bg-violet-50 border border-violet-200 text-xs text-violet-900 flex items-start gap-3">
+          <Gift className="w-5 h-5 text-violet-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-bold">هذا المتجر في الوضع المجاني (لا يتم احتساب فواتير له)</p>
+            <p className="text-violet-800 leading-relaxed">
+              لن يتم توليد أي فواتير شهرية لهذا المتجر ولن يُحتسب ضمن المستحقات. عند إلغاء الوضع المجاني لاحقاً، تبدأ دورة الفوترة من يوم إعادة التفعيل دون أي أثر رجعي.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="p-4 rounded-2xl bg-[#EFEAE4]/80 border border-[#161514]/10 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-bold text-[#161514]">
+              <Calendar className="w-4 h-4 text-[#F85B04] shrink-0" />
+              <span>
+                الدورة الشهرية الجارية (#{merchant.activeCycle.cycleNumber}): من{" "}
+                <span dir="ltr" className="font-mono">
+                  {merchant.activeCycle.periodStartLabel}
+                </span>{" "}
+                إلى{" "}
+                <span dir="ltr" className="font-mono">
+                  {merchant.activeCycle.periodEndLabel}
+                </span>
+              </span>
+            </div>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-[#161514]/10 text-[#DA5004] font-bold font-mono text-[11px] self-start sm:self-auto">
+              متبقي {merchant.activeCycle.remainingDays} يوم
+            </span>
+          </div>
+
+          {/* Progress Bar */}
+          <div className="w-full h-2.5 rounded-full bg-white border border-[#161514]/10 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#F9742A] to-[#F85B04] transition-all duration-300"
+              style={{ width: `${merchant.activeCycle.progressPercent}%` }}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#161514]/65">
+            <span>
+              تُصدر الفاتورة تلقائياً يوم{" "}
+              <strong dir="ltr" className="font-mono text-[#161514]">
+                {merchant.activeCycle.periodEndLabel}
+              </strong>
+            </span>
+            <span className="flex items-center gap-3 font-mono">
+              <span>
+                النقاط الجارية:{" "}
+                <strong className="text-[#161514]">
+                  {merchant.activeCycle.pointsUsed}
+                </strong>{" "}
+                ({formatMadAr(merchant.activeCycle.estimatedPointsFee)})
+              </span>
+              <span>•</span>
+              <span>
+                الاشتراك:{" "}
+                <strong className="text-[#161514]">
+                  {formatMadAr(merchant.activeCycle.projectedSubscriptionFee)}
+                </strong>
+              </span>
+            </span>
+          </div>
         </div>
       )}
 
-      {/* Top 4 KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-3xl border border-[#161514]/10 shadow-sm space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-[#161514]/65 font-semibold">
-            <span>إجمالي فواتير الشهر</span>
-            <Receipt className="w-4 h-4 text-[#DA5004]" />
-          </div>
-          <div className="text-2xl font-black text-[#161514] font-mono">
-            {summary.totalBilled.toLocaleString()} <span className="text-xs font-bold">DH</span>
-          </div>
-          <p className="text-[11px] text-[#161514]/65">{rows.length} متجر مشمول بالفوترة</p>
+      {/* Next-Cycle Subscription Editor */}
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+          <h3 className="text-sm font-bold text-[#161514] flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[#F85B04]" />
+            <span>تعديل نوع الاشتراك للدورة الشهرية القادمة</span>
+          </h3>
+          {merchant.nextCyclePlan && (
+            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full self-start sm:self-auto">
+              مجدول للدورة القادمة:{" "}
+              {getPlanBadgeLabel(
+                merchant.nextCyclePlan,
+                merchant.nextCycleBranches || 1
+              )}
+            </span>
+          )}
         </div>
 
-        <div className="bg-white p-5 rounded-3xl border border-emerald-200 bg-emerald-50/30 shadow-sm space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-emerald-800 font-semibold">
-            <span>المبالغ المدفوعة</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="text-2xl font-black text-emerald-700 font-mono">
-            {summary.totalPaid.toLocaleString()} <span className="text-xs font-bold">DH</span>
-          </div>
-          <p className="text-[11px] text-emerald-700">{summary.paidCount} فاتورة مدفوعة</p>
-        </div>
+        <p className="text-xs text-[#161514]/65">
+          أي تعديل هنا يُطبّق تلقائياً على الدورة الشهرية القادمة فقط، دون تعديل الفواتير السابقة أو غير المسددة.
+        </p>
 
-        <div className="bg-white p-5 rounded-3xl border border-rose-200 bg-rose-50/30 shadow-sm space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-rose-800 font-semibold">
-            <span>في انتظار الدفع</span>
-            <Clock className="w-4 h-4 text-rose-600" />
-          </div>
-          <div className="text-2xl font-black text-rose-700 font-mono">
-            {summary.totalUnpaid.toLocaleString()} <span className="text-xs font-bold">DH</span>
-          </div>
-          <p className="text-[11px] text-rose-700">{summary.unpaidCount} فاتورة غير مدفوعة</p>
-        </div>
-
-        <div className="bg-white p-5 rounded-3xl border border-amber-200 bg-amber-50/30 shadow-sm space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-amber-800 font-semibold">
-            <span>إجمالي نقاط الشهر</span>
-            <Coins className="w-4 h-4 text-amber-600" />
-          </div>
-          <div className="text-2xl font-black text-amber-700 font-mono">
-            {summary.totalPointsUsed.toLocaleString()}
-          </div>
-          <p className="text-[11px] text-amber-800 font-mono">
-            ≈ {(summary.totalPointsUsed * 0.1).toFixed(2)} DH (0.1 DH / نقطة)
-          </p>
-        </div>
-      </div>
-
-      {/* Filters Bar */}
-      <div className="bg-white p-3.5 rounded-2xl border border-[#161514]/10 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#161514]/65 absolute right-3 top-2.5" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            aria-label="بحث باسم المتجر أو المدينة"
-            placeholder="بحث باسم المتجر أو المدينة..."
-            className="w-full bg-[#EFEAE4] border border-[#161514]/15 rounded-xl pr-9 pl-3 py-2 text-xs text-[#161514] focus:outline-none focus:border-[#F85B04] focus:bg-white"
-          />
-        </div>
-
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {(
             [
-              { id: "ALL", label: `الكل (${rows.length})` },
-              { id: "UNPAID", label: `غير مدفوع (${summary.unpaidCount})` },
-              { id: "PAID", label: `مدفوع (${summary.paidCount})` },
+              {
+                id: "STARTER" as const,
+                title: "Starter",
+                price: "149 DH / شهر",
+                desc: "فرع واحد • بطاقة ولاء رقمية",
+              },
+              {
+                id: "GROWTH" as const,
+                title: "Growth",
+                price: "199 DH / شهر",
+                desc: "فرع واحد • رادار + تقييمات جوجل",
+              },
+              {
+                id: "MULTI" as const,
+                title: "Multi-Branches",
+                price: "من 299 DH / شهر",
+                desc: "199 DH + 100 DH لكل فرع إضافي",
+              },
             ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition ${
-                statusFilter === tab.id
-                  ? "bg-[#F85B04] text-white shadow-sm"
-                  : "bg-[#EFEAE4] text-[#161514]/65 hover:bg-[#E5DFD7]"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+          ).map((tier) => {
+            const active = draftPlan === tier.id;
+            return (
+              <button
+                key={tier.id}
+                type="button"
+                onClick={() => setDraftPlan(tier.id)}
+                className={`min-h-[44px] p-3.5 rounded-2xl border text-right transition cursor-pointer ${
+                  active
+                    ? "bg-[#F85B04]/10 border-[#F85B04] ring-1 ring-[#F85B04]"
+                    : "bg-[#EFEAE4]/60 border-[#161514]/15 hover:bg-[#EFEAE4]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-[#161514]">
+                    {tier.title}
+                  </span>
+                  {active && (
+                    <span className="w-5 h-5 rounded-full bg-[#F85B04] text-white flex items-center justify-center">
+                      <Check className="w-3 h-3" />
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs font-bold text-[#DA5004] font-mono mt-1">
+                  {tier.price}
+                </p>
+                <p className="text-[11px] text-[#161514]/65 mt-0.5">{tier.desc}</p>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+          {draftPlan === "MULTI" ? (
+            <div className="flex items-center gap-2.5">
+              <label
+                htmlFor="next-cycle-branches-input"
+                className="text-xs font-semibold text-[#161514]"
+              >
+                عدد الفروع للدورة القادمة:
+              </label>
+              <input
+                id="next-cycle-branches-input"
+                type="number"
+                min={2}
+                max={50}
+                value={draftBranches}
+                onChange={(e) =>
+                  setDraftBranches(Math.max(2, Math.min(50, Number(e.target.value) || 2)))
+                }
+                className="w-20 min-h-[44px] px-3 py-1.5 rounded-xl bg-[#EFEAE4] border border-[#161514]/15 text-base font-mono font-bold text-center text-[#161514]"
+              />
+              <span className="text-xs font-bold text-[#DA5004] font-mono">
+                = {formatMadAr(previewDraftFee)}
+              </span>
+            </div>
+          ) : (
+            <div className="text-xs text-[#161514]/65">
+              قيمة الاشتراك القادم:{" "}
+              <strong className="text-[#161514] font-mono">
+                {formatMadAr(previewDraftFee)}
+              </strong>
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={busyKey === `plan:${merchant.merchantId}`}
+            onClick={() => handleSaveNextPlan(merchant)}
+            className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-[#161514] hover:bg-[#2A2826] text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50"
+          >
+            {busyKey === `plan:${merchant.merchantId}` ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-[#FA7F3B]" />
+            )}
+            <span>حفظ الاشتراك للدورة القادمة</span>
+          </button>
         </div>
       </div>
+    </section>
+  );
 
-      {/* Invoices List */}
-      {filteredRows.length === 0 ? (
-        <div className="bg-white p-12 rounded-3xl border border-[#161514]/10 text-center space-y-2">
-          <Receipt className="w-8 h-8 text-[#161514]/65 mx-auto" />
-          <h2 className="text-sm font-bold text-[#161514]">لا توجد فواتير مطابقة لهذا الشهر</h2>
-          <p className="text-xs text-[#161514]/65">
-            جرّب اختيار شهر آخر أو مسح فلاتر البحث.
+  const renderInvoiceCard = (
+    merchant: MerchantBillingProfileDto,
+    invoice: BillingInvoiceDto
+  ) => {
+    const isPaid = invoice.status === "PAID";
+    const isStatusBusy = busyKey === `status:${invoice.id}`;
+    const isInstallBusy = busyKey === `install:${invoice.id}`;
+    const isPdfBusy = busyKey === `pdf:${invoice.id}`;
+    const isWaBusy = busyKey === `wa:${invoice.id}`;
+
+    return (
+      <article
+        key={invoice.id}
+        className={`p-4 rounded-2xl border transition space-y-3 ${
+          isPaid
+            ? "bg-[#EFEAE4]/50 border-[#161514]/10"
+            : "bg-white border-rose-200/80 shadow-sm"
+        }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span
+                dir="ltr"
+                className="text-xs font-mono font-extrabold text-[#161514]"
+              >
+                {invoice.invoiceNumber}
+              </span>
+              {isPaid ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  <CheckCircle2 className="w-3 h-3" />
+                  مسددة {invoice.paidAtLabel ? `• ${invoice.paidAtLabel}` : ""}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                  <Clock className="w-3 h-3" />
+                  غير مسددة
+                </span>
+              )}
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#EFEAE4] text-[#161514]/65 font-semibold">
+                {getPlanBadgeLabel(invoice.planSnapshot, invoice.branchesSnapshot)}
+              </span>
+            </div>
+
+            <p className="text-xs text-[#161514]/65">
+              الفترة:{" "}
+              <strong dir="ltr" className="font-mono text-[#161514]">
+                {invoice.periodStartLabel} → {invoice.periodEndLabel}
+              </strong>
+            </p>
+          </div>
+
+          <div className="text-start sm:text-end shrink-0">
+            <span
+              dir="ltr"
+              className={`text-lg font-extrabold font-mono ${
+                isPaid ? "text-emerald-700" : "text-[#DA5004]"
+              }`}
+            >
+              {formatMadAr(invoice.totalAmount)}
+            </span>
+          </div>
+        </div>
+
+        {/* Itemized Mini Breakdown */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#161514]/65 bg-[#EFEAE4]/60 px-3 py-2 rounded-xl">
+          <span>
+            الاشتراك:{" "}
+            <strong className="font-mono text-[#161514]">
+              {formatMadAr(invoice.subscriptionFee)}
+            </strong>
+          </span>
+          {invoice.installationFee > 0 && (
+            <span>
+              التثبيت:{" "}
+              <strong className="font-mono text-[#161514]">
+                {formatMadAr(invoice.installationFee)}
+              </strong>
+            </span>
+          )}
+          <span>
+            النقاط ({invoice.pointsUsed}):{" "}
+            <strong className="font-mono text-[#161514]">
+              {formatMadAr(invoice.pointsFee)}
+            </strong>
+          </span>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          {!isPaid ? (
+            <button
+              type="button"
+              disabled={isStatusBusy}
+              onClick={() => handleToggleInvoiceStatus(invoice)}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
+            >
+              {isStatusBusy ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" />
+              )}
+              <span>تأكيد الدفع</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isStatusBusy}
+              onClick={() => handleToggleInvoiceStatus(invoice)}
+              className="min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-[#EFEAE4] border border-[#161514]/15 text-[#161514]/65 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            >
+              {isStatusBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Clock className="w-3.5 h-3.5" />
+              )}
+              <span>إرجاع لغير مسددة</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={isPdfBusy}
+            onClick={() => handleDownloadPdf(merchant, invoice)}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#161514] hover:bg-[#2A2826] text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+          >
+            {isPdfBusy ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4 text-[#FA7F3B]" />
+            )}
+            <span>تحميل PDF</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isWaBusy}
+            onClick={() => handleShareWhatsApp(merchant, invoice)}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#008069] hover:bg-[#006D59] text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+          >
+            {isWaBusy ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <MessageSquare className="w-4 h-4" />
+            )}
+            <span>إرسال واتساب</span>
+          </button>
+
+          {!isPaid && (
+            <button
+              type="button"
+              disabled={isInstallBusy}
+              onClick={() => handleToggleInstallation(invoice)}
+              className="min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-[#EFEAE4] border border-[#161514]/15 text-[#161514]/65 text-xs font-semibold flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+            >
+              {isInstallBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Wrench className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {invoice.installationFee > 0 ? "إلغاء رسوم التثبيت" : "+300 DH تثبيت"}
+              </span>
+            </button>
+          )}
+        </div>
+      </article>
+    );
+  };
+
+  const renderUnpaidSection = (merchant: MerchantBillingProfileDto) => (
+    <section className="bg-white rounded-3xl border border-[#161514]/10 shadow-sm p-5 space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center">
+            <Clock className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-[#161514]">
+              الفواتير غير المسددة ({merchant.unpaidInvoices.length})
+            </h3>
+            <p className="text-xs text-[#161514]/65">
+              فواتير PDF جاهزة للتحميل أو الإرسال مباشرة للتاجر عبر واتساب
+            </p>
+          </div>
+        </div>
+        {merchant.unpaidTotal > 0 && !merchant.isFree && (
+          <span
+            dir="ltr"
+            className="text-sm font-extrabold font-mono text-rose-700 bg-rose-50 border border-rose-200 px-3 py-1 rounded-xl"
+          >
+            {formatMadAr(merchant.unpaidTotal)}
+          </span>
+        )}
+      </div>
+
+      {merchant.unpaidInvoices.length === 0 ? (
+        <div className="p-6 rounded-2xl bg-[#EFEAE4]/60 border border-[#161514]/10 text-center space-y-1.5">
+          <CheckCircle2 className="w-7 h-7 text-emerald-600 mx-auto" />
+          <p className="text-xs font-bold text-[#161514]">
+            لا توجد فواتير غير مسددة حالياً
+          </p>
+          <p className="text-[11px] text-[#161514]/65">
+            {merchant.isFree
+              ? "هذا المتجر معفى من الفوترة (مجاني)."
+              : `ستصدر الفاتورة القادمة تلقائياً عند اكتمال الدورة يوم ${merchant.activeCycle.periodEndLabel}.`}
           </p>
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredRows.map((row) => {
-            const waUrl = buildWhatsAppInvoiceUrl(row);
-            const isUpdating = updatingMerchantId === row.merchantId;
+          {merchant.unpaidInvoices.map((inv) => renderInvoiceCard(merchant, inv))}
+        </div>
+      )}
+    </section>
+  );
 
-            return (
-              <div
-                key={row.merchantId}
-                className={`bg-white p-5 rounded-3xl border shadow-sm transition ${
-                  row.status === "PAID"
-                    ? "border-emerald-200 bg-emerald-50/10"
-                    : "border-[#161514]/10"
-                }`}
+  const renderPaidSection = (merchant: MerchantBillingProfileDto) => (
+    <section className="bg-white rounded-3xl border border-[#161514]/10 shadow-sm p-5 space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
+            <CheckCircle2 className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-[#161514]">
+              الفواتير المسددة ({merchant.paidInvoices.length})
+            </h3>
+            <p className="text-xs text-[#161514]/65">
+              أرشيف المدفوعات المستخلصة مع إمكانية إعادة تحميل PDF في أي وقت
+            </p>
+          </div>
+        </div>
+        {merchant.paidTotal > 0 && (
+          <span
+            dir="ltr"
+            className="text-sm font-extrabold font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-xl"
+          >
+            {formatMadAr(merchant.paidTotal)}
+          </span>
+        )}
+      </div>
+
+      {merchant.paidInvoices.length === 0 ? (
+        <div className="p-6 rounded-2xl bg-[#EFEAE4]/60 border border-[#161514]/10 text-center">
+          <p className="text-xs text-[#161514]/65">
+            لا توجد فواتير مسددة مسجلة لهذا المتجر بعد.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="space-y-3">
+            {paginatedPaidInvoices.map((inv) => renderInvoiceCard(merchant, inv))}
+          </div>
+
+          {/* Pagination Controls */}
+          {totalPaidPages > 1 && (
+            <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#161514]/10">
+              <button
+                type="button"
+                disabled={safePaidPage <= 1}
+                onClick={() => setPaidPage((p) => Math.max(1, p - 1))}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] disabled:opacity-40 text-xs font-bold text-[#161514] flex items-center gap-1 transition cursor-pointer"
               >
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  {/* Store Identity & Plan */}
-                  <div className="space-y-1.5 min-w-[220px]">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h2 className="font-bold text-base text-[#161514]">{row.name}</h2>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                          row.plan === "STARTER"
-                            ? "bg-blue-50 text-blue-700 border-blue-200"
-                            : row.plan === "MULTI"
-                            ? "bg-purple-50 text-purple-700 border-purple-200"
-                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        }`}
-                      >
-                        {row.plan === "STARTER"
-                          ? "الأساسية 149 DH"
-                          : row.plan === "MULTI"
-                          ? `فروع (${row.maxBranches})`
-                          : "العادية 199 DH"}
-                      </span>
-                      {row.isFirstMonth && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
-                          أول شهر (تثبيت)
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-3 text-[11px] text-[#161514]/65">
-                      <span>📍 {row.city}</span>
-                      {row.phone && <span className="font-mono dir-ltr">📞 {row.phone}</span>}
-                      <Link
-                        href={`/admin/merchants/${row.merchantId}`}
-                        className="text-[#DA5004] hover:underline font-semibold inline-flex items-center gap-1"
-                      >
-                        <Building2 className="w-3 h-3" />
-                        <span>تعديل الفروع/الباقة</span>
-                        <ExternalLink className="w-2.5 h-2.5" />
-                      </Link>
-                    </div>
-                  </div>
+                <ChevronRight className="w-4 h-4" />
+                <span>السابق</span>
+              </button>
 
-                  {/* Breakdown Columns */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 flex-1 bg-[#F7F9FA] p-3 rounded-2xl border border-[#161514]/10 text-center">
-                    <div>
-                      <span className="text-[10px] text-[#161514]/65 block">الاشتراك الشهري</span>
-                      <span className="text-sm font-bold text-[#161514] font-mono">
-                        {row.subscriptionFee} DH
-                      </span>
-                    </div>
+              <div className="flex items-center gap-1.5">
+                {Array.from({ length: totalPaidPages }, (_, idx) => idx + 1).map(
+                  (pageNum) => (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      onClick={() => setPaidPage(pageNum)}
+                      className={`min-h-[40px] min-w-[40px] rounded-xl text-xs font-mono font-bold transition cursor-pointer ${
+                        pageNum === safePaidPage
+                          ? "bg-[#F85B04] text-white shadow-sm"
+                          : "bg-[#EFEAE4] hover:bg-[#E5DFD7] text-[#161514]"
+                      }`}
+                    >
+                      {pageNum}
+                    </button>
+                  )
+                )}
+              </div>
 
-                    <div>
-                      <span className="text-[10px] text-[#161514]/65 block">ثمن التثبيت</span>
-                      <div className="flex items-center justify-center gap-1">
-                        <span
-                          className={`text-sm font-bold font-mono ${
-                            row.installationFee > 0 ? "text-amber-700" : "text-[#161514]/65"
-                          }`}
-                        >
-                          {row.installationFee} DH
+              <button
+                type="button"
+                disabled={safePaidPage >= totalPaidPages}
+                onClick={() => setPaidPage((p) => Math.min(totalPaidPages, p + 1))}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#EFEAE4] hover:bg-[#E5DFD7] disabled:opacity-40 text-xs font-bold text-[#161514] flex items-center gap-1 transition cursor-pointer"
+              >
+                <span>التالي</span>
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-[#161514] tracking-tight flex items-center gap-2.5">
+            <Receipt className="w-6 h-6 text-[#F85B04]" />
+            <span>الفوترة والاشتراكات الشهرية</span>
+          </h1>
+          <p className="text-xs text-[#161514]/65 mt-1">
+            توليد تلقائي للفواتير عند اكتمال كل شهر اشتراك مع تصدير فواتير PDF رسمية ومشاركتها عبر واتساب.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={isRefreshing}
+          onClick={handleRefresh}
+          className="min-h-[44px] px-4 py-2 rounded-2xl bg-white hover:bg-[#EFEAE4] border border-[#161514]/15 text-[#161514] text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50 self-start sm:self-auto"
+        >
+          <RefreshCw className={`w-4 h-4 text-[#F85B04] ${isRefreshing ? "animate-spin" : ""}`} />
+          <span>تحديث الفواتير</span>
+        </button>
+      </div>
+
+      {/* Feedback Banner */}
+      {feedback && (
+        <div
+          role={feedback.type === "error" ? "alert" : "status"}
+          className={`p-3.5 rounded-2xl border text-xs font-semibold flex items-center gap-2.5 ${
+            feedback.type === "error"
+              ? "bg-rose-50 border-rose-200 text-rose-800"
+              : "bg-emerald-50 border-emerald-200 text-emerald-800"
+          }`}
+        >
+          {feedback.type === "error" ? (
+            <AlertCircle className="w-4 h-4 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          )}
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
+      {/* Compact KPI Strip (2x2 on mobile, 4 cols on lg) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white p-4 rounded-2xl border border-[#161514]/10 shadow-sm">
+          <div className="flex items-center justify-between text-xs text-[#161514]/65">
+            <span>غير مسدد</span>
+            <Clock className="w-4 h-4 text-rose-600" />
+          </div>
+          <p dir="ltr" className="text-lg sm:text-xl font-extrabold font-mono text-rose-700 mt-1 text-end">
+            {formatMadAr(overview.summary.totalUnpaidAmount)}
+          </p>
+          <p className="text-[11px] text-[#161514]/65 mt-0.5">
+            {overview.summary.unpaidInvoicesCount} فاتورة مستحقة
+          </p>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-[#161514]/10 shadow-sm">
+          <div className="flex items-center justify-between text-xs text-[#161514]/65">
+            <span>المحصّل (مسدد)</span>
+            <Coins className="w-4 h-4 text-emerald-600" />
+          </div>
+          <p dir="ltr" className="text-lg sm:text-xl font-extrabold font-mono text-emerald-700 mt-1 text-end">
+            {formatMadAr(overview.summary.totalPaidAmount)}
+          </p>
+          <p className="text-[11px] text-[#161514]/65 mt-0.5">
+            {overview.summary.paidInvoicesCount} فاتورة مستخلصة
+          </p>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-[#161514]/10 shadow-sm">
+          <div className="flex items-center justify-between text-xs text-[#161514]/65">
+            <span>متاجر عليها فواتير</span>
+            <Building2 className="w-4 h-4 text-[#F85B04]" />
+          </div>
+          <p className="text-lg sm:text-xl font-extrabold font-mono text-[#161514] mt-1">
+            {overview.summary.merchantsWithUnpaidCount}
+          </p>
+          <p className="text-[11px] text-[#161514]/65 mt-0.5">
+            من أصل {overview.summary.activeBillableCount} متجر مفوتر
+          </p>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-[#161514]/10 shadow-sm">
+          <div className="flex items-center justify-between text-xs text-[#161514]/65">
+            <span>متاجر مجانية</span>
+            <Gift className="w-4 h-4 text-violet-600" />
+          </div>
+          <p className="text-lg sm:text-xl font-extrabold font-mono text-violet-700 mt-1">
+            {overview.summary.freeMerchantsCount}
+          </p>
+          <p className="text-[11px] text-[#161514]/65 mt-0.5">
+            معفاة من احتساب الفواتير
+          </p>
+        </div>
+      </div>
+
+      {/* MASTER-DETAIL SPLIT LAYOUT (Desktop lg+) + DRILL-DOWN (Mobile < lg) */}
+      <div className="lg:grid lg:grid-cols-12 lg:gap-5 lg:h-[calc(100vh-220px)] lg:min-h-[600px]">
+        {/* LEFT/START PANE: Scrollable Merchant List */}
+        <aside
+          className={`${
+            mobileShowDetail ? "hidden lg:flex" : "flex"
+          } lg:col-span-4 flex-col min-h-0 bg-white rounded-3xl border border-[#161514]/10 shadow-sm overflow-hidden`}
+        >
+          {/* Search & Filter Header */}
+          <div className="p-4 border-b border-[#161514]/10 space-y-3 shrink-0 bg-white">
+            <div className="relative">
+              <label htmlFor="billing-merchant-search" className="sr-only">
+                ابحث عن متجر بالاسم أو المدينة
+              </label>
+              <Search className="w-4 h-4 text-[#161514]/50 absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" />
+              <input
+                id="billing-merchant-search"
+                type="search"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="ابحث عن متجر أو مدينة..."
+                className="w-full min-h-[44px] ps-10 pe-3 py-2 rounded-2xl bg-[#EFEAE4] border border-[#161514]/15 focus:bg-white focus:border-[#F85B04] focus:outline-none text-base text-[#161514]"
+              />
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: "ALL" as const, label: "الكل" },
+                  { id: "UNPAID" as const, label: "عليه فواتير" },
+                  { id: "FREE" as const, label: "مجاني" },
+                  { id: "CLEAR" as const, label: "خالص" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setListFilter(f.id)}
+                  className={`min-h-[38px] px-2 py-1.5 rounded-xl text-[11px] font-bold transition truncate cursor-pointer ${
+                    listFilter === f.id
+                      ? "bg-[#161514] text-white shadow-sm"
+                      : "bg-[#EFEAE4] text-[#161514]/65 hover:text-[#161514]"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Independently Scrollable Store List */}
+          <div className="flex-1 overflow-y-auto p-3 space-y-2">
+            {filteredMerchants.length === 0 ? (
+              <div className="py-12 px-4 text-center space-y-2">
+                <Store className="w-8 h-8 text-[#161514]/40 mx-auto" />
+                <p className="text-xs font-bold text-[#161514]">
+                  لا توجد متاجر مطابقة للبحث
+                </p>
+              </div>
+            ) : (
+              filteredMerchants.map((merchant) => {
+                const isSelected = selectedMerchant?.merchantId === merchant.merchantId;
+                return (
+                  <button
+                    key={merchant.merchantId}
+                    type="button"
+                    onClick={() => handleSelectMerchant(merchant.merchantId)}
+                    className={`w-full min-h-[68px] p-3.5 rounded-2xl border text-start transition flex items-center justify-between gap-3 cursor-pointer ${
+                      isSelected
+                        ? "bg-[#F85B04]/10 border-[#F85B04] ring-1 ring-[#F85B04]"
+                        : "bg-white hover:bg-[#EFEAE4]/70 border-[#161514]/10"
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-bold text-[#161514] truncate">
+                          {merchant.name}
                         </span>
-                        {row.status === "UNPAID" && (
-                          <button
-                            type="button"
-                            disabled={isUpdating}
-                            onClick={() => handleToggleInstallation(row)}
-                            title={
-                              row.installationFee > 0
-                                ? "إلغاء رسوم التثبيت لهذا الشهر"
-                                : "إضافة 300 DH رسوم التثبيت"
-                            }
-                            className="p-1 rounded-md hover:bg-white text-[#161514]/65 hover:text-[#DA5004] transition"
-                          >
-                            <Wrench className="w-3 h-3" />
-                          </button>
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-[#161514]/65 flex-wrap">
+                        <span className="truncate max-w-[110px]">{merchant.city}</span>
+                        <span>•</span>
+                        {merchant.isFree ? (
+                          <span className="text-violet-700 font-bold">مجاني</span>
+                        ) : (
+                          <span className="font-semibold">
+                            {merchant.currentPlan}
+                          </span>
                         )}
                       </div>
                     </div>
 
-                    <div>
-                      <span className="text-[10px] text-[#161514]/65 block">
-                        النقاط ({row.pointsUsed} × 0.1)
-                      </span>
-                      <span className="text-sm font-bold text-amber-700 font-mono">
-                        {row.pointsFee.toFixed(2)} DH
-                      </span>
-                    </div>
-
-                    <div>
-                      <span className="text-[10px] text-[#161514]/65 block">المجموع المستحق</span>
-                      <span className="text-base font-black text-[#DA5004] font-mono">
-                        {row.totalAmount.toFixed(2)} DH
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Status + Actions */}
-                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={isUpdating}
-                      onClick={() => handleToggleStatus(row)}
-                      className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-sm ${
-                        row.status === "PAID"
-                          ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                          : "bg-rose-600 hover:bg-rose-700 text-white"
-                      }`}
-                    >
-                      {isUpdating ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : row.status === "PAID" ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
+                    <div className="shrink-0 text-end space-y-1">
+                      {merchant.isFree ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-violet-100 text-violet-800">
+                          0 DH
+                        </span>
+                      ) : merchant.unpaidCount > 0 ? (
+                        <>
+                          <span
+                            dir="ltr"
+                            className="block text-xs font-extrabold font-mono text-rose-700"
+                          >
+                            {formatMadAr(merchant.unpaidTotal)}
+                          </span>
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
+                            {merchant.unpaidCount} غير مسددة
+                          </span>
+                        </>
                       ) : (
-                        <Clock className="w-3.5 h-3.5" />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                          <CheckCircle2 className="w-3 h-3" />
+                          خالص
+                        </span>
                       )}
-                      <span>{row.status === "PAID" ? "مدفوع ✓" : "غير مدفوع (تأكيد الدفع)"}</span>
-                    </button>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </aside>
 
-                    {waUrl ? (
-                      <a
-                        href={waUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3.5 py-2.5 rounded-xl bg-[#25D366]/15 hover:bg-[#25D366]/25 border border-[#25D366]/35 text-[#075E54] font-bold text-xs flex items-center gap-1.5 transition"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        <span>📲 إرسال الفاتورة (واتساب)</span>
-                      </a>
-                    ) : (
-                      <span className="px-3 py-2 rounded-xl bg-[#EFEAE4] text-[#161514]/65 text-[11px] font-semibold">
-                        لا يوجد هاتف
-                      </span>
-                    )}
-                  </div>
+        {/* RIGHT/END PANE: Fixed/Independently Scrollable Merchant Billing Details */}
+        <section
+          className={`${
+            mobileShowDetail ? "flex" : "hidden lg:flex"
+          } lg:col-span-8 flex-col min-h-0 lg:overflow-y-auto space-y-4 lg:pe-1`}
+        >
+          {!selectedMerchant ? (
+            <div className="bg-white rounded-3xl border border-[#161514]/10 p-10 text-center space-y-2">
+              <Receipt className="w-10 h-10 text-[#161514]/40 mx-auto" />
+              <p className="text-sm font-bold text-[#161514]">
+                اختر متجراً من القائمة لعرض تفاصيل الفوترة
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Mobile Sticky Back Bar + Segmented Tabs (< lg only) */}
+              <div className="lg:hidden sticky top-16 z-10 -mx-4 px-4 py-3 bg-[#EFEAE4]/95 backdrop-blur-md border-b border-[#161514]/10 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMobileShowDetail(false)}
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-white border border-[#161514]/15 text-xs font-bold text-[#161514] flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <ArrowRight className="w-4 h-4" />
+                    <span>رجوع للمتاجر</span>
+                  </button>
+                  <span className="text-sm font-extrabold text-[#161514] truncate">
+                    {selectedMerchant.name}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5 bg-white p-1 rounded-2xl border border-[#161514]/10">
+                  <button
+                    type="button"
+                    onClick={() => setMobileTab("UNPAID")}
+                    className={`min-h-[40px] px-2 py-1.5 rounded-xl text-xs font-bold transition truncate cursor-pointer ${
+                      mobileTab === "UNPAID"
+                        ? "bg-[#F85B04] text-white shadow-sm"
+                        : "text-[#161514]/65"
+                    }`}
+                  >
+                    غير مسددة ({selectedMerchant.unpaidInvoices.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileTab("PAID")}
+                    className={`min-h-[40px] px-2 py-1.5 rounded-xl text-xs font-bold transition truncate cursor-pointer ${
+                      mobileTab === "PAID"
+                        ? "bg-[#161514] text-white shadow-sm"
+                        : "text-[#161514]/65"
+                    }`}
+                  >
+                    مسددة ({selectedMerchant.paidInvoices.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileTab("PLAN")}
+                    className={`min-h-[40px] px-2 py-1.5 rounded-xl text-xs font-bold transition truncate cursor-pointer ${
+                      mobileTab === "PLAN"
+                        ? "bg-[#161514] text-white shadow-sm"
+                        : "text-[#161514]/65"
+                    }`}
+                  >
+                    الاشتراك
+                  </button>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
+
+              {/* Desktop shows all 3 sections cleanly stacked inside fixed scrollable detail pane;
+                  Mobile shows active segmented tab for ultra-clean zero-clutter UX */}
+              <div className="hidden lg:block space-y-4">
+                {renderPlanSection(selectedMerchant)}
+                {renderUnpaidSection(selectedMerchant)}
+                {renderPaidSection(selectedMerchant)}
+              </div>
+
+              <div className="lg:hidden space-y-4">
+                {mobileTab === "PLAN" && renderPlanSection(selectedMerchant)}
+                {mobileTab === "UNPAID" && renderUnpaidSection(selectedMerchant)}
+                {mobileTab === "PAID" && renderPaidSection(selectedMerchant)}
+              </div>
+            </>
+          )}
+        </section>
+      </div>
     </div>
   );
 }
