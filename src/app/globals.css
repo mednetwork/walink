@@ -469,8 +469,10 @@ html {
   }
 }
 
-/* Native Apple System Typography (SF Pro / SF Arabic / SF Mono) strictly for Customer Wallet App */
+/* Native Apple System Typography (SF Pro / SF Arabic / SF Mono) for Customer Wallet App & Merchant Store PWA */
 .font-apple-wallet,
+.font-apple-wallet[dir="rtl"],
+.font-apple-wallet[dir="ltr"],
 [dir="rtl"] .font-apple-wallet,
 [dir="ltr"] .font-apple-wallet {
   --font-apple-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "SF Arabic", "Helvetica Neue", system-ui, sans-serif;
@@ -491,4 +493,41 @@ html {
 
 .font-apple-wallet .font-mono {
   font-family: var(--font-apple-mono);
+}
+
+/* Merchant Store PWA Typography Clarity & WCAG AA Readability */
+.font-apple-store {
+  text-rendering: optimizeLegibility;
+}
+
+.font-apple-store .font-mono,
+.font-apple-store input,
+.font-apple-store select {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-apple-store .text-\[8px\] {
+  font-size: 0.65625rem;
+  line-height: 1.35;
+  font-weight: 600;
+}
+
+.font-apple-store .text-\[9px\] {
+  font-size: 0.6875rem;
+  line-height: 1.35;
+}
+
+.font-apple-store .text-\[10px\] {
+  font-size: 0.71875rem;
+  line-height: 1.35;
+}
+
+.font-apple-store .text-\[\#161514\]\/65 {
+  color: rgb(22 21 20 / 0.78);
+}
+
+.font-apple-store .text-\[\#161514\]\/60,
+.font-apple-store .text-\[\#161514\]\/55,
+.font-apple-store .text-\[\#161514\]\/50 {
+  color: rgb(22 21 20 / 0.72);
 }

@@ -100,7 +100,7 @@ export default async function MerchantDashboardPage({ params }: MerchantPageProp
 
   if (!merchant || !merchant.isActive) {
     return (
-      <div className="min-h-screen bg-[#EFEAE4] text-[#161514] flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#EFEAE4] text-[#161514] flex items-center justify-center p-4 font-apple-wallet font-apple-store">
         <div className="w-full max-w-md bg-white p-8 rounded-3xl text-center space-y-4 border border-[#161514]/10 shadow-sm">
           <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-600 border border-amber-500/20 mx-auto flex items-center justify-center">
             <AlertTriangle className="w-7 h-7" />

@@ -2464,7 +2464,7 @@ export default function MerchantDashboardClient({
     return (
       <div
         dir={dir}
-        className="min-h-screen bg-[#EFEAE4] flex flex-col items-center justify-center p-4 text-[#161514] relative"
+        className="min-h-screen bg-[#EFEAE4] flex flex-col items-center justify-center p-4 text-[#161514] relative font-apple-wallet font-apple-store"
         style={{
           paddingTop: isStandalone
             ? "max(calc(env(safe-area-inset-top, 0px) + 16px), 34px)"
@@ -2545,7 +2545,7 @@ export default function MerchantDashboardClient({
               }
               className="w-full bg-[#EFEAE4] border border-[#161514]/15 rounded-2xl py-3 text-center text-xl font-mono tracking-widest text-[#DA5004] focus:outline-none focus:border-[#F85B04] focus:bg-white"
             />
-            <span className="text-[10px] text-[#161514]/65 block">
+            <span className="text-xs font-medium text-[#161514]/65 block">
               {locale === "fr"
                 ? "Code PIN de 4 à 6 chiffres"
                 : locale === "es"
@@ -2595,7 +2595,7 @@ export default function MerchantDashboardClient({
   }
 
   return (
-    <div dir={dir} className={`min-h-screen bg-[#EFEAE4] flex justify-center text-[#161514] selection:bg-[#F85B04] selection:text-white font-arabic ${isFrameMode ? "py-8" : ""}`}>
+    <div dir={dir} className={`min-h-screen bg-[#EFEAE4] flex justify-center text-[#161514] selection:bg-[#F85B04] selection:text-white font-apple-wallet font-apple-store ${isFrameMode ? "py-8" : ""}`}>
       {/* Floating Cashier Action Success / Cooldown Warning Toast Banner (Trilingual: AR, FR, ES) */}
       {actionSuccessToast && (
         <aside
@@ -5437,11 +5437,11 @@ export default function MerchantDashboardClient({
           <button
             type="button"
             onClick={() => setActiveTab("home")}
-            className={`py-1.5 px-0.5 rounded-xl flex flex-col items-center gap-1 transition ${activeTab === "home" ? "text-[#DA5004] font-bold" : "text-[#161514]/65 hover:text-[#161514]"
+            className={`min-w-0 max-w-full py-1.5 px-0.5 rounded-xl flex flex-col items-center gap-1 transition ${activeTab === "home" ? "text-[#DA5004] font-bold" : "text-[#161514]/65 hover:text-[#161514]"
               }`}
           >
-            <LayoutDashboard className={`w-4 h-4 ${activeTab === "home" ? "stroke-[2.5]" : ""}`} />
-            <span className="text-[10px] sm:text-xs font-medium truncate w-full block text-center leading-tight">
+            <LayoutDashboard className={`w-4 h-4 shrink-0 ${activeTab === "home" ? "stroke-[2.5]" : ""}`} />
+            <span className="min-w-0 max-w-full text-[10px] sm:text-xs font-medium truncate w-full block text-center leading-tight">
               {t.demo.ownerHome}
             </span>
           </button>
@@ -5450,11 +5450,11 @@ export default function MerchantDashboardClient({
           <button
             type="button"
             onClick={() => setActiveTab("customers")}
-            className={`py-1.5 px-0.5 rounded-xl flex flex-col items-center gap-1 transition ${activeTab === "customers" ? "text-[#DA5004] font-bold" : "text-[#161514]/65 hover:text-[#161514]"
+            className={`min-w-0 max-w-full py-1.5 px-0.5 rounded-xl flex flex-col items-center gap-1 transition ${activeTab === "customers" ? "text-[#DA5004] font-bold" : "text-[#161514]/65 hover:text-[#161514]"
               }`}
           >
-            <Users className={`w-4 h-4 ${activeTab === "customers" ? "stroke-[2.5]" : ""}`} />
-            <span className="text-[10px] sm:text-xs font-medium truncate w-full block text-center leading-tight">
+            <Users className={`w-4 h-4 shrink-0 ${activeTab === "customers" ? "stroke-[2.5]" : ""}`} />
+            <span className="min-w-0 max-w-full text-[10px] sm:text-xs font-medium truncate w-full block text-center leading-tight">
               {t.demo.ownerClients}
             </span>
           </button>
@@ -5490,11 +5490,11 @@ export default function MerchantDashboardClient({
           <button
             type="button"
             onClick={() => setActiveTab("analytics")}
-            className={`py-1.5 px-0.5 rounded-xl flex flex-col items-center gap-1 transition ${activeTab === "analytics" ? "text-[#DA5004] font-bold" : "text-[#161514]/65 hover:text-[#161514]"
+            className={`min-w-0 max-w-full py-1.5 px-0.5 rounded-xl flex flex-col items-center gap-1 transition ${activeTab === "analytics" ? "text-[#DA5004] font-bold" : "text-[#161514]/65 hover:text-[#161514]"
               }`}
           >
-            <BarChart3 className={`w-4 h-4 ${activeTab === "analytics" ? "stroke-[2.5]" : ""}`} />
-            <span className="text-[10px] sm:text-xs font-medium truncate w-full block text-center leading-tight">
+            <BarChart3 className={`w-4 h-4 shrink-0 ${activeTab === "analytics" ? "stroke-[2.5]" : ""}`} />
+            <span className="min-w-0 max-w-full text-[10px] sm:text-xs font-medium truncate w-full block text-center leading-tight">
               {t.demo.ownerAnalytics}
             </span>
           </button>
@@ -5503,16 +5503,16 @@ export default function MerchantDashboardClient({
           <button
             type="button"
             onClick={() => setActiveTab("settings")}
-            className={`py-1.5 px-0.5 rounded-xl flex flex-col items-center gap-1 transition ${activeTab === "settings" ? "text-[#DA5004] font-bold" : "text-[#161514]/65 hover:text-[#161514]"
+            className={`min-w-0 max-w-full py-1.5 px-0.5 rounded-xl flex flex-col items-center gap-1 transition ${activeTab === "settings" ? "text-[#DA5004] font-bold" : "text-[#161514]/65 hover:text-[#161514]"
               }`}
           >
             <div className="relative">
-              <Settings className={`w-4 h-4 ${activeTab === "settings" ? "stroke-[2.5]" : ""}`} />
+              <Settings className={`w-4 h-4 shrink-0 ${activeTab === "settings" ? "stroke-[2.5]" : ""}`} />
               {isOwner && hasUnsavedChanges && (
                 <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white animate-pulse" />
               )}
             </div>
-            <span className="text-[10px] sm:text-xs font-medium truncate w-full block text-center leading-tight">
+            <span className="min-w-0 max-w-full text-[10px] sm:text-xs font-medium truncate w-full block text-center leading-tight">
               {t.demo.ownerSettings}
             </span>
           </button>
