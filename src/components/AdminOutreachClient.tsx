@@ -336,7 +336,7 @@ export default function AdminOutreachClient({ initialLeads }: AdminOutreachClien
               </button>
             </div>
 
-            <pre className="p-3 rounded-xl bg-white border border-[#161514]/10 text-[11px] text-[#161514] whitespace-pre-wrap font-arabic leading-relaxed shadow-sm">
+            <pre className="p-3 rounded-xl bg-white border border-[#161514]/10 text-xs text-[#161514] whitespace-pre-wrap font-sans leading-relaxed shadow-sm">
               {waPitch}
             </pre>
 
@@ -369,7 +369,7 @@ export default function AdminOutreachClient({ initialLeads }: AdminOutreachClien
               </button>
             </div>
 
-            <pre className="p-3 rounded-xl bg-white border border-[#161514]/10 text-[11px] text-[#161514] whitespace-pre-wrap font-arabic leading-relaxed shadow-sm">
+            <pre className="p-3 rounded-xl bg-white border border-[#161514]/10 text-xs text-[#161514] whitespace-pre-wrap font-sans leading-relaxed shadow-sm">
               {igPitch}
             </pre>
 

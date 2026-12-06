@@ -531,3 +531,20 @@ html {
 .font-apple-store .text-\[\#161514\]\/50 {
   color: rgb(22 21 20 / 0.72);
 }
+
+/* Super Admin Portal: Tabular Data Tables & Dark Sidebar WCAG AA Contrast */
+.font-apple-admin table,
+.font-apple-admin th,
+.font-apple-admin td {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-apple-admin .text-white\/45:not(:hover),
+.font-apple-admin .text-white\/50:not(:hover) {
+  color: rgb(255 255 255 / 0.72);
+}
+
+.font-apple-admin .text-white\/55:not(:hover),
+.font-apple-admin .text-white\/60:not(:hover) {
+  color: rgb(255 255 255 / 0.78);
+}

@@ -16,7 +16,7 @@ export default function AdminError({
   }, [error]);
 
   return (
-    <div className="min-h-[70vh] flex items-center justify-center p-4 bg-[#EFEAE4]">
+    <div className="min-h-[70vh] flex items-center justify-center p-4 bg-[#EFEAE4] font-apple-wallet font-apple-store font-apple-admin">
       <div className="w-full max-w-md bg-white border border-[#161514]/10 rounded-3xl p-8 shadow-xl shadow-black/5 text-center relative overflow-hidden">
         {/* Warning Icon Badge */}
         <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mb-5 shadow-sm">

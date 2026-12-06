@@ -107,7 +107,7 @@ function LoginFormContent() {
 
   return (
     <div
-      className="min-h-screen bg-[#EFEAE4] text-[#161514] flex flex-col justify-between selection:bg-[#F85B04] selection:text-white relative overflow-hidden font-sans"
+      className="min-h-screen bg-[#EFEAE4] text-[#161514] flex flex-col justify-between selection:bg-[#F85B04] selection:text-white relative overflow-hidden font-apple-wallet font-apple-store font-apple-admin"
       dir={isRTL ? "rtl" : "ltr"}
     >
       {/* Ambient background glow in Walink Brand Coral */}
@@ -588,7 +588,7 @@ export default function AdminLoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#EFEAE4] flex items-center justify-center text-[#161514]/70 text-sm font-sans">
+        <div className="min-h-screen bg-[#EFEAE4] flex items-center justify-center text-[#161514]/70 text-sm font-apple-wallet font-apple-store font-apple-admin">
           <div className="flex items-center gap-2.5 p-4 rounded-2xl bg-white border border-[#161514]/10 shadow-sm">
             <span className="w-2.5 h-2.5 rounded-full bg-[#F85B04] animate-ping" />
             <span className="font-semibold text-xs text-[#161514]">

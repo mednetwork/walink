@@ -118,7 +118,7 @@ export default function AdminLayout({
   return (
     <div
       dir={isRTL ? "rtl" : "ltr"}
-      className="min-h-screen bg-[#EFEAE4] flex font-arabic text-[#161514] antialiased selection:bg-[#F85B04] selection:text-white relative print:block print:bg-white print:min-h-0"
+      className="min-h-screen bg-[#EFEAE4] flex font-apple-wallet font-apple-store font-apple-admin text-[#161514] antialiased selection:bg-[#F85B04] selection:text-white relative print:block print:bg-white print:min-h-0"
     >
       {/* 1. Desktop Fixed Deep Ink Sidebar */}
       <aside className="hidden lg:block fixed inset-y-0 start-0 z-30 w-64 xl:w-72 shadow-xl print:hidden">
@@ -257,7 +257,7 @@ export default function AdminLayout({
 
         {/* 4. Mobile Floating Bottom Navigation Dock (< lg) */}
         <nav
-          className="fixed bottom-0 inset-x-0 z-30 lg:hidden bg-white/95 backdrop-blur-md border-t border-[#161514]/10 shadow-2xl h-16 px-2 flex items-center justify-around print:hidden"
+          className="fixed bottom-0 inset-x-0 z-30 lg:hidden bg-white/95 backdrop-blur-md border-t border-[#161514]/10 shadow-2xl min-h-[64px] px-1.5 pt-1 pb-[max(env(safe-area-inset-bottom,0px),4px)] grid grid-cols-5 gap-1 items-center print:hidden"
           aria-label="شريط التنقل السريع للهاتف"
         >
           {bottomNavItems.map((item) => {
@@ -266,14 +266,14 @@ export default function AdminLayout({
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex flex-col items-center justify-center gap-1 min-w-[64px] min-h-[44px] rounded-xl px-2 py-1 transition-all ${
+                className={`min-w-0 max-w-full flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-xl px-1 py-1 transition-all ${
                   item.active
                     ? "text-[#DA5004] font-bold"
                     : "text-[#161514]/55 hover:text-[#161514] font-medium"
                 }`}
               >
                 <div
-                  className={`p-1 rounded-xl transition ${
+                  className={`p-1 rounded-xl shrink-0 transition ${
                     item.active
                       ? "bg-[#F85B04]/10 text-[#F85B04]"
                       : "text-[#161514]/55"
@@ -281,7 +281,9 @@ export default function AdminLayout({
                 >
                   <Icon className="w-5 h-5" />
                 </div>
-                <span className="text-[10px] leading-tight">{item.label}</span>
+                <span className="min-w-0 max-w-full w-full truncate text-center text-[10px] leading-tight block">
+                  {item.label}
+                </span>
               </Link>
             );
           })}
