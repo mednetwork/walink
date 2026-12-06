@@ -1,4 +1,6 @@
+import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { getStoreSessionCookieName } from "@/lib/auth";
 import {
   INSTALLATION_FEE_MAD,
   computeMonthlySubscriptionFee,
@@ -9,6 +11,83 @@ import {
 
 export const BILLING_OVERRIDES_SETTING_KEY = "billing:merchant_overrides";
 
+const BILLING_LOCK_CACHE_TTL_MS = 5_000;
+let billingLockCache: { lockedIds: Set<string>; expiresAt: number } | null = null;
+
+export function invalidateBillingLockCache(): void {
+  billingLockCache = null;
+}
+
+export async function getBillingLockedMerchantIds(options?: {
+  bypassCache?: boolean;
+}): Promise<Set<string>> {
+  const now = Date.now();
+  if (
+    !options?.bypassCache &&
+    billingLockCache &&
+    billingLockCache.expiresAt > now
+  ) {
+    return billingLockCache.lockedIds;
+  }
+
+  const setting = await prisma.systemSetting.findUnique({
+    where: { key: BILLING_OVERRIDES_SETTING_KEY },
+    select: { value: true },
+  });
+  const overrides = parseBillingOverrides(setting?.value);
+  const lockedIds = new Set<string>();
+  for (const [merchantId, ov] of Object.entries(overrides)) {
+    if (ov?.isBillingLocked) {
+      lockedIds.add(merchantId);
+    }
+  }
+
+  billingLockCache = {
+    lockedIds,
+    expiresAt: now + BILLING_LOCK_CACHE_TTL_MS,
+  };
+  return lockedIds;
+}
+
+export async function isMerchantBillingLocked(
+  merchantId: string,
+  options?: { bypassCache?: boolean }
+): Promise<boolean> {
+  if (!merchantId) return false;
+  const lockedIds = await getBillingLockedMerchantIds(options);
+  return lockedIds.has(merchantId);
+}
+
+export function buildBillingLockedResponse(
+  slug: string,
+  lang: "ar" | "fr" | "es" = "ar"
+): NextResponse {
+  const message =
+    lang === "fr"
+      ? "Votre compte magasin est temporairement verrouillé. Veuillez régulariser votre situation."
+      : lang === "es"
+        ? "La cuenta de su comercio está bloqueada temporalmente. Por favor, regularice su situación."
+        : "تم قفل حساب المتجر مؤقتاً. المرجو تسوية وضعيتكم.";
+
+  const response = NextResponse.json(
+    {
+      error: message,
+      code: "BILLING_LOCKED",
+    },
+    { status: 403 }
+  );
+
+  response.cookies.set(getStoreSessionCookieName(slug), "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 0,
+  });
+
+  return response;
+}
+
 export interface CalendarYmd {
   year: number;
   month: number; // 1..12
@@ -18,6 +97,8 @@ export interface CalendarYmd {
 export interface MerchantBillingOverride {
   isFree?: boolean;
   freeSince?: string | null;
+  isBillingLocked?: boolean;
+  lockedAt?: string | null;
   billingAnchorDate?: string | null; // YYYY-MM-DD
   skipCyclesBefore?: string | null; // YYYY-MM-DD
   nextCyclePlan?: NormalizedMerchantPlan | null;
@@ -85,6 +166,8 @@ export interface MerchantBillingProfileDto {
   currentMonthlyFee: number;
   isFree: boolean;
   freeSince: string | null;
+  isBillingLocked: boolean;
+  lockedAt: string | null;
   nextCyclePlan: NormalizedMerchantPlan | null;
   nextCycleBranches: number | null;
   nextCycleEffectiveCycle: number | null;
@@ -106,6 +189,7 @@ export interface BillingOverviewSummaryDto {
   paidInvoicesCount: number;
   totalPaidAmount: number;
   merchantsWithUnpaidCount: number;
+  lockedMerchantsCount: number;
 }
 
 export interface BillingOverviewDto {
@@ -489,10 +573,15 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
   let paidInvoicesCount = 0;
   let totalPaidAmount = 0;
   let merchantsWithUnpaidCount = 0;
+  let lockedMerchantsCount = 0;
 
   for (const m of merchants) {
     const ov = overrides[m.id] || {};
     const isFree = Boolean(ov.isFree);
+    const isBillingLocked = Boolean(ov.isBillingLocked);
+    if (isBillingLocked) {
+      lockedMerchantsCount += 1;
+    }
     const createdYmd = toCasablancaYmd(m.createdAt);
     const anchorYmd = parseIsoYmd(ov.billingAnchorDate) || createdYmd;
 
@@ -676,6 +765,8 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
       currentMonthlyFee,
       isFree,
       freeSince: ov.freeSince ?? null,
+      isBillingLocked,
+      lockedAt: ov.lockedAt ?? null,
       nextCyclePlan,
       nextCycleBranches,
       nextCycleEffectiveCycle: ov.nextCycleEffectiveCycle ?? null,
@@ -709,6 +800,7 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
       paidInvoicesCount,
       totalPaidAmount: Number(totalPaidAmount.toFixed(2)),
       merchantsWithUnpaidCount,
+      lockedMerchantsCount,
     },
   };
 }

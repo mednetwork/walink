@@ -15,6 +15,7 @@ import { Locale } from "@/lib/i18n/translations";
 import { isPhysicalCounterVisit } from "@/lib/metrics";
 import { formatBillingMonth, hasRadarAndReviewsFeature } from "@/lib/pricing";
 import { formatCashbackBalance } from "@/lib/cashback";
+import { isMerchantBillingLocked } from "@/lib/billing";
 
 export type SelfStampErrorCode =
   | "RATE_LIMITED"
@@ -316,6 +317,18 @@ export async function executeCustomerSelfStamp(
   params: ExecuteSelfStampParams
 ): Promise<ExecuteSelfStampResult> {
   const { merchant, clientIp, rawCode, lang, target, staffLabel } = params;
+
+  if (await isMerchantBillingLocked(merchant.id)) {
+    throw new SelfStampBusinessError(
+      "VALIDATION_ERROR",
+      403,
+      lang === "fr"
+        ? "Le service est temporairement suspendu chez ce commerce."
+        : lang === "es"
+          ? "El servicio está temporalmente suspendido en este comercio."
+          : "الخدمة متوقفة مؤقتاً لدى المتجر."
+    );
+  }
 
   if (!merchant.selfStampDailySalt) {
     throw new SelfStampBusinessError(

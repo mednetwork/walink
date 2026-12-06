@@ -5,6 +5,7 @@ import {
   BILLING_OVERRIDES_SETTING_KEY,
   buildBillingOverview,
   formatIsoYmd,
+  invalidateBillingLockCache,
   parseBillingOverrides,
   toCasablancaYmd,
   type MerchantBillingOverride,
@@ -33,12 +34,14 @@ export async function GET(req: NextRequest) {
 interface BillingPatchPayload {
   action?:
     | "TOGGLE_FREE"
+    | "TOGGLE_LOCK"
     | "UPDATE_NEXT_PLAN"
     | "UPDATE_INVOICE_STATUS"
     | "TOGGLE_INSTALLATION";
   merchantId?: string;
   invoiceId?: string;
   isFree?: boolean;
+  isBillingLocked?: boolean;
   nextCyclePlan?: string;
   nextCycleBranches?: number;
   effectiveCycle?: number;
@@ -125,6 +128,62 @@ export async function PATCH(req: NextRequest) {
         message: nextIsFree
           ? "تم تفعيل الوضع المجاني للمتجر بنجاح"
           : "تم إعادة تفعيل الفوترة للمتجر ابتداءً من اليوم",
+        ...overview,
+      });
+    }
+
+    if (action === "TOGGLE_LOCK") {
+      if (!body.merchantId) {
+        return NextResponse.json({ error: "معرف المتجر مطلوب" }, { status: 400 });
+      }
+      const merchantId = body.merchantId;
+      const nextLocked = Boolean(body.isBillingLocked);
+
+      const merchantExists = await prisma.merchant.findUnique({
+        where: { id: merchantId },
+        select: { id: true },
+      });
+      if (!merchantExists) {
+        return NextResponse.json({ error: "المتجر غير موجود" }, { status: 404 });
+      }
+
+      await prisma.$transaction(async (tx) => {
+        await tx.systemSetting.upsert({
+          where: { key: BILLING_OVERRIDES_SETTING_KEY },
+          create: { key: BILLING_OVERRIDES_SETTING_KEY, value: "{}" },
+          update: {},
+        });
+
+        await tx.$queryRaw`SELECT \`key\` FROM \`SystemSetting\` WHERE \`key\` = ${BILLING_OVERRIDES_SETTING_KEY} FOR UPDATE`;
+
+        const setting = await tx.systemSetting.findUnique({
+          where: { key: BILLING_OVERRIDES_SETTING_KEY },
+          select: { value: true },
+        });
+
+        const overrides = parseBillingOverrides(setting?.value);
+        const current: MerchantBillingOverride = overrides[merchantId] || {};
+
+        overrides[merchantId] = {
+          ...current,
+          isBillingLocked: nextLocked,
+          lockedAt: nextLocked ? new Date().toISOString() : null,
+        };
+
+        await tx.systemSetting.update({
+          where: { key: BILLING_OVERRIDES_SETTING_KEY },
+          data: { value: JSON.stringify(overrides) },
+        });
+      });
+
+      invalidateBillingLockCache();
+
+      const overview = await buildBillingOverview();
+      return NextResponse.json({
+        success: true,
+        message: nextLocked
+          ? "تم قفل المتجر وتسجيل خروج المالك وجميع الفروع فوراً"
+          : "تم فتح المتجر بنجاح ويمكن للمالك والفروع تسجيل الدخول الآن",
         ...overview,
       });
     }

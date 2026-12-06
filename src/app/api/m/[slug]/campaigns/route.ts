@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import {
+  buildBillingLockedResponse,
+  isMerchantBillingLocked,
+} from "@/lib/billing";
 import { dispatchBatchLockScreenPushes } from "@/lib/push-dispatcher";
 import { getStoreSessionFromCookies } from "@/lib/auth";
 import { formatBillingMonth } from "@/lib/pricing";
@@ -69,6 +73,10 @@ export async function POST(
         },
         { status: 404 }
       );
+    }
+
+    if (await isMerchantBillingLocked(merchant.id)) {
+      return buildBillingLockedResponse(slug, lang);
     }
 
     const now = new Date();

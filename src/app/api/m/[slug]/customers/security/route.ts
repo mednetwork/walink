@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import {
+  buildBillingLockedResponse,
+  isMerchantBillingLocked,
+} from "@/lib/billing";
 import { getStoreSessionFromCookies } from "@/lib/auth";
 
 export async function PATCH(
@@ -35,6 +39,10 @@ export async function PATCH(
         { error: "المتجر غير موجود" },
         { status: 404 }
       );
+    }
+
+    if (await isMerchantBillingLocked(merchant.id)) {
+      return buildBillingLockedResponse(slug);
     }
 
     const customer = await prisma.customer.findFirst({

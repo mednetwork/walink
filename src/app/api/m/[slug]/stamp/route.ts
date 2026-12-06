@@ -6,6 +6,10 @@ import { dispatchCustomerLockScreenPush } from "@/lib/push-dispatcher";
 import { getLocalizedRewardName } from "@/lib/i18n/rewards";
 import { Locale } from "@/lib/i18n/translations";
 import { getStoreSessionFromCookies } from "@/lib/auth";
+import {
+  buildBillingLockedResponse,
+  isMerchantBillingLocked,
+} from "@/lib/billing";
 import { isPhysicalCounterVisit } from "@/lib/metrics";
 import { formatBillingMonth, hasRadarAndReviewsFeature } from "@/lib/pricing";
 import {
@@ -310,6 +314,10 @@ export async function POST(
         { error: "المحل التجاري غير موجود أو غير نشط" },
         { status: 404 }
       );
+    }
+
+    if (await isMerchantBillingLocked(merchant.id)) {
+      return buildBillingLockedResponse(slug);
     }
 
     // Authoritative server rule: BRANCH_STAFF session cookie enforces assigned branchName

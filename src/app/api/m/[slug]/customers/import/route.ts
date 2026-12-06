@@ -3,6 +3,10 @@ import crypto from "node:crypto";
 import prisma from "@/lib/prisma";
 import { getStoreSessionFromCookies } from "@/lib/auth";
 import {
+  buildBillingLockedResponse,
+  isMerchantBillingLocked,
+} from "@/lib/billing";
+import {
   normalizeMoroccanPhone,
   isValidMoroccanPhone,
   chunkArray,
@@ -64,6 +68,10 @@ export async function POST(
         { error: "المتجر غير موجود" },
         { status: 404 }
       );
+    }
+
+    if (await isMerchantBillingLocked(merchant.id)) {
+      return buildBillingLockedResponse(slug);
     }
 
     // 1. Validate & deduplicate CSV rows in memory before touching the database

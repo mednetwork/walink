@@ -13,6 +13,7 @@ import {
   scopeMetricsToBranch,
 } from "@/lib/metrics";
 import { formatBillingMonth } from "@/lib/pricing";
+import { isMerchantBillingLocked } from "@/lib/billing";
 import {
   computeDailyStampCode,
   ensureMerchantDailySalt,
@@ -117,7 +118,10 @@ export default async function MerchantDashboardPage({ params }: MerchantPageProp
   const now = new Date();
 
   // Resolve store session from HttpOnly signed cookie (Zero PIN leakage in SSR)
-  const session = await getStoreSessionFromCookies(cookies(), slug);
+  const [session, isBillingLocked] = await Promise.all([
+    getStoreSessionFromCookies(cookies(), slug),
+    isMerchantBillingLocked(merchant.id, { bypassCache: true }),
+  ]);
   const effectiveBranches = resolveEffectiveBranches(merchant);
   const hasBranchPins = effectiveBranches.some((b) =>
     Boolean(b.pinCode && String(b.pinCode).trim())
@@ -128,6 +132,7 @@ export default async function MerchantDashboardPage({ params }: MerchantPageProp
   );
 
   const isSessionValid =
+    !isBillingLocked &&
     Boolean(session) &&
     (session?.role !== "BRANCH_STAFF" || Boolean(matchedBranch));
 
@@ -351,6 +356,7 @@ export default async function MerchantDashboardPage({ params }: MerchantPageProp
         branch: matchedBranch,
         staffName: isSessionValid ? session?.staffName || null : null,
       }}
+      initialBillingLocked={isBillingLocked}
       initialCustomers={serializedCustomers}
       initialTransactions={serializedTransactions}
       initialCampaigns={serializedCampaigns}

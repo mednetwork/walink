@@ -9,6 +9,7 @@ import {
 } from "@/lib/push-dispatcher";
 import { formatBillingMonth } from "@/lib/pricing";
 import { chunkArray } from "@/lib/utils";
+import { getBillingLockedMerchantIds } from "@/lib/billing";
 
 const BULK_INSERT_CHUNK_SIZE = 250;
 
@@ -67,12 +68,17 @@ async function handleCron(req: NextRequest) {
       whereClause.id = merchantId;
     }
 
-    const merchants = await prisma.merchant.findMany({
-      where: whereClause,
-      include: {
-        customers: true,
-      },
-    });
+    const [allMerchants, lockedMerchantIds] = await Promise.all([
+      prisma.merchant.findMany({
+        where: whereClause,
+        include: {
+          customers: true,
+        },
+      }),
+      getBillingLockedMerchantIds({ bypassCache: true }),
+    ]);
+
+    const merchants = allMerchants.filter((m) => !lockedMerchantIds.has(m.id));
 
     const executionLog: Array<{
       merchantName: string;

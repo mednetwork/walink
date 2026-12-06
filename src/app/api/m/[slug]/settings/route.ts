@@ -14,6 +14,10 @@ import {
   normalizeSocialUrl,
   normalizeWhatsAppUrl,
 } from "@/lib/social-links";
+import {
+  buildBillingLockedResponse,
+  isMerchantBillingLocked,
+} from "@/lib/billing";
 
 export async function PATCH(
   req: NextRequest,
@@ -43,6 +47,14 @@ export async function PATCH(
         },
         { status: 403 }
       );
+    }
+
+    const lockLookup = await prisma.merchant.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+    if (lockLookup && (await isMerchantBillingLocked(lockLookup.id))) {
+      return buildBillingLockedResponse(slug, lang);
     }
 
     const allowedSettings = [

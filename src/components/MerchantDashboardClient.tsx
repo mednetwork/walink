@@ -64,6 +64,8 @@ import {
   BarChart3,
   Menu,
   UserPlus,
+  MessageCircle,
+  RefreshCw,
 } from "lucide-react";
 import { soundEngine } from "@/lib/sound";
 import type { MonthlyAnalyticsResponse } from "@/app/api/m/[slug]/analytics/monthly/route";
@@ -302,6 +304,7 @@ interface MerchantDashboardClientProps {
     }>;
   };
   initialAuthSession?: InitialAuthSession;
+  initialBillingLocked?: boolean;
   initialCustomers: CustomerData[];
   initialTransactions: TransactionData[];
   initialCampaigns: CampaignData[];
@@ -323,6 +326,7 @@ interface MerchantDashboardClientProps {
 export default function MerchantDashboardClient({
   initialMerchant,
   initialAuthSession,
+  initialBillingLocked = false,
   initialCustomers,
   initialTransactions,
   initialCampaigns,
@@ -330,9 +334,14 @@ export default function MerchantDashboardClient({
 }: MerchantDashboardClientProps) {
   const { locale, dir, t, isRTL, setLocale } = useI18n();
 
+  // Billing Lock State (Super Admin Lock Store -> instant sign-out for owner & all branches)
+  const [isBillingLocked, setIsBillingLocked] = useState<boolean>(
+    Boolean(initialBillingLocked)
+  );
+
   // PIN Gate State (Server-verified HttpOnly session)
   const [isUnlocked, setIsUnlocked] = useState(
-    Boolean(initialAuthSession?.authenticated)
+    !initialBillingLocked && Boolean(initialAuthSession?.authenticated)
   );
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState(false);
@@ -442,7 +451,7 @@ export default function MerchantDashboardClient({
         // ignore
       }
     }
-    if (!isUnlocked) return;
+    if (!isUnlocked || isBillingLocked) return;
 
     let isMounted = true;
     const controller = new AbortController();
@@ -455,6 +464,30 @@ export default function MerchantDashboardClient({
           signal: controller.signal,
           cache: "no-store",
         });
+
+        if (res.status === 403) {
+          const errData = (await res.json().catch(() => ({}))) as { code?: string };
+          if (errData?.code === "BILLING_LOCKED" && isMounted) {
+            setIsBillingLocked(true);
+            setIsUnlocked(false);
+            setPinInput("");
+            setIsScannerOpen(false);
+            setIsStandOpen(false);
+            setIsCreditsOpen(false);
+            setIsMenuDrawerOpen(false);
+            setIsAddCustomerOpen(false);
+            customersRef.current = [];
+            setCustomers([]);
+            setTransactions([]);
+            setCampaigns([]);
+            setMerchant((prev) => ({
+              ...prev,
+              todayDailyCode: null,
+              weekDailyCodes: [],
+            }));
+          }
+          return;
+        }
 
         if (!res.ok) return;
         const data = await res.json();
@@ -634,7 +667,7 @@ export default function MerchantDashboardClient({
       controller.abort();
       clearInterval(interval);
     };
-  }, [merchant.slug, locale, isUnlocked]);
+  }, [merchant.slug, locale, isUnlocked, isBillingLocked]);
 
   // Handler for Manual Customer Creation (Phase 58)
   const handleAddCustomerSubmit = async (e: React.FormEvent) => {
@@ -1835,11 +1868,19 @@ export default function MerchantDashboardClient({
       const data = (await res.json()) as {
         ok?: boolean;
         error?: string;
+        code?: string;
         role?: MerchantAuthRole;
         branch?: BranchItem | null;
         staffName?: string | null;
         branches?: BranchItem[];
       };
+
+      if (res.status === 403 && data.code === "BILLING_LOCKED") {
+        setIsBillingLocked(true);
+        setIsUnlocked(false);
+        setPinInput("");
+        return;
+      }
 
       if (!res.ok || !data.ok || !data.role) {
         setPinError(true);
@@ -2458,6 +2499,104 @@ export default function MerchantDashboardClient({
 
   const costCredits = Math.max(1, audienceTargetCount);
   const remainingCredits = merchant.credits - costCredits;
+
+  // Billing Locked Screen (Owner & All Branches Signed Out until Invoice Settled)
+  if (isBillingLocked) {
+    const lockTitle =
+      locale === "fr"
+        ? "Compte temporairement verrouillé"
+        : locale === "es"
+          ? "Comercio bloqueado temporalmente"
+          : "المتجر مقفل مؤقتاً";
+    const lockPrimaryMsg =
+      locale === "fr"
+        ? "Veuillez régulariser votre situation."
+        : locale === "es"
+          ? "Por favor, regularice su situación."
+          : "المرجو تسوية وضعيتكم";
+    const lockSubMsg =
+      locale === "fr"
+        ? "L'accès au tableau de bord et à toutes les succursales est suspendu jusqu'au règlement de votre abonnement. Vos données et celles de vos clients restent en sécurité."
+        : locale === "es"
+          ? "El acceso al panel y a todas las sucursales está suspendido hasta regularizar la suscripción. Tus datos y los de tus clientes permanecen seguros."
+          : "تم إيقاف الدخول إلى لوحة المتجر وجميع الفروع مؤقتاً إلى حين تسوية الفاتورة المستحقة. جميع بياناتكم وبطاقات زبائنكم محفوظة بأمان.";
+    const waText = encodeURIComponent(
+      locale === "fr"
+        ? `Bonjour équipe Walink, je souhaite régulariser la situation de mon commerce (${merchant.name} - ${merchant.slug}).`
+        : locale === "es"
+          ? `Hola equipo de Walink, deseo regularizar la situación de mi comercio (${merchant.name} - ${merchant.slug}).`
+          : `مرحباً فريق Walink، أرغب في تسوية وضعية متجري (${merchant.name} - ${merchant.slug}) لإعادة فتح الحساب.`
+    );
+
+    return (
+      <div
+        dir={dir}
+        className="min-h-screen bg-[#EFEAE4] flex flex-col items-center justify-center p-4 text-[#161514] relative font-apple-wallet font-apple-store"
+        style={{
+          paddingTop: isStandalone
+            ? "max(calc(env(safe-area-inset-top, 0px) + 16px), 34px)"
+            : "calc(env(safe-area-inset-top, 0px) + 16px)",
+        }}
+      >
+        {isStandalone && (
+          <div
+            aria-hidden="true"
+            className="fixed top-0 inset-x-0 bg-[#161514] z-20 pointer-events-none"
+            style={{ height: "max(env(safe-area-inset-top, 0px), 20px)" }}
+          />
+        )}
+        <div className="w-full max-w-sm bg-white p-7 rounded-3xl border border-rose-200 shadow-xl text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 mx-auto flex items-center justify-center shadow-sm">
+            <Lock className="w-8 h-8" />
+          </div>
+
+          <div className="space-y-1.5">
+            <p className="text-xs font-bold text-[#161514]/65">{merchant.name}</p>
+            <h1 className="text-xl font-extrabold text-[#161514]">{lockTitle}</h1>
+            <p className="text-base font-extrabold text-rose-700 pt-1">
+              {lockPrimaryMsg}
+            </p>
+            <p className="text-xs text-[#161514]/65 leading-relaxed pt-1">
+              {lockSubMsg}
+            </p>
+          </div>
+
+          <div className="space-y-2.5 pt-1">
+            <a
+              href={`https://wa.me/212661848790?text=${waText}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[44px] py-3 px-4 rounded-2xl bg-[#008069] hover:bg-[#006D59] text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>
+                {locale === "fr"
+                  ? "Contacter le support via WhatsApp"
+                  : locale === "es"
+                    ? "Contactar soporte por WhatsApp"
+                    : "التواصل مع الدعم عبر واتساب"}
+              </span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/15 text-[#161514] font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>
+                {locale === "fr"
+                  ? "Vérifier à nouveau"
+                  : locale === "es"
+                    ? "Comprobar de nuevo"
+                    : "إعادة التحقق"}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // PIN Gate Screen (Server-Verified HttpOnly Auth — Zero PIN Leakage)
   if (!isUnlocked) {

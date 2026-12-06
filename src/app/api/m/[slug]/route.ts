@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import {
+  buildBillingLockedResponse,
+  isMerchantBillingLocked,
+} from "@/lib/billing";
 import { getStoreSessionFromCookies } from "@/lib/auth";
 import {
   filterBranchesForSession,
@@ -69,6 +73,10 @@ export async function GET(
         { error: "المحل التجاري غير موجود" },
         { status: 404 }
       );
+    }
+
+    if (await isMerchantBillingLocked(merchant.id)) {
+      return buildBillingLockedResponse(slug);
     }
 
     const now = new Date();

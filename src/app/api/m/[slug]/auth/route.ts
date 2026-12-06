@@ -13,6 +13,10 @@ import {
   parseStaffMembers,
   resolveEffectiveBranches,
 } from "@/lib/branches";
+import {
+  buildBillingLockedResponse,
+  isMerchantBillingLocked,
+} from "@/lib/billing";
 
 function getClientIp(req: NextRequest): string {
   const forwarded = req.headers.get("x-forwarded-for");
@@ -91,6 +95,10 @@ export async function POST(
         { error: "المتجر غير متاح" },
         { status: 404 }
       );
+    }
+
+    if (await isMerchantBillingLocked(merchant.id, { bypassCache: true })) {
+      return buildBillingLockedResponse(merchant.slug, lang);
     }
 
     const effectiveBranches = resolveEffectiveBranches(merchant);

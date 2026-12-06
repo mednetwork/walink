@@ -24,6 +24,9 @@ import {
   AlertCircle,
   Check,
   Store,
+  Lock,
+  Unlock,
+  X,
 } from "lucide-react";
 import type {
   BillingInvoiceDto,
@@ -64,7 +67,8 @@ export default function AdminBillingClient({
 }: AdminBillingClientProps) {
   const [overview, setOverview] = useState<BillingOverviewDto>(initialOverview);
   const [searchTerm, setSearchTerm] = useState<string>("");
-  const [listFilter, setListFilter] = useState<"ALL" | "UNPAID" | "FREE" | "CLEAR">("ALL");
+  const [listFilter, setListFilter] = useState<"ALL" | "UNPAID" | "LOCKED" | "FREE" | "CLEAR">("ALL");
+  const [lockConfirmMerchant, setLockConfirmMerchant] = useState<MerchantBillingProfileDto | null>(null);
   const [selectedMerchantId, setSelectedMerchantId] = useState<string>(
     initialOverview.merchants[0]?.merchantId || ""
   );
@@ -87,8 +91,9 @@ export default function AdminBillingClient({
   const filteredMerchants = useMemo(() => {
     return overview.merchants.filter((m) => {
       if (listFilter === "UNPAID" && (m.isFree || m.unpaidCount === 0)) return false;
+      if (listFilter === "LOCKED" && !m.isBillingLocked) return false;
       if (listFilter === "FREE" && !m.isFree) return false;
-      if (listFilter === "CLEAR" && (m.isFree || m.unpaidCount > 0)) return false;
+      if (listFilter === "CLEAR" && (m.isFree || m.unpaidCount > 0 || m.isBillingLocked)) return false;
 
       if (searchTerm.trim()) {
         const q = searchTerm.trim().toLowerCase();
@@ -195,6 +200,21 @@ export default function AdminBillingClient({
         isFree: !merchant.isFree,
       },
       `free:${merchant.merchantId}`
+    );
+  };
+
+  const handleToggleLock = async (
+    merchant: MerchantBillingProfileDto,
+    nextLocked: boolean
+  ) => {
+    setLockConfirmMerchant(null);
+    await runBillingPatch(
+      {
+        action: "TOGGLE_LOCK",
+        merchantId: merchant.merchantId,
+        isBillingLocked: nextLocked,
+      },
+      `lock:${merchant.merchantId}`
     );
   };
 
@@ -306,6 +326,12 @@ export default function AdminBillingClient({
             <h2 className="text-lg font-extrabold text-[#161514] truncate">
               {merchant.name}
             </h2>
+            {merchant.isBillingLocked && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                <Lock className="w-3 h-3" />
+                مقفل
+              </span>
+            )}
             {merchant.isFree ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-violet-100 text-violet-800 border border-violet-200">
                 <Gift className="w-3 h-3" />
@@ -329,6 +355,32 @@ export default function AdminBillingClient({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            type="button"
+            disabled={busyKey === `lock:${merchant.merchantId}`}
+            onClick={() => {
+              if (merchant.isBillingLocked) {
+                handleToggleLock(merchant, false);
+              } else {
+                setLockConfirmMerchant(merchant);
+              }
+            }}
+            className={`min-h-[44px] px-4 py-2 rounded-2xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+              merchant.isBillingLocked
+                ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                : "bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200"
+            }`}
+          >
+            {busyKey === `lock:${merchant.merchantId}` ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : merchant.isBillingLocked ? (
+              <Unlock className="w-4 h-4" />
+            ) : (
+              <Lock className="w-4 h-4" />
+            )}
+            <span>{merchant.isBillingLocked ? "فتح المتجر" : "قفل المتجر"}</span>
+          </button>
+
           <button
             type="button"
             disabled={busyKey === `free:${merchant.merchantId}`}
@@ -356,6 +408,36 @@ export default function AdminBillingClient({
           </Link>
         </div>
       </div>
+
+      {/* Locked Store Prominent Banner with 1-Click Unlock */}
+      {merchant.isBillingLocked && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-rose-900">
+            <Lock className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold">
+                هذا المتجر مقفل حالياً — تم تسجيل خروج المالك وجميع الفروع
+              </p>
+              <p className="text-rose-800">
+                تظهر للتاجر رسالة &quot;المرجو تسوية وضعيتكم&quot; ويُمنع تسجيل الدخول حتى يتم فتح المتجر.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={busyKey === `lock:${merchant.merchantId}`}
+            onClick={() => handleToggleLock(merchant, false)}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            {busyKey === `lock:${merchant.merchantId}` ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Unlock className="w-4 h-4" />
+            )}
+            <span>فتح المتجر الآن</span>
+          </button>
+        </div>
+      )}
 
       {/* Active Monthly Anniversary Cycle Progress */}
       {merchant.isFree ? (
@@ -977,11 +1059,12 @@ export default function AdminBillingClient({
               />
             </div>
 
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-5 gap-1">
               {(
                 [
                   { id: "ALL" as const, label: "الكل" },
-                  { id: "UNPAID" as const, label: "عليه فواتير" },
+                  { id: "UNPAID" as const, label: "مستحق" },
+                  { id: "LOCKED" as const, label: `مقفل (${overview.summary.lockedMerchantsCount})` },
                   { id: "FREE" as const, label: "مجاني" },
                   { id: "CLEAR" as const, label: "خالص" },
                 ] as const
@@ -990,9 +1073,11 @@ export default function AdminBillingClient({
                   key={f.id}
                   type="button"
                   onClick={() => setListFilter(f.id)}
-                  className={`min-h-[38px] px-2 py-1.5 rounded-xl text-[11px] font-bold transition truncate cursor-pointer ${
+                  className={`min-h-[38px] px-1.5 py-1.5 rounded-xl text-[10px] font-bold transition truncate cursor-pointer ${
                     listFilter === f.id
-                      ? "bg-[#161514] text-white shadow-sm"
+                      ? f.id === "LOCKED"
+                        ? "bg-rose-600 text-white shadow-sm"
+                        : "bg-[#161514] text-white shadow-sm"
                       : "bg-[#EFEAE4] text-[#161514]/65 hover:text-[#161514]"
                   }`}
                 >
@@ -1030,6 +1115,12 @@ export default function AdminBillingClient({
                         <span className="text-sm font-bold text-[#161514] truncate">
                           {merchant.name}
                         </span>
+                        {merchant.isBillingLocked && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200 shrink-0">
+                            <Lock className="w-2.5 h-2.5" />
+                            مقفل
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 text-[11px] text-[#161514]/65 flex-wrap">
                         <span className="truncate max-w-[110px]">{merchant.city}</span>
@@ -1160,6 +1251,78 @@ export default function AdminBillingClient({
           )}
         </section>
       </div>
+      {/* Quick Confirmation Modal Before Locking a Store */}
+      {lockConfirmMerchant && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lock-merchant-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            aria-label="إغلاق"
+            onClick={() => setLockConfirmMerchant(null)}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm cursor-default"
+          />
+          <div className="relative z-10 w-full max-w-md bg-white rounded-3xl border border-rose-200 shadow-2xl p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="lock-merchant-modal-title"
+                    className="text-base font-bold text-[#161514]"
+                  >
+                    تأكيد قفل المتجر
+                  </h3>
+                  <p className="text-xs text-[#161514]/65 truncate">
+                    {lockConfirmMerchant.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="إغلاق"
+                onClick={() => setLockConfirmMerchant(null)}
+                className="min-h-[44px] min-w-[44px] -mt-1 -me-1 rounded-xl flex items-center justify-center text-[#161514]/65 hover:text-[#161514] hover:bg-[#EFEAE4] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 leading-relaxed space-y-1">
+              <p className="font-bold">
+                سيتم تسجيل خروج المالك وجميع الفروع فوراً ومنع تسجيل الدخول مجدداً.
+              </p>
+              <p className="text-rose-800">
+                ستظهر رسالة &quot;المرجو تسوية وضعيتكم&quot; مع بقاء جميع بيانات المتجر وبطاقات الزبائن محفوظة.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                disabled={busyKey === `lock:${lockConfirmMerchant.merchantId}`}
+                onClick={() => handleToggleLock(lockConfirmMerchant, true)}
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-50"
+              >
+                <Lock className="w-4 h-4" />
+                <span>تأكيد قفل المتجر</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLockConfirmMerchant(null)}
+                className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-[#EFEAE4] hover:bg-[#E5DFD7] border border-[#161514]/15 text-[#161514] font-semibold text-xs cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import {
+  buildBillingLockedResponse,
+  isMerchantBillingLocked,
+} from "@/lib/billing";
 import { getStoreSessionFromCookies } from "@/lib/auth";
 import { resolveEffectiveBranches } from "@/lib/branches";
 import { isPhysicalCounterVisit, isRewardRedemptionTx } from "@/lib/metrics";
@@ -91,6 +95,10 @@ export async function GET(
         { error: "المتجر غير موجود" },
         { status: 404 }
       );
+    }
+
+    if (await isMerchantBillingLocked(merchant.id)) {
+      return buildBillingLockedResponse(slug);
     }
 
     // 1. Resolve Configured Branches & Default Main Branch

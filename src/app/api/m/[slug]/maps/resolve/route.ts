@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import prisma from "@/lib/prisma";
 import { getStoreSessionFromCookies } from "@/lib/auth";
 import { resolveGoogleMapsInput } from "@/lib/google-maps-resolver";
+import {
+  buildBillingLockedResponse,
+  isMerchantBillingLocked,
+} from "@/lib/billing";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +32,14 @@ export async function POST(
         },
         { status: 403 }
       );
+    }
+
+    const lockLookup = await prisma.merchant.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+    if (lockLookup && (await isMerchantBillingLocked(lockLookup.id))) {
+      return buildBillingLockedResponse(slug);
     }
 
     const body = (await req.json().catch(() => ({}))) as {
