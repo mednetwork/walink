@@ -355,3 +355,82 @@ export async function sendWebPushToCustomer(
     return false;
   }
 }
+
+export interface DirectWebPushPayload {
+  title: string;
+  body: string;
+  url: string;
+  tag?: string;
+}
+
+export interface DirectWebPushResult {
+  sent: boolean;
+  expired: boolean;
+}
+
+/**
+ * Sends a cryptographic Web Push notification directly to a validated subscription
+ * (used for Merchant Owner PWA invoice notifications) with full SSRF/DNS protection.
+ */
+export async function sendWebPushToSubscription(
+  rawSubscription: unknown,
+  input: DirectWebPushPayload
+): Promise<DirectWebPushResult> {
+  const subscription = parseAndValidatePushSubscription(rawSubscription);
+  if (!subscription) {
+    return { sent: false, expired: true };
+  }
+
+  try {
+    const endpointHost = new URL(subscription.endpoint).hostname;
+    if (!(await resolvesOnlyToPublicIps(endpointHost))) {
+      console.warn(
+        `[WebPush SSRF] Blocked merchant push target resolving to non-public IP: ${endpointHost}`
+      );
+      return { sent: false, expired: false };
+    }
+
+    const keys = await getVapidKeyPair();
+    webpush.setVapidDetails(keys.subject, keys.publicKey, keys.privateKey);
+
+    const payload = JSON.stringify({
+      title: input.title,
+      body: input.body,
+      icon: "/icon-192.png?v=2",
+      badge: "/badge-96.png?v=2",
+      url: input.url,
+      tag: input.tag || `walink-inv-${Date.now()}`,
+      renotify: true,
+    });
+
+    await webpush.sendNotification(subscription, payload, {
+      TTL: 86400,
+      urgency: "high",
+    });
+
+    return { sent: true, expired: false };
+  } catch (error: unknown) {
+    const statusCode =
+      error &&
+      typeof error === "object" &&
+      "statusCode" in error &&
+      typeof (error as { statusCode?: unknown }).statusCode === "number"
+        ? (error as { statusCode: number }).statusCode
+        : null;
+
+    const expired =
+      statusCode === 401 ||
+      statusCode === 403 ||
+      statusCode === 404 ||
+      statusCode === 410;
+
+    if (!expired) {
+      console.warn(
+        `[WebPush Merchant] Delivery warning (status=${statusCode ?? "unknown"}):`,
+        error
+      );
+    }
+
+    return { sent: false, expired };
+  }
+}

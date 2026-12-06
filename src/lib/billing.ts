@@ -8,8 +8,230 @@ import {
   normalizeMerchantPlan,
   type NormalizedMerchantPlan,
 } from "@/lib/pricing";
+import {
+  sendWebPushToSubscription,
+  type ValidWebPushSubscription,
+} from "@/lib/web-push";
+import { runWithBoundedConcurrency } from "@/lib/utils";
 
 export const BILLING_OVERRIDES_SETTING_KEY = "billing:merchant_overrides";
+export const BILLING_PUSH_SUBS_SETTING_KEY = "billing:merchant_push_subs";
+
+const MAX_PUSH_SUBS_PER_MERCHANT = 5;
+
+export interface StoredMerchantPushSub {
+  subscription: ValidWebPushSubscription;
+  locale: "ar" | "fr" | "es";
+  updatedAt: string;
+}
+
+type MerchantPushSubsMap = Record<string, StoredMerchantPushSub[]>;
+
+function parseMerchantPushSubsMap(raw?: string | null): MerchantPushSubsMap {
+  if (!raw || typeof raw !== "string") return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as MerchantPushSubsMap;
+  } catch {
+    return {};
+  }
+}
+
+export async function upsertMerchantPushSubscription(
+  merchantId: string,
+  subscription: ValidWebPushSubscription,
+  locale: "ar" | "fr" | "es" = "ar"
+): Promise<number> {
+  return prisma.$transaction(async (tx) => {
+    await tx.systemSetting.upsert({
+      where: { key: BILLING_PUSH_SUBS_SETTING_KEY },
+      create: { key: BILLING_PUSH_SUBS_SETTING_KEY, value: "{}" },
+      update: {},
+    });
+
+    await tx.$queryRaw`SELECT \`key\` FROM \`SystemSetting\` WHERE \`key\` = ${BILLING_PUSH_SUBS_SETTING_KEY} FOR UPDATE`;
+
+    const setting = await tx.systemSetting.findUnique({
+      where: { key: BILLING_PUSH_SUBS_SETTING_KEY },
+      select: { value: true },
+    });
+
+    const map = parseMerchantPushSubsMap(setting?.value);
+    const existing = Array.isArray(map[merchantId]) ? map[merchantId] : [];
+    const filtered = existing.filter(
+      (item) => item?.subscription?.endpoint !== subscription.endpoint
+    );
+    const nextList: StoredMerchantPushSub[] = [
+      {
+        subscription,
+        locale,
+        updatedAt: new Date().toISOString(),
+      },
+      ...filtered,
+    ].slice(0, MAX_PUSH_SUBS_PER_MERCHANT);
+
+    map[merchantId] = nextList;
+
+    await tx.systemSetting.update({
+      where: { key: BILLING_PUSH_SUBS_SETTING_KEY },
+      data: { value: JSON.stringify(map) },
+    });
+
+    return nextList.length;
+  });
+}
+
+export async function hasMerchantPushSubscription(
+  merchantId: string
+): Promise<boolean> {
+  const setting = await prisma.systemSetting.findUnique({
+    where: { key: BILLING_PUSH_SUBS_SETTING_KEY },
+    select: { value: true },
+  });
+  const map = parseMerchantPushSubsMap(setting?.value);
+  const subs = map[merchantId];
+  return Array.isArray(subs) && subs.length > 0;
+}
+
+interface NewlyCreatedInvoicePushInfo {
+  merchantId: string;
+  merchantSlug: string;
+  merchantName: string;
+  invoiceNumber: string;
+  periodStartLabel: string;
+  periodEndLabel: string;
+  totalAmount: number;
+}
+
+async function pruneExpiredMerchantPushEndpoints(
+  expiredByMerchant: Map<string, Set<string>>
+): Promise<void> {
+  if (expiredByMerchant.size === 0) return;
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT \`key\` FROM \`SystemSetting\` WHERE \`key\` = ${BILLING_PUSH_SUBS_SETTING_KEY} FOR UPDATE`;
+      const setting = await tx.systemSetting.findUnique({
+        where: { key: BILLING_PUSH_SUBS_SETTING_KEY },
+        select: { value: true },
+      });
+      if (!setting) return;
+      const map = parseMerchantPushSubsMap(setting.value);
+      let mutated = false;
+
+      expiredByMerchant.forEach((deadEndpoints, merchantId) => {
+        const list = map[merchantId];
+        if (!Array.isArray(list)) return;
+        const kept = list.filter(
+          (item) => !deadEndpoints.has(item?.subscription?.endpoint || "")
+        );
+        if (kept.length !== list.length) {
+          mutated = true;
+          if (kept.length === 0) {
+            delete map[merchantId];
+          } else {
+            map[merchantId] = kept;
+          }
+        }
+      });
+
+      if (mutated) {
+        await tx.systemSetting.update({
+          where: { key: BILLING_PUSH_SUBS_SETTING_KEY },
+          data: { value: JSON.stringify(map) },
+        });
+      }
+    });
+  } catch (err) {
+    console.warn("[BillingPush] Failed to prune expired endpoints:", err);
+  }
+}
+
+async function dispatchNewInvoicePushNotifications(
+  createdInvoices: NewlyCreatedInvoicePushInfo[]
+): Promise<void> {
+  if (createdInvoices.length === 0) return;
+
+  try {
+    const setting = await prisma.systemSetting.findUnique({
+      where: { key: BILLING_PUSH_SUBS_SETTING_KEY },
+      select: { value: true },
+    });
+    const map = parseMerchantPushSubsMap(setting?.value);
+
+    const tasks: Array<{
+      merchantId: string;
+      endpoint: string;
+      sub: ValidWebPushSubscription;
+      title: string;
+      body: string;
+      url: string;
+      tag: string;
+    }> = [];
+
+    for (const inv of createdInvoices) {
+      const subs = map[inv.merchantId];
+      if (!Array.isArray(subs) || subs.length === 0) continue;
+
+      const amountLabel = `${Number(inv.totalAmount).toFixed(2)} MAD`;
+      for (const entry of subs) {
+        if (!entry?.subscription?.endpoint) continue;
+        const loc = entry.locale || "ar";
+        const title =
+          loc === "fr"
+            ? `Facture Walink prête — ${inv.merchantName}`
+            : loc === "es"
+              ? `Factura Walink lista — ${inv.merchantName}`
+              : `فاتورتك الشهرية جاهزة — ${inv.merchantName}`;
+        const body =
+          loc === "fr"
+            ? `Votre facture N° ${inv.invoiceNumber} (${inv.periodStartLabel} → ${inv.periodEndLabel}) d'un montant de ${amountLabel} est disponible.`
+            : loc === "es"
+              ? `Tu factura N° ${inv.invoiceNumber} (${inv.periodStartLabel} → ${inv.periodEndLabel}) por ${amountLabel} ya está disponible.`
+              : `فاتورة الفترة ${inv.periodStartLabel} → ${inv.periodEndLabel} بقيمة ${amountLabel} جاهزة الآن للعرض والتحميل.`;
+
+        tasks.push({
+          merchantId: inv.merchantId,
+          endpoint: entry.subscription.endpoint,
+          sub: entry.subscription,
+          title,
+          body,
+          url: `/m/${inv.merchantSlug}?tab=billing`,
+          tag: `walink-invoice-${inv.invoiceNumber}`,
+        });
+      }
+    }
+
+    if (tasks.length === 0) return;
+
+    const expiredByMerchant = new Map<string, Set<string>>();
+
+    await runWithBoundedConcurrency(tasks, 10, async (task) => {
+      const result = await sendWebPushToSubscription(task.sub, {
+        title: task.title,
+        body: task.body,
+        url: task.url,
+        tag: task.tag,
+      });
+      if (result.expired) {
+        let bucket = expiredByMerchant.get(task.merchantId);
+        if (!bucket) {
+          bucket = new Set<string>();
+          expiredByMerchant.set(task.merchantId, bucket);
+        }
+        bucket.add(task.endpoint);
+      }
+    });
+
+    if (expiredByMerchant.size > 0) {
+      await pruneExpiredMerchantPushEndpoints(expiredByMerchant);
+    }
+  } catch (err) {
+    console.warn("[BillingPush] Non-blocking invoice push error:", err);
+  }
+}
 
 const BILLING_LOCK_CACHE_TTL_MS = 5_000;
 let billingLockCache: { lockedIds: Set<string>; expiresAt: number } | null = null;
@@ -429,6 +651,8 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
     notes: string;
   }> = [];
 
+  const pushMetaByKey = new Map<string, NewlyCreatedInvoicePushInfo>();
+
   for (const m of merchants) {
     const ov = overrides[m.id] || {};
     if (ov.isFree) {
@@ -540,15 +764,30 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
         paidAt: null,
         notes: JSON.stringify(metaNote),
       });
+
+      pushMetaByKey.set(`${m.id}:${cycleKey}`, {
+        merchantId: m.id,
+        merchantSlug: m.slug,
+        merchantName: m.name,
+        invoiceNumber,
+        periodStartLabel: formatFrDate(cycleStart),
+        periodEndLabel: formatFrDate(cycleEnd),
+        totalAmount,
+      });
     }
   }
 
   // Batch-insert any newly generated due invoices in ONE query
   if (invoicesToCreate.length > 0) {
-    await prisma.merchantInvoice.createMany({
+    const createdResult = await prisma.merchantInvoice.createMany({
       data: invoicesToCreate,
       skipDuplicates: true,
     });
+
+    if (createdResult.count > 0) {
+      const createdPushJobs = Array.from(pushMetaByKey.values());
+      void dispatchNewInvoicePushNotifications(createdPushJobs).catch(() => {});
+    }
 
     const refreshedInvoices = await prisma.merchantInvoice.findMany({
       orderBy: [{ createdAt: "desc" }],
@@ -802,5 +1041,394 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
       merchantsWithUnpaidCount,
       lockedMerchantsCount,
     },
+  };
+}
+
+/**
+ * Single-merchant scoped billing profile loader (strictly queries ONLY this merchantId,
+ * never scanning other stores) for the Merchant Owner's Billing tab (/api/m/[slug]/billing).
+ */
+export async function buildMerchantBillingProfile(
+  merchantId: string,
+  now: Date = new Date()
+): Promise<MerchantBillingProfileDto | null> {
+  const todayYmd = toCasablancaYmd(now);
+
+  const [merchant, existingInvoices, pointUsages, overridesSetting] =
+    await Promise.all([
+      prisma.merchant.findUnique({
+        where: { id: merchantId },
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          city: true,
+          phone: true,
+          plan: true,
+          maxBranches: true,
+          isActive: true,
+          createdAt: true,
+        },
+      }),
+      prisma.merchantInvoice.findMany({
+        where: { merchantId },
+        orderBy: [{ createdAt: "desc" }],
+      }),
+      prisma.pointUsage.findMany({
+        where: { merchantId },
+        select: {
+          points: true,
+          createdAt: true,
+        },
+      }),
+      prisma.systemSetting.findUnique({
+        where: { key: BILLING_OVERRIDES_SETTING_KEY },
+        select: { value: true },
+      }),
+    ]);
+
+  if (!merchant) return null;
+
+  const overrides = parseBillingOverrides(overridesSetting?.value);
+  const ov = overrides[merchant.id] || {};
+  const isFree = Boolean(ov.isFree);
+  const isBillingLocked = Boolean(ov.isBillingLocked);
+  const createdYmd = toCasablancaYmd(merchant.createdAt);
+  const anchorYmd = parseIsoYmd(ov.billingAnchorDate) || createdYmd;
+  const skipBeforeYmd = parseIsoYmd(ov.skipCyclesBefore);
+
+  const pointItems = pointUsages.map((p) => ({
+    points: p.points,
+    timeMs: p.createdAt.getTime(),
+  }));
+
+  const sumPointsInRange = (startMs: number, endMs: number): number => {
+    let total = 0;
+    for (const item of pointItems) {
+      if (item.timeMs >= startMs && item.timeMs < endMs) {
+        total += item.points;
+      }
+    }
+    return total;
+  };
+
+  let rawInvoices = existingInvoices;
+
+  if (!isFree) {
+    const existingMonthKeys = new Set(existingInvoices.map((inv) => inv.month));
+    const legacyCoveredYearMonths = new Set(
+      existingInvoices
+        .map((inv) => inv.month)
+        .filter((mk) => /^\d{4}-(0[1-9]|1[0-2])$/.test(mk))
+    );
+    const hasAnyPriorInstallation = existingInvoices.some(
+      (inv) => inv.installationFee > 0
+    );
+    const hasAnyLegacyInvoices = legacyCoveredYearMonths.size > 0;
+    let chargedInstallationInBatch = false;
+
+    const invoicesToCreate: Array<{
+      merchantId: string;
+      month: string;
+      planSnapshot: string;
+      branchesSnapshot: number;
+      subscriptionFee: number;
+      installationFee: number;
+      pointsUsed: number;
+      pointsFee: number;
+      totalAmount: number;
+      status: string;
+      paidAt: Date | null;
+      notes: string;
+    }> = [];
+    const createdPushInfos: NewlyCreatedInvoicePushInfo[] = [];
+
+    for (let cycleIdx = 1; cycleIdx <= 120; cycleIdx += 1) {
+      const cycleStart = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx - 1);
+      const cycleEnd = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx);
+
+      if (compareYmd(cycleEnd, todayYmd) > 0) {
+        break;
+      }
+      if (skipBeforeYmd && compareYmd(cycleEnd, skipBeforeYmd) <= 0) {
+        continue;
+      }
+
+      const cycleKey = `CYCLE-${String(cycleIdx).padStart(3, "0")}`;
+      if (existingMonthKeys.has(cycleKey)) {
+        continue;
+      }
+      if (
+        legacyCoveredYearMonths.has(formatYearMonth(cycleStart)) ||
+        legacyCoveredYearMonths.has(formatYearMonth(cycleEnd))
+      ) {
+        continue;
+      }
+
+      const useScheduledPlan =
+        Boolean(ov.nextCyclePlan) &&
+        typeof ov.nextCycleEffectiveCycle === "number" &&
+        cycleIdx >= ov.nextCycleEffectiveCycle;
+
+      const rawPlan = useScheduledPlan ? ov.nextCyclePlan : merchant.plan;
+      const rawBranches = useScheduledPlan
+        ? Math.max(1, Number(ov.nextCycleBranches) || 1)
+        : Math.max(1, merchant.maxBranches || 1);
+
+      const normalizedPlan = normalizeMerchantPlan(rawPlan, rawBranches);
+      const billableBranches =
+        normalizedPlan === "MULTI" ? Math.max(2, rawBranches) : 1;
+      const subscriptionFee = computeMonthlySubscriptionFee(
+        normalizedPlan,
+        billableBranches
+      );
+
+      const shouldChargeInstallation =
+        cycleIdx === 1 &&
+        !hasAnyPriorInstallation &&
+        !hasAnyLegacyInvoices &&
+        !chargedInstallationInBatch;
+
+      const installationFee = shouldChargeInstallation ? INSTALLATION_FEE_MAD : 0;
+      if (shouldChargeInstallation) {
+        chargedInstallationInBatch = true;
+      }
+
+      const startMs = ymdToUtcMidnight(cycleStart).getTime();
+      const endMs = ymdToUtcMidnight(cycleEnd).getTime();
+      const pointsUsed = sumPointsInRange(startMs, endMs);
+      const pointsFee = computePointsFee(pointsUsed);
+      const totalAmount = Number(
+        (subscriptionFee + installationFee + pointsFee).toFixed(2)
+      );
+
+      const invoiceNumber = buildInvoiceNumber(
+        merchant.slug,
+        cycleEnd,
+        String(cycleIdx).padStart(3, "0")
+      );
+
+      const metaNote: StoredInvoiceNoteMeta = {
+        periodStart: formatIsoYmd(cycleStart),
+        periodEnd: formatIsoYmd(cycleEnd),
+        cycleNumber: cycleIdx,
+        invoiceNumber,
+      };
+
+      invoicesToCreate.push({
+        merchantId: merchant.id,
+        month: cycleKey,
+        planSnapshot: normalizedPlan,
+        branchesSnapshot: billableBranches,
+        subscriptionFee,
+        installationFee,
+        pointsUsed,
+        pointsFee,
+        totalAmount,
+        status: "UNPAID",
+        paidAt: null,
+        notes: JSON.stringify(metaNote),
+      });
+
+      createdPushInfos.push({
+        merchantId: merchant.id,
+        merchantSlug: merchant.slug,
+        merchantName: merchant.name,
+        invoiceNumber,
+        periodStartLabel: formatFrDate(cycleStart),
+        periodEndLabel: formatFrDate(cycleEnd),
+        totalAmount,
+      });
+    }
+
+    if (invoicesToCreate.length > 0) {
+      const createdResult = await prisma.merchantInvoice.createMany({
+        data: invoicesToCreate,
+        skipDuplicates: true,
+      });
+      if (createdResult.count > 0) {
+        void dispatchNewInvoicePushNotifications(createdPushInfos).catch(() => {});
+      }
+      rawInvoices = await prisma.merchantInvoice.findMany({
+        where: { merchantId },
+        orderBy: [{ createdAt: "desc" }],
+      });
+    }
+  }
+
+  let activeCycleNumber = 1;
+  let activeStart = anchorYmd;
+  let activeEnd = addCalendarMonthsFromAnchor(anchorYmd, 1);
+
+  for (let cycleIdx = 1; cycleIdx <= 120; cycleIdx += 1) {
+    const cStart = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx - 1);
+    const cEnd = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx);
+    if (compareYmd(cEnd, todayYmd) > 0) {
+      activeCycleNumber = cycleIdx;
+      activeStart = cStart;
+      activeEnd = cEnd;
+      break;
+    }
+  }
+
+  const totalDays = Math.max(1, diffDaysYmd(activeStart, activeEnd));
+  const elapsedDays = Math.min(totalDays, diffDaysYmd(activeStart, todayYmd));
+  const remainingDays = Math.max(1, totalDays - elapsedDays);
+  const progressPercent = Math.min(
+    100,
+    Math.max(0, Math.round((elapsedDays / totalDays) * 100))
+  );
+
+  const safeBranches = Math.max(1, merchant.maxBranches || 1);
+  const currentPlan = normalizeMerchantPlan(merchant.plan, safeBranches);
+  const currentBranches = currentPlan === "MULTI" ? Math.max(2, safeBranches) : 1;
+  const currentMonthlyFee = isFree
+    ? 0
+    : computeMonthlySubscriptionFee(currentPlan, currentBranches);
+
+  const nextCyclePlan = ov.nextCyclePlan
+    ? normalizeMerchantPlan(ov.nextCyclePlan, ov.nextCycleBranches || 1)
+    : null;
+  const nextCycleBranches = nextCyclePlan
+    ? nextCyclePlan === "MULTI"
+      ? Math.max(2, Number(ov.nextCycleBranches) || 2)
+      : 1
+    : null;
+
+  const effectiveForActive =
+    Boolean(nextCyclePlan) &&
+    typeof ov.nextCycleEffectiveCycle === "number" &&
+    activeCycleNumber >= ov.nextCycleEffectiveCycle;
+
+  const projectedPlan =
+    effectiveForActive && nextCyclePlan ? nextCyclePlan : currentPlan;
+  const projectedBranches =
+    effectiveForActive && nextCycleBranches ? nextCycleBranches : currentBranches;
+
+  const activeCyclePointsUsed = sumPointsInRange(
+    ymdToUtcMidnight(activeStart).getTime(),
+    now.getTime() + 1000
+  );
+
+  const activeCycle: ActiveBillingCycleDto = {
+    cycleNumber: activeCycleNumber,
+    periodStart: formatIsoYmd(activeStart),
+    periodEnd: formatIsoYmd(activeEnd),
+    periodStartLabel: formatFrDate(activeStart),
+    periodEndLabel: formatFrDate(activeEnd),
+    totalDays,
+    elapsedDays,
+    remainingDays,
+    progressPercent,
+    pointsUsed: activeCyclePointsUsed,
+    estimatedPointsFee: isFree ? 0 : computePointsFee(activeCyclePointsUsed),
+    projectedSubscriptionFee: isFree
+      ? 0
+      : computeMonthlySubscriptionFee(projectedPlan, projectedBranches),
+    projectedPlan,
+    projectedBranches,
+  };
+
+  const mappedInvoices: BillingInvoiceDto[] = rawInvoices.map((inv) => {
+    const meta = parseInvoiceNoteMeta(inv.notes);
+    const isLegacyMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(inv.month);
+    const cycleMatch = inv.month.match(/^CYCLE-(\d+)$/);
+    const cycleNum =
+      meta.cycleNumber ?? (cycleMatch ? Number(cycleMatch[1]) : null);
+
+    let periodStartYmd = parseIsoYmd(meta.periodStart);
+    let periodEndYmd = parseIsoYmd(meta.periodEnd);
+
+    if (!periodStartYmd || !periodEndYmd) {
+      if (cycleNum && cycleNum >= 1) {
+        periodStartYmd = addCalendarMonthsFromAnchor(anchorYmd, cycleNum - 1);
+        periodEndYmd = addCalendarMonthsFromAnchor(anchorYmd, cycleNum);
+      } else if (isLegacyMonth) {
+        const [yStr, mStr] = inv.month.split("-");
+        const y = Number(yStr);
+        const mo = Number(mStr);
+        periodStartYmd = { year: y, month: mo, day: 1 };
+        periodEndYmd = { year: y, month: mo, day: daysInCalendarMonth(y, mo) };
+      } else {
+        periodStartYmd = createdYmd;
+        periodEndYmd = toCasablancaYmd(inv.createdAt);
+      }
+    }
+
+    const invoiceNumber =
+      meta.invoiceNumber ||
+      buildInvoiceNumber(
+        merchant.slug,
+        periodEndYmd,
+        cycleNum
+          ? String(cycleNum).padStart(3, "0")
+          : inv.month.replace(/[^0-9A-Z]/gi, "")
+      );
+
+    return {
+      id: inv.id,
+      merchantId: inv.merchantId,
+      monthKey: inv.month,
+      invoiceNumber,
+      cycleNumber: cycleNum,
+      periodStart: formatIsoYmd(periodStartYmd),
+      periodEnd: formatIsoYmd(periodEndYmd),
+      periodStartLabel: formatFrDate(periodStartYmd),
+      periodEndLabel: formatFrDate(periodEndYmd),
+      issuedAt: inv.createdAt.toISOString(),
+      issuedAtLabel: formatFrDate(periodEndYmd),
+      planSnapshot: normalizeMerchantPlan(inv.planSnapshot, inv.branchesSnapshot),
+      branchesSnapshot: Math.max(1, inv.branchesSnapshot || 1),
+      subscriptionFee: inv.subscriptionFee,
+      installationFee: inv.installationFee,
+      pointsUsed: inv.pointsUsed,
+      pointsFee: inv.pointsFee,
+      totalAmount: inv.totalAmount,
+      status: inv.status === "PAID" ? "PAID" : "UNPAID",
+      paidAt: inv.paidAt ? inv.paidAt.toISOString() : null,
+      paidAtLabel: inv.paidAt ? formatFrDate(toCasablancaYmd(inv.paidAt)) : null,
+      noteText: meta.note ?? null,
+      isLegacyMonth,
+    };
+  });
+
+  mappedInvoices.sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
+  const unpaidInvoices = mappedInvoices.filter((i) => i.status === "UNPAID");
+  const paidInvoices = mappedInvoices.filter((i) => i.status === "PAID");
+
+  const unpaidTotal = Number(
+    unpaidInvoices.reduce((acc, i) => acc + i.totalAmount, 0).toFixed(2)
+  );
+  const paidTotal = Number(
+    paidInvoices.reduce((acc, i) => acc + i.totalAmount, 0).toFixed(2)
+  );
+
+  return {
+    merchantId: merchant.id,
+    slug: merchant.slug,
+    name: merchant.name,
+    city: merchant.city,
+    phone: merchant.phone,
+    isActive: merchant.isActive,
+    createdAt: merchant.createdAt.toISOString(),
+    subscribedDateLabel: formatFrDate(createdYmd),
+    billingAnchorDate: formatIsoYmd(anchorYmd),
+    currentPlan,
+    currentBranches,
+    currentMonthlyFee,
+    isFree,
+    freeSince: ov.freeSince ?? null,
+    isBillingLocked,
+    lockedAt: ov.lockedAt ?? null,
+    nextCyclePlan,
+    nextCycleBranches,
+    nextCycleEffectiveCycle: ov.nextCycleEffectiveCycle ?? null,
+    activeCycle,
+    unpaidInvoices,
+    paidInvoices,
+    unpaidCount: isFree ? 0 : unpaidInvoices.length,
+    unpaidTotal: isFree ? 0 : unpaidTotal,
+    paidCount: paidInvoices.length,
+    paidTotal,
   };
 }

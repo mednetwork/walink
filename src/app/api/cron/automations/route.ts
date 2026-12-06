@@ -9,7 +9,10 @@ import {
 } from "@/lib/push-dispatcher";
 import { formatBillingMonth } from "@/lib/pricing";
 import { chunkArray } from "@/lib/utils";
-import { getBillingLockedMerchantIds } from "@/lib/billing";
+import {
+  buildBillingOverview,
+  getBillingLockedMerchantIds,
+} from "@/lib/billing";
 
 const BULK_INSERT_CHUNK_SIZE = 250;
 
@@ -271,10 +274,20 @@ async function handleCron(req: NextRequest) {
       await dispatchBatchLockScreenPushes(walletPushJobs, 10);
     }
 
+    // Isolated daily billing cycle generation + automatic merchant invoice push alerts
+    let billingSyncOk = false;
+    try {
+      await buildBillingOverview();
+      billingSyncOk = true;
+    } catch (billingErr) {
+      console.warn("[Cron] Non-blocking daily billing sync warning:", billingErr);
+    }
+
     return NextResponse.json({
       success: true,
       timestamp: new Date().toISOString(),
       merchantsProcessed: merchants.length,
+      billingSyncOk,
       stats: {
         winbacksSent: totalWinbacks,
         nearRewardsSent: totalNearRewards,

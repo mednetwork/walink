@@ -66,7 +66,9 @@ import {
   UserPlus,
   MessageCircle,
   RefreshCw,
+  Receipt,
 } from "lucide-react";
+import MerchantBillingTab from "@/components/MerchantBillingTab";
 import { soundEngine } from "@/lib/sound";
 import type { MonthlyAnalyticsResponse } from "@/app/api/m/[slug]/analytics/monthly/route";
 
@@ -363,7 +365,22 @@ export default function MerchantDashboardClient({
   const isRestrictedStaff = authRole !== "OWNER";
 
   // Active Tab
-  const [activeTab, setActiveTab] = useState<"home" | "customers" | "analytics" | "promo" | "settings">("home");
+  const [activeTab, setActiveTab] = useState<"home" | "customers" | "analytics" | "promo" | "billing" | "settings">("home");
+  const [unpaidBillingCount, setUnpaidBillingCount] = useState<number>(0);
+  const pendingBillingTabRef = useRef<boolean>(false);
+
+  // Capture ?tab=billing deep-link from invoice push notifications (OWNER only)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === "billing") {
+      if (isUnlocked && authRole === "OWNER") {
+        setActiveTab("billing");
+      } else {
+        pendingBillingTabRef.current = true;
+      }
+    }
+  }, [isUnlocked, authRole]);
 
   // Monthly Analytics State (Phase 54)
   const [monthlyAnalytics, setMonthlyAnalytics] = useState<MonthlyAnalyticsResponse | null>(null);
@@ -1974,7 +1991,13 @@ export default function MerchantDashboardClient({
         console.warn("Store post-auth hydration warning:", hydrateErr);
       }
 
-      setActiveTab("home");
+      if (pendingBillingTabRef.current && verifiedRole === "OWNER") {
+        pendingBillingTabRef.current = false;
+        setActiveTab("billing");
+      } else {
+        pendingBillingTabRef.current = false;
+        setActiveTab("home");
+      }
       setPinInput("");
       setIsUnlocked(true);
     } catch (err) {
@@ -4718,6 +4741,33 @@ export default function MerchantDashboardClient({
         )}
 
         {/* Tab 4: الإعدادات (Settings & Location) */}
+        {activeTab === "billing" && isOwner && (
+          <MerchantBillingTab
+            slug={merchant.slug}
+            locale={locale === "fr" || locale === "es" ? locale : "ar"}
+            onUnpaidCountChange={(count) => setUnpaidBillingCount(count)}
+            onBillingLocked={() => {
+              setIsBillingLocked(true);
+              setIsUnlocked(false);
+              setPinInput("");
+              setIsScannerOpen(false);
+              setIsStandOpen(false);
+              setIsCreditsOpen(false);
+              setIsMenuDrawerOpen(false);
+              setIsAddCustomerOpen(false);
+              customersRef.current = [];
+              setCustomers([]);
+              setTransactions([]);
+              setCampaigns([]);
+              setMerchant((prev) => ({
+                ...prev,
+                todayDailyCode: null,
+                weekDailyCodes: [],
+              }));
+            }}
+          />
+        )}
+
         {(activeTab === "settings" || (activeTab as string) === "auto") && (
           <div className="p-3.5 space-y-3.5 flex-1 animate-in fade-in duration-200">
             {/* Branch Staff Security Alert Banner */}
@@ -6370,6 +6420,17 @@ export default function MerchantDashboardClient({
                   { id: "customers" as const, label: t.demo.ownerClients, icon: Users, ownerOnly: false },
                   { id: "analytics" as const, label: t.demo.ownerAnalytics, icon: BarChart3, ownerOnly: false },
                   { id: "promo" as const, label: t.demo.ownerPromos, icon: Megaphone, ownerOnly: true },
+                  {
+                    id: "billing" as const,
+                    label:
+                      locale === "fr"
+                        ? "Factures & Abonnement"
+                        : locale === "es"
+                          ? "Facturas y Suscripción"
+                          : "الفواتير والاشتراك",
+                    icon: Receipt,
+                    ownerOnly: true,
+                  },
                   { id: "settings" as const, label: t.demo.ownerSettings, icon: Settings, ownerOnly: false },
                 ]
                   .filter((item) => !item.ownerOnly || isOwner)
@@ -6391,6 +6452,11 @@ export default function MerchantDashboardClient({
                       >
                         <Icon className={`w-4 h-4 ${isActive ? "text-[#DA5004]" : "text-[#161514]/65"}`} />
                         <span className="flex-1">{item.label}</span>
+                        {item.id === "billing" && isOwner && unpaidBillingCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-mono font-bold">
+                            {unpaidBillingCount}
+                          </span>
+                        )}
                         {item.id === "settings" && isOwner && hasUnsavedChanges && (
                           <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
                         )}

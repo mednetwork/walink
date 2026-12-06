@@ -84,15 +84,19 @@ self.addEventListener("notificationclick", (event) => {
           }
         }
 
-        // Prefer already-open /wallet or /pass/ window and navigate it to exact store card
+        const targetParsed = new URL(targetUrl);
+        const isMerchantTarget = targetParsed.pathname.startsWith("/m/");
+
+        // Prefer already-open matching window (/m/ for merchant PWA, /wallet or /pass/ for wallet)
         for (const client of clientList) {
           try {
             const clientParsed = new URL(client.url);
-            if (
-              clientParsed.origin === self.location.origin &&
-              (clientParsed.pathname.startsWith("/wallet") ||
-                clientParsed.pathname.startsWith("/pass/"))
-            ) {
+            const matchesScope = isMerchantTarget
+              ? clientParsed.pathname.startsWith("/m/")
+              : clientParsed.pathname.startsWith("/wallet") ||
+                clientParsed.pathname.startsWith("/pass/");
+
+            if (clientParsed.origin === self.location.origin && matchesScope) {
               if (client.url !== targetUrl && "navigate" in client) {
                 try {
                   await client.navigate(targetUrl);
