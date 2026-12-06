@@ -48,7 +48,7 @@ export default function CustomerSupportClient() {
       waCardBtn: "محادثة واتساب سريعة (+212 661 848 790)",
       emailCardTitle: "البريد الإلكتروني الرسمي",
       emailCardDesc: "للاستفسارات الرسمية، الشركات، الشراكات المؤسساتية وطلبات الدعم التقني.",
-      emailCardBtn: "mednetwork.ma@gmail.com",
+      emailCardBtn: "support@walink.ma",
       phoneCardTitle: "المكالمات وأوقات العمل",
       phoneCardDesc: "فريق الدعم متاح هاتفياً للإجابة على استفسارات التجار والمستهلكين.",
       phoneCardHours: "الإثنين - السبت: 09:00 ص - 07:00 م (توقيت المغرب)",
@@ -72,11 +72,11 @@ export default function CustomerSupportClient() {
       faqs: [
         {
           q: "كيف يستفيد المحل التجاري من منصة Walink؟",
-          a: "توفر Walink بطاقات ولاء ذكية تُحفظ في هواتف الزبائن (Apple Wallet, Google Wallet, وWebPass)، مما يتيح للتاجر إعادة الزبائن لمزيد من الزيارات، إرسال تنبيهات الرادار الجغرافي عند اقترابهم من المحل، وجمع تقييمات 5 نجوم في خرائط Google.",
+          a: "توفر Walink بطاقات ولاء ذكية تُحفظ في هواتف الزبائن عبر Apple Wallet و Google Wallet وتطبيق Walink Wallet (iOS و Android)، مما يتيح للتاجر إعادة الزبائن لمزيد من الزيارات، إرسال تنبيهات الرادار الجغرافي عند اقترابهم من المحل، وجمع تقييمات 5 نجوم في خرائط Google.",
         },
         {
-          q: "هل يحتاج زبائني إلى تحميل تطبيق خاص لحفظ البطاقة؟",
-          a: "لا! هذا هو سر نجاح Walink؛ البطاقة تُحفظ بنقرة واحدة داخل تطبيق المحفظة الموجود مسبقاً في هواتفهم (Apple Wallet على أجهزة آيفون أو Google Wallet على أجهزة أندرويد)، أو كبطاقة ويب ذكية على الشاشة الرئيسية بدون أي تعقيد.",
+          q: "كيف يحفظ الزبون بطاقة الوفاء على هاتفه؟",
+          a: "بكل مرونة وسهولة! يمكن للزبون إضافة البطاقة بنقرة واحدة مباشرة إلى Apple Wallet على آيفون أو Google Wallet على أندرويد، كما يمكنه استخدام تطبيق Walink Wallet الرسمي لجمع جميع بطاقاته ومتابعة أختامه ورصيده وإشعارات العروض في مكان واحد.",
         },
         {
           q: "كيف يتم إيصال ستاند الكاونتر الأكريليكي للمحل؟",
@@ -104,7 +104,7 @@ export default function CustomerSupportClient() {
       waCardBtn: "Discussion WhatsApp (+212 661 848 790)",
       emailCardTitle: "Email officiel",
       emailCardDesc: "Pour les demandes officielles, facturation, partenariats et support technique.",
-      emailCardBtn: "mednetwork.ma@gmail.com",
+      emailCardBtn: "support@walink.ma",
       phoneCardTitle: "Appels & Horaires d'ouverture",
       phoneCardDesc: "Notre équipe est joignable pour répondre aux commerçants et aux utilisateurs.",
       phoneCardHours: "Lundi - Samedi : 09h00 - 19h00 (Heure du Maroc)",
@@ -128,11 +128,11 @@ export default function CustomerSupportClient() {
       faqs: [
         {
           q: "Comment Walink booste la fréquentation de mon commerce ?",
-          a: "Walink installe votre carte de fidélité directement dans le smartphone de vos clients (Apple Wallet, Google Wallet et WebPass). Vous fidélisez vos clients, déclenchez des rappels radar quand ils passent à proximité et récoltez des avis 5 étoiles sur Google Maps.",
+          a: "Walink installe votre carte de fidélité directement dans le smartphone de vos clients (Apple Wallet, Google Wallet et l'application Walink Wallet). Vous fidélisez vos clients, déclenchez des rappels radar quand ils passent à proximité et récoltez des avis 5 étoiles sur Google Maps.",
         },
         {
-          q: "Mes clients doivent-ils télécharger une application ?",
-          a: "Non ! C'est la force de Walink. La carte s'ajoute en 1 clic dans l'application Wallet déjà présente sur iPhone ou Android, sans création de compte complexe.",
+          q: "Comment mes clients enregistrent-ils leur carte ?",
+          a: "En toute flexibilité ! La carte s'ajoute en 1 clic dans Apple Wallet sur iPhone ou Google Wallet sur Android, et les clients peuvent aussi utiliser l'application officielle Walink Wallet (iOS & Android) pour centraliser toutes leurs cartes, tampons et notifications d'offres.",
         },
         {
           q: "Comment est livré le présentoir de caisse en acrylique ?",
@@ -160,7 +160,7 @@ export default function CustomerSupportClient() {
       waCardBtn: "Chat WhatsApp (+212 661 848 790)",
       emailCardTitle: "Correo electrónico oficial",
       emailCardDesc: "Para consultas corporativas, facturación, acuerdos y soporte técnico.",
-      emailCardBtn: "mednetwork.ma@gmail.com",
+      emailCardBtn: "support@walink.ma",
       phoneCardTitle: "Llamadas y horarios",
       phoneCardDesc: "Nuestro equipo está disponible por teléfono para comerciantes y usuarios.",
       phoneCardHours: "Lunes - Sábado: 09:00 - 19:00 (Hora de Marruecos)",
@@ -184,11 +184,11 @@ export default function CustomerSupportClient() {
       faqs: [
         {
           q: "¿Cómo beneficia Walink a mi comercio?",
-          a: "Walink digitaliza tu programa de fidelización instalando la tarjeta en Apple Wallet y Google Wallet de tus clientes, aumentando sus visitas recurrentes y tus reseñas en Google Maps.",
+          a: "Walink digitaliza tu programa de fidelización instalando la tarjeta en Apple Wallet, Google Wallet y la aplicación Walink Wallet (iOS y Android) de tus clientes, aumentando sus visitas recurrentes y tus reseñas en Google Maps.",
         },
         {
-          q: "¿Los clientes necesitan descargar una app externa?",
-          a: "¡No! Se añade con 1 clic en la app Wallet nativa de su teléfono, sin fricciones ni registros engorrosos.",
+          q: "¿Cómo guardan los clientes su tarjeta en el móvil?",
+          a: "Con total flexibilidad: pueden añadirla en 1 clic a Apple Wallet o Google Wallet, o usar la aplicación oficial Walink Wallet (iOS y Android) para reunir todas sus tarjetas, sellos y avisos de ofertas en un solo lugar.",
         },
         {
           q: "¿Cómo se entrega el soporte de metacrilato para el mostrador?",
@@ -365,7 +365,7 @@ ${message.trim()}
                 <p className="text-xs text-[#161514]/65 leading-relaxed">{content.emailCardDesc}</p>
               </div>
               <a
-                href="mailto:mednetwork.ma@gmail.com"
+                href="mailto:support@walink.ma"
                 className="w-full min-h-[44px] py-3 px-4 rounded-xl bg-white border border-[#161514]/15 hover:bg-[#EFEAE4] text-[#161514] font-bold text-xs flex items-center justify-center gap-2 transition"
               >
                 <span>{content.emailCardBtn}</span>
@@ -508,12 +508,12 @@ ${message.trim()}
                 </div>
                 <div>
                   <h3 className="font-bold text-base text-white">بطاقات الولاء المعتمدة</h3>
-                  <p className="text-xs text-white/60">Apple Wallet & Google Wallet</p>
+                  <p className="text-xs text-white/60">Apple Wallet • Google Wallet • Walink App</p>
                 </div>
               </div>
 
               <p className="text-xs text-white/80 leading-relaxed">
-                بطاقات Walink متوافقة بالكامل مع بروتوكولات Apple PassKit و Google Wallet REST API ومعتمدة للعمل في الهواتف الذكية مع إشعارات الرادار الجغرافي (Geofencing) واستعادة الزبائن.
+                بطاقات Walink متوافقة بالكامل مع بروتوكولات Apple PassKit و Google Wallet REST API وتطبيق Walink Wallet (iOS و Android) مع إشعارات الرادار الجغرافي (Geofencing) واستعادة الزبائن.
               </p>
 
               <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-2 text-xs">

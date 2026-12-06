@@ -68,12 +68,13 @@ export default function PrivacyPolicyClient() {
         },
         {
           icon: Smartphone,
-          title: "4. التوافق مع Apple Wallet و Google Wallet",
-          text: "تتوافق بطاقات Walink الرقمية مع إرشادات الخصوصية والأمان الصارمة لكل من Apple Inc. و Google LLC:",
+          title: "4. تطبيق Walink Wallet والتوافق مع Apple Wallet و Google Wallet",
+          text: "يتوافق تطبيق Walink Wallet (على iOS و Android) وبطاقات Walink الرقمية مع إرشادات الخصوصية والأمان الصارمة لكل من Apple Inc. و Google LLC:",
           bullets: [
-            "تشفير شهادات التوقيع الرقمي (PassKit / JWT) لمنع تزوير البطاقات.",
-            "إشعارات الدفع (Push Notifications) تتعلق فقط بتحديثات البطاقة (إضافة ختم، كاشباك، أو مكافأة مستحقة).",
-            "يحق للمستخدم إزالة البطاقة من محفظته في أي وقت بنقرة واحدة.",
+            "تشفير شهادات التوقيع الرقمي (PassKit / JWT) لمنع تزوير البطاقات وحماية حسابك في تطبيق Walink Wallet.",
+            "رموز الإشعارات الفورية (APNs / FCM Push Tokens): تُستخدم حصرياً لإرسال تحديثات بطاقة الولاء (إضافة ختم، رصيد كاشباك، أو مكافأة مستحقة)، ويتم حذفها نهائياً عند حذف الحساب.",
+            "صلاحية الكاميرا: تُستخدم محلياً على جهازك فقط لمسح رموز QR الخاصة بالمتاجر (للانضمام لبرنامج الولاء أو تسجيل الزيارة)، ولا يتم أبداً تصوير أو حفظ أو رفع أي صور أو مقاطع فيديو إلى خوادمنا.",
+            "يحق للمستخدم إزالة البطاقة من محفظته أو حذف حسابه وجميع بياناته نهائياً وبشكل فوري من داخل تطبيق Walink Wallet في أي وقت.",
           ],
         },
         {
@@ -94,7 +95,7 @@ export default function PrivacyPolicyClient() {
         {
           icon: Mail,
           title: "7. التواصل مع مسؤول حماية المعطيات",
-          text: "لممارسة حقوقك أو تقديم أي استفسار يتعلق بسياسة الخصوصية، يرجى مراسلة مسؤول حماية المعطيات عبر البريد الإلكتروني: mednetwork.ma@gmail.com أو عبر الواتساب الرسمي: +212 661 848 790.",
+          text: "لممارسة حقوقك أو تقديم أي استفسار يتعلق بسياسة الخصوصية، يرجى مراسلة مسؤول حماية المعطيات عبر البريد الإلكتروني الرسمي: support@walink.ma أو عبر الواتساب الرسمي: +212 661 848 790.",
         },
       ],
     },
@@ -128,12 +129,13 @@ export default function PrivacyPolicyClient() {
         },
         {
           icon: Smartphone,
-          title: "4. Conformité Apple Wallet & Google Wallet",
-          text: "Les cartes de fidélité Walink respectent rigoureusement les normes de sécurité d'Apple Inc. et de Google LLC :",
+          title: "4. Application Walink Wallet, Apple Wallet & Google Wallet",
+          text: "L'application Walink Wallet (iOS & Android) et les cartes digitales Walink respectent rigoureusement les normes de sécurité d'Apple Inc. et de Google LLC :",
           bullets: [
             "Cryptographie et signature numérique des passes (PassKit et JWT) contre la contrefaçon.",
-            "Notifications push strictement limitées aux événements de fidélité (nouveau tampon, solde mis à jour).",
-            "Suppression facile de la carte à tout moment par l'utilisateur depuis son application Wallet.",
+            "Jetons de notifications push (APNs / FCM) : utilisés exclusivement pour les événements de fidélité (nouveau tampon, solde mis à jour, récompense) et supprimés définitivement lors de la suppression du compte.",
+            "Accès à la caméra : utilisé strictement en local sur votre appareil pour scanner les QR codes des commerces (adhésion ou auto-tamponnage). Aucune photo ni vidéo n'est enregistrée, stockée ou envoyée à nos serveurs.",
+            "Suppression instantanée de la carte ou du compte complet et de toutes les données associées à tout moment directement depuis l'application Walink Wallet.",
           ],
         },
         {
@@ -149,7 +151,7 @@ export default function PrivacyPolicyClient() {
         {
           icon: Mail,
           title: "7. Contact du délégué à la protection des données",
-          text: "Pour toute demande relative à vos données, contactez notre équipe par email à mednetwork.ma@gmail.com ou par WhatsApp au +212 661 848 790.",
+          text: "Pour toute demande relative à vos données, contactez notre équipe par email à support@walink.ma ou par WhatsApp au +212 661 848 790.",
         },
       ],
     },
@@ -183,8 +185,14 @@ export default function PrivacyPolicyClient() {
         },
         {
           icon: Smartphone,
-          title: "4. Integración segura con Apple y Google Wallet",
-          text: "Las tarjetas incorporan firmas criptográficas y respetan las directrices de privacidad de iOS y Android.",
+          title: "4. App Walink Wallet, Apple Wallet y Google Wallet",
+          text: "La aplicación Walink Wallet (iOS y Android) y las tarjetas digitales Walink cumplen estrictamente las directrices de privacidad y seguridad de Apple Inc. y Google LLC:",
+          bullets: [
+            "Firmas criptográficas (PassKit / JWT) contra la falsificación de tarjetas.",
+            "Tokens de notificaciones push (APNs / FCM): usados únicamente para avisos de fidelidad (sellos, cashback o recompensas) y eliminados definitivamente al borrar la cuenta.",
+            "Permiso de cámara: usado exclusivamente en el dispositivo para escanear códigos QR de comercios (unirse al programa o sellar visitas). Nunca grabamos, guardamos ni subimos fotos o vídeos a nuestros servidores.",
+            "Eliminación instantánea de tu cuenta y todos los datos asociados en cualquier momento directamente desde la app Walink Wallet.",
+          ],
         },
         {
           icon: Lock,
@@ -199,7 +207,7 @@ export default function PrivacyPolicyClient() {
         {
           icon: Mail,
           title: "7. Contacto",
-          text: "Para consultas de privacidad: mednetwork.ma@gmail.com o WhatsApp: +212 661 848 790.",
+          text: "Para consultas de privacidad: support@walink.ma o WhatsApp: +212 661 848 790.",
         },
       ],
     },

@@ -47,7 +47,7 @@ export default function TermsOfServiceClient() {
         {
           icon: Store,
           title: "1. التعريف بالمنصة وطبيعة الخدمة",
-          text: "منصة Walink (walink.ma) هي منصة مغربية متخصصة في توفير حلول برمجية لإدارة برامج الولاء والمكافآت الرقمية (SaaS) للمحلات والأنشطة التجارية (مطاعم، مقاهي، صالونات، محلات ملابس وغيرها) من خلال بطاقات رقمية متوافقة مع Apple Wallet، Google Wallet، وWebPass، مع توفير ستاندات كاونتر ذكية مجهزة بتقنية QR.",
+          text: "منصة Walink (walink.ma) هي منصة مغربية متخصصة في توفير حلول برمجية لإدارة برامج الولاء والمكافآت الرقمية (SaaS) للمحلات والأنشطة التجارية (مطاعم، مقاهي، صالونات، محلات ملابس وغيرها) من خلال بطاقات رقمية متوافقة مع Apple Wallet و Google Wallet وتطبيق Walink Wallet (iOS و Android)، مع توفير ستاندات كاونتر ذكية مجهزة بتقنية QR.",
         },
         {
           icon: Truck,
@@ -96,7 +96,7 @@ export default function TermsOfServiceClient() {
         {
           icon: Store,
           title: "1. Présentation de la plateforme",
-          text: "Walink (walink.ma) est une solution logicielle (SaaS) marocaine permettant aux commerces de proximité de déployer des programmes de fidélité digitaux sur smartphone (Apple Wallet, Google Wallet, WebPass) accompagnés de présentoirs de caisse connectés par QR Code.",
+          text: "Walink (walink.ma) est une solution logicielle (SaaS) marocaine permettant aux commerces de proximité de déployer des programmes de fidélité digitaux sur smartphone (Apple Wallet, Google Wallet et l'application Walink Wallet sur iOS & Android) accompagnés de présentoirs de caisse connectés par QR Code.",
         },
         {
           icon: Truck,
@@ -126,7 +126,7 @@ export default function TermsOfServiceClient() {
         {
           icon: AlertCircle,
           title: "5. Disponibilité de la plateforme",
-          text: "Walink garantit un taux de disponibilité élevé (99.9%) et assure la maintenance continue compatible avec les dernières versions d'Apple Wallet et Google Wallet.",
+          text: "Walink garantit un taux de disponibilité élevé (99.9%) et assure la maintenance continue compatible avec les dernières versions d'Apple Wallet, Google Wallet et l'application Walink Wallet.",
         },
         {
           icon: ShieldCheck,
@@ -145,7 +145,7 @@ export default function TermsOfServiceClient() {
         {
           icon: Store,
           title: "1. Descripción del servicio",
-          text: "Walink es una plataforma SaaS que permite a negocios físicos implementar tarjetas de fidelización digitales en Apple y Google Wallet con soportes QR para mostrador.",
+          text: "Walink es una plataforma SaaS que permite a negocios físicos implementar tarjetas de fidelización digitales en Apple Wallet, Google Wallet y la aplicación Walink Wallet (iOS y Android) con soportes QR para mostrador.",
         },
         {
           icon: Truck,

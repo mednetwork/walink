@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://walink.ma"),
   title: "Walink (والينك) | بطاقات الوفاء الرقمية للمحلات التجارية بالمغرب",
   description:
-    "المنصة المغربية الأولى لبطاقات الوفاء الذكية عبر Apple Wallet و Google Wallet و Web Pass مع إشعارات الرادار والـ Geofencing ومراجعات خرائط جوجل.",
+    "المنصة المغربية الأولى لبطاقات الوفاء الذكية عبر Apple Wallet و Google Wallet وتطبيق Walink (iOS و Android) مع إشعارات الرادار والـ Geofencing ومراجعات خرائط جوجل.",
   icons: {
     icon: [
       { url: "/favicon.ico?v=2" },
@@ -29,12 +29,14 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Walink (والينك) | بطاقات الوفاء الرقمية بالمغرب",
     description:
-      "بطاقة وفاء رقمية في Apple Wallet و Google Wallet بدون تطبيقات — بإشعارات شاشة القفل ورادار 100 متر.",
+      "بطاقة وفاء رقمية في Apple Wallet و Google Wallet وتطبيق Walink — بإشعارات شاشة القفل ورادار 100 متر.",
     images: [{ url: "/og-image.png?v=2", width: 1200, height: 630, alt: "Walink Loyalty Platform" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "Walink (والينك) | بطاقات الوفاء الرقمية بالمغرب",
+    description:
+      "بطاقة وفاء رقمية في Apple Wallet و Google Wallet وتطبيق Walink — بإشعارات شاشة القفل ورادار 100 متر.",
     images: ["/og-image.png?v=2"],
   },
 };

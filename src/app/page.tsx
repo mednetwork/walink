@@ -2133,10 +2133,10 @@ export default function LandingPage() {
                 </svg>
                 <span>
                   {locale === "fr"
-                    ? "Certifié Apple Wallet & Google Wallet • Sans aucune application à télécharger"
+                    ? "Certifié Apple Wallet, Google Wallet & application Walink (iOS & Android)"
                     : locale === "es"
-                    ? "Certificado Apple Wallet y Google Wallet • Sin apps para descargar"
-                    : "معتمد على Apple Wallet و Google Wallet • بدون تطبيقات للتحميل"}
+                    ? "Certificado Apple Wallet, Google Wallet y app Walink (iOS y Android)"
+                    : "معتمد على Apple Wallet و Google Wallet وتطبيق Walink (iOS و Android)"}
                 </span>
               </div>
 
