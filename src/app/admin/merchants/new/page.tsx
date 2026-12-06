@@ -1,10 +1,21 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
 import MerchantForm from "@/components/MerchantForm";
+import AdminUnauthorizedView from "@/components/AdminUnauthorizedView";
+import { checkServerAdminAccess } from "@/lib/admin-users";
 
 export const dynamic = "force-dynamic";
 
 export default async function NewMerchantPage() {
+  const access = await checkServerAdminAccess("merchants:manage");
+  if (!access.session) {
+    redirect("/admin/login");
+  }
+  if (!access.authorized) {
+    return <AdminUnauthorizedView defaultPath={access.defaultPath} />;
+  }
+
   const unassignedStands = await prisma.qrStand.findMany({
     where: { merchantId: null },
     orderBy: [{ batchLabel: "asc" }, { code: "asc" }],

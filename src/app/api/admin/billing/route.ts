@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { requireSuperAdmin } from "@/lib/auth";
+import { requireAdminAccess } from "@/lib/admin-users";
 import {
   BILLING_OVERRIDES_SETTING_KEY,
   buildBillingOverview,
@@ -19,9 +19,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, "billing:manage");
+    if (auth.response) return auth.response;
     const data = await buildBillingOverview();
     return NextResponse.json(data);
   } catch (error: unknown) {
@@ -51,9 +50,8 @@ interface BillingPatchPayload {
 
 export async function PATCH(req: NextRequest) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, "billing:manage");
+    if (auth.response) return auth.response;
 
     const body = (await req.json()) as BillingPatchPayload;
     const action = body.action;

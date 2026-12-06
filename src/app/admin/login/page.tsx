@@ -72,8 +72,14 @@ function LoginFormContent() {
 
       if (res.ok && data.success) {
         setStatus("success");
+        const targetPath =
+          from && from !== "/admin"
+            ? from
+            : typeof data.defaultPath === "string" && data.defaultPath
+              ? data.defaultPath
+              : "/admin";
         setTimeout(() => {
-          router.push(from);
+          router.push(targetPath);
           router.refresh();
         }, 500);
       } else {

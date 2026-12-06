@@ -97,6 +97,7 @@ export async function middleware(req: NextRequest) {
       pathname === "/login" ||
       pathname === "/billing" ||
       pathname === "/stands" ||
+      pathname === "/users" ||
       pathname.startsWith("/admin") ||
       pathname.startsWith("/api/admin") ||
       pathname.startsWith("/api/cron");

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { ADMIN_COOKIE_NAME, verifyAdminToken } from "@/lib/auth";
+import { requireAdminAccess } from "@/lib/admin-users";
 import { invalidateMerchantCache, invalidateStandCache } from "@/lib/cache";
 import {
   generateSelfStampSecret,
@@ -24,18 +24,13 @@ class StandClaimError extends Error {
   }
 }
 
-async function requireSuperAdmin(req: NextRequest): Promise<boolean> {
-  const token = req.cookies.get(ADMIN_COOKIE_NAME)?.value;
-  if (!token) return false;
-  const session = await verifyAdminToken(token);
-  return Boolean(session);
-}
-
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, [
+      "merchants:view",
+      "stands:manage",
+    ]);
+    if (auth.response) return auth.response;
     const merchants = await prisma.merchant.findMany({
       orderBy: { createdAt: "desc" },
       include: {
@@ -65,9 +60,8 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, "merchants:manage");
+    if (auth.response) return auth.response;
 
     const body = await req.json();
 

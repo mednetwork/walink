@@ -12,9 +12,12 @@ import {
   Target,
   ExternalLink,
 } from "lucide-react";
-import AdminSidebarNav from "@/components/AdminSidebarNav";
+import AdminSidebarNav, {
+  type ClientAdminSessionInfo,
+} from "@/components/AdminSidebarNav";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useI18n } from "@/lib/i18n/context";
+import type { AdminPermission } from "@/lib/auth";
 
 export default function AdminLayout({
   children,
@@ -25,6 +28,45 @@ export default function AdminLayout({
   const router = useRouter();
   const { t, isRTL } = useI18n();
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [sessionInfo, setSessionInfo] = useState<ClientAdminSessionInfo | null>(
+    null
+  );
+
+  // Fetch live RBAC session metadata for dynamic sidebar & mobile dock filtering
+  useEffect(() => {
+    const isLogin =
+      pathname === "/admin/login" ||
+      pathname === "/login" ||
+      pathname?.endsWith("/login") ||
+      pathname?.endsWith("/login/");
+    if (isLogin) return;
+
+    let active = true;
+    fetch("/api/admin/auth/me", { cache: "no-store", signal: AbortSignal.timeout(8000) })
+      .then((res) => {
+        if (res.status === 401 && active) {
+          router.push("/admin/login");
+          return null;
+        }
+        return res.ok ? res.json() : null;
+      })
+      .then((data) => {
+        if (!active || !data?.authenticated) return;
+        setSessionInfo({
+          role: data.role === "STAFF" ? "STAFF" : "SUPER_ADMIN",
+          name: typeof data.name === "string" ? data.name : data.username || "Admin",
+          username: typeof data.username === "string" ? data.username : "admin",
+          permissions: Array.isArray(data.permissions) ? data.permissions : [],
+        });
+      })
+      .catch(() => {
+        // Non-blocking fallback
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [pathname, router]);
 
   // Close mobile drawer on route change
   useEffect(() => {
@@ -82,38 +124,50 @@ export default function AdminLayout({
     privacy: "الخصوصية",
   };
 
+  const isSuperAdmin = !sessionInfo || sessionInfo.role === "SUPER_ADMIN";
+  const canSee = (perm: AdminPermission | "SUPER_ADMIN"): boolean => {
+    if (isSuperAdmin) return true;
+    if (perm === "SUPER_ADMIN") return false;
+    return sessionInfo.permissions.includes(perm);
+  };
+
   const bottomNavItems = [
     {
       href: "/admin",
       label: s.navHome,
       icon: LayoutDashboard,
       active: pathname === "/admin",
+      required: "merchants:view" as const,
     },
     {
       href: "/admin/billing",
       label: "الفوترة",
       icon: Receipt,
       active: pathname === "/admin/billing",
+      required: "billing:manage" as const,
     },
     {
       href: "/admin/automations",
       label: s.navAutomations,
       icon: Sparkles,
       active: pathname === "/admin/automations",
+      required: "automations:manage" as const,
     },
     {
       href: "/admin/outreach",
       label: s.navOutreach,
       icon: Target,
       active: pathname === "/admin/outreach",
+      required: "outreach:manage" as const,
     },
     {
       href: "/admin/merchants/new",
       label: s.navNewMerchant,
       icon: PlusCircle,
       active: pathname === "/admin/merchants/new",
+      required: "merchants:manage" as const,
     },
-  ];
+  ].filter((item) => canSee(item.required));
 
   return (
     <div
@@ -122,7 +176,7 @@ export default function AdminLayout({
     >
       {/* 1. Desktop Fixed Deep Ink Sidebar */}
       <aside className="hidden lg:block fixed inset-y-0 start-0 z-30 w-64 xl:w-72 shadow-xl print:hidden">
-        <AdminSidebarNav />
+        <AdminSidebarNav sessionInfo={sessionInfo} />
       </aside>
 
       {/* 2. Mobile Slide-Over Drawer & Backdrop */}
@@ -147,6 +201,7 @@ export default function AdminLayout({
             <AdminSidebarNav
               isMobileDrawer={true}
               onClose={() => setMobileDrawerOpen(false)}
+              sessionInfo={sessionInfo}
             />
           </div>
         </div>
@@ -256,38 +311,40 @@ export default function AdminLayout({
         </footer>
 
         {/* 4. Mobile Floating Bottom Navigation Dock (< lg) */}
-        <nav
-          className="fixed bottom-0 inset-x-0 z-30 lg:hidden bg-white/95 backdrop-blur-md border-t border-[#161514]/10 shadow-2xl min-h-[64px] px-1.5 pt-1 pb-[max(env(safe-area-inset-bottom,0px),4px)] grid grid-cols-5 gap-1 items-center print:hidden"
-          aria-label="شريط التنقل السريع للهاتف"
-        >
-          {bottomNavItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`min-w-0 max-w-full flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-xl px-1 py-1 transition-all ${
-                  item.active
-                    ? "text-[#DA5004] font-bold"
-                    : "text-[#161514]/55 hover:text-[#161514] font-medium"
-                }`}
-              >
-                <div
-                  className={`p-1 rounded-xl shrink-0 transition ${
+        {bottomNavItems.length > 0 && (
+          <nav
+            className="fixed bottom-0 inset-x-0 z-30 lg:hidden bg-white/95 backdrop-blur-md border-t border-[#161514]/10 shadow-2xl min-h-[64px] px-1.5 pt-1 pb-[max(env(safe-area-inset-bottom,0px),4px)] flex items-center justify-around gap-1 print:hidden"
+            aria-label="شريط التنقل السريع للهاتف"
+          >
+            {bottomNavItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`flex-1 min-w-0 max-w-full flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-xl px-1 py-1 transition-all ${
                     item.active
-                      ? "bg-[#F85B04]/10 text-[#F85B04]"
-                      : "text-[#161514]/55"
+                      ? "text-[#DA5004] font-bold"
+                      : "text-[#161514]/55 hover:text-[#161514] font-medium"
                   }`}
                 >
-                  <Icon className="w-5 h-5" />
-                </div>
-                <span className="min-w-0 max-w-full w-full truncate text-center text-[10px] leading-tight block">
-                  {item.label}
-                </span>
-              </Link>
-            );
-          })}
-        </nav>
+                  <div
+                    className={`p-1 rounded-xl shrink-0 transition ${
+                      item.active
+                        ? "bg-[#F85B04]/10 text-[#F85B04]"
+                        : "text-[#161514]/55"
+                    }`}
+                  >
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <span className="min-w-0 max-w-full w-full truncate text-center text-[10px] leading-tight block">
+                    {item.label}
+                  </span>
+                </Link>
+              );
+            })}
+          </nav>
+        )}
       </div>
     </div>
   );

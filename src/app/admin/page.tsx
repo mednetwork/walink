@@ -1,11 +1,25 @@
 import React from "react";
+import { redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
 import MerchantsDashboardClient from "@/components/MerchantsDashboardClient";
+import AdminUnauthorizedView from "@/components/AdminUnauthorizedView";
+import { checkServerAdminAccess } from "@/lib/admin-users";
 import { AlertCircle } from "lucide-react";
 
 export const revalidate = 0; // Dynamic data for real-time admin view
 
 export default async function AdminDashboardPage() {
+  const access = await checkServerAdminAccess("merchants:view");
+  if (!access.session) {
+    redirect("/admin/login");
+  }
+  if (!access.authorized) {
+    if (access.defaultPath && access.defaultPath !== "/admin") {
+      redirect(access.defaultPath);
+    }
+    return <AdminUnauthorizedView defaultPath={access.defaultPath} />;
+  }
+
   let merchants: Array<
     Record<string, unknown> & {
       id: string;

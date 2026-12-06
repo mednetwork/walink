@@ -196,6 +196,8 @@ export interface LinkedQrStandInfo {
 interface MerchantFormProps {
   initialData?: Partial<MerchantFormData>;
   isEdit?: boolean;
+  canManage?: boolean;
+  canDelete?: boolean;
   availableStands?: AvailableQrStandOption[];
   linkedStands?: LinkedQrStandInfo[];
   selfStampInfo?: SelfStampAdminInfo | null;
@@ -204,6 +206,8 @@ interface MerchantFormProps {
 export default function MerchantForm({
   initialData,
   isEdit = false,
+  canManage = true,
+  canDelete = true,
   availableStands = [],
   linkedStands = [],
   selfStampInfo = null,
@@ -2435,20 +2439,26 @@ export default function MerchantForm({
 
           {/* Submit Button */}
           <div className="flex items-center gap-4 pt-4">
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex-1 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md shadow-[#F85B04]/25 transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50"
-            >
-              {loading ? (
-                <span>جاري الحفظ...</span>
-              ) : (
-                <>
-                  <Save className="w-5 h-5" />
-                  <span>{isEdit ? "تحديث بيانات المحل" : "إنشاء وإطلاق المحل الآن"}</span>
-                </>
-              )}
-            </button>
+            {canManage ? (
+              <button
+                type="submit"
+                disabled={loading}
+                className="flex-1 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-[#F9742A] to-[#F85B04] hover:from-[#F85B04] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md shadow-[#F85B04]/25 transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50"
+              >
+                {loading ? (
+                  <span>جاري الحفظ...</span>
+                ) : (
+                  <>
+                    <Save className="w-5 h-5" />
+                    <span>{isEdit ? "تحديث بيانات المحل" : "إنشاء وإطلاق المحل الآن"}</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <div className="flex-1 py-3 px-4 rounded-2xl bg-[#EFEAE4] border border-[#161514]/15 text-xs font-semibold text-[#161514]/65 text-center">
+                وضع العرض فقط — لا تملك صلاحية تعديل بيانات المتجر
+              </div>
+            )}
 
             <Link
               href="/admin"
@@ -2459,8 +2469,8 @@ export default function MerchantForm({
           </div>
         </form>
 
-        {/* Danger Zone — Delete Merchant (Edit Mode Only) */}
-        {isEdit && initialData?.id && (
+        {/* Danger Zone — Delete Merchant (Edit Mode + merchants:delete permission Only) */}
+        {isEdit && canDelete && initialData?.id && (
           <section
             aria-labelledby="danger-zone-heading"
             className="mt-6 bg-white p-6 rounded-3xl border border-rose-200 shadow-sm space-y-4"
@@ -2653,7 +2663,7 @@ export default function MerchantForm({
       />
 
       {/* Delete Merchant Confirmation Modal */}
-      {isEdit && initialData?.id && isDeleteModalOpen && (
+      {isEdit && canDelete && initialData?.id && isDeleteModalOpen && (
         <div
           role="dialog"
           aria-modal="true"

@@ -1,7 +1,10 @@
 import React from "react";
 import { Metadata } from "next";
+import { redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
 import AdminAutomationsClient from "@/components/AdminAutomationsClient";
+import AdminUnauthorizedView from "@/components/AdminUnauthorizedView";
+import { checkServerAdminAccess } from "@/lib/admin-users";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +14,14 @@ export const metadata: Metadata = {
 };
 
 export default async function AdminAutomationsPage() {
+  const access = await checkServerAdminAccess("automations:manage");
+  if (!access.session) {
+    redirect("/admin/login");
+  }
+  if (!access.authorized) {
+    return <AdminUnauthorizedView defaultPath={access.defaultPath} />;
+  }
+
   const [
     totalNotifications,
     winbackCount,

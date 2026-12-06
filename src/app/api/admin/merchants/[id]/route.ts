@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSuperAdmin } from "@/lib/auth";
+import { requireAdminAccess } from "@/lib/admin-users";
 import { hasRadarAndReviewsFeature, normalizeMerchantPlan } from "@/lib/pricing";
 import {
   invalidateActiveWalletStoresCache,
@@ -26,9 +26,8 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, "merchants:view");
+    if (auth.response) return auth.response;
     const { id } = params;
 
     const merchant = await prisma.merchant.findUnique({
@@ -82,9 +81,8 @@ export async function PATCH(
   { params }: { params: { id: string } }
 ) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, "merchants:manage");
+    if (auth.response) return auth.response;
     const { id } = params;
     const body = await req.json();
 
@@ -317,9 +315,8 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, "merchants:delete");
+    if (auth.response) return auth.response;
     const { id } = params;
 
     const merchant = await prisma.merchant.findUnique({

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { requireSuperAdmin } from "@/lib/auth";
+import { requireAdminAccess } from "@/lib/admin-users";
 import { timingSafeCompare } from "@/lib/daily-stamp-code";
 import { ensureRuntimeEnvLoaded } from "@/lib/runtime-env";
 import {
@@ -18,7 +18,8 @@ const BULK_INSERT_CHUNK_SIZE = 250;
 
 async function isAuthorizedCronRequest(req: NextRequest): Promise<boolean> {
   ensureRuntimeEnvLoaded();
-  if (await requireSuperAdmin(req)) {
+  const auth = await requireAdminAccess(req, "automations:manage");
+  if (!auth.response) {
     return true;
   }
   const cronSecret = process.env.CRON_SECRET?.trim();

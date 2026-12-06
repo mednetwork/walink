@@ -1,7 +1,9 @@
 import React from "react";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
 import MerchantForm from "@/components/MerchantForm";
+import AdminUnauthorizedView from "@/components/AdminUnauthorizedView";
+import { checkServerAdminAccess, hasAdminPermission } from "@/lib/admin-users";
 import {
   computeDailyStampCode,
   formatMoroccoDateLabel,
@@ -21,6 +23,17 @@ interface EditMerchantPageProps {
 }
 
 export default async function EditMerchantPage({ params }: EditMerchantPageProps) {
+  const access = await checkServerAdminAccess("merchants:view");
+  if (!access.session) {
+    redirect("/admin/login");
+  }
+  if (!access.authorized) {
+    return <AdminUnauthorizedView defaultPath={access.defaultPath} />;
+  }
+
+  const canManage = hasAdminPermission(access.session, "merchants:manage");
+  const canDelete = hasAdminPermission(access.session, "merchants:delete");
+
   const { id } = params;
 
   const merchant = await prisma.merchant.findUnique({
@@ -125,6 +138,8 @@ export default async function EditMerchantPage({ params }: EditMerchantPageProps
       <MerchantForm
         initialData={initialData}
         isEdit={true}
+        canManage={canManage}
+        canDelete={canDelete}
         linkedStands={linkedStands}
         selfStampInfo={selfStampInfo}
       />

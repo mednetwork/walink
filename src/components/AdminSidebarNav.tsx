@@ -17,18 +17,29 @@ import {
   LogOut,
   X,
   Server,
+  Users,
 } from "lucide-react";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useI18n } from "@/lib/i18n/context";
+import type { AdminPermission, AdminSessionRole } from "@/lib/auth";
+
+export interface ClientAdminSessionInfo {
+  role: AdminSessionRole;
+  name: string;
+  username: string;
+  permissions: AdminPermission[];
+}
 
 interface AdminSidebarNavProps {
   onClose?: () => void;
   isMobileDrawer?: boolean;
+  sessionInfo?: ClientAdminSessionInfo | null;
 }
 
 export default function AdminSidebarNav({
   onClose,
   isMobileDrawer = false,
+  sessionInfo = null,
 }: AdminSidebarNavProps) {
   const pathname = usePathname();
   const router = useRouter();
@@ -76,6 +87,13 @@ export default function AdminSidebarNav({
     addShort: "متجر",
   };
 
+  const isSuperAdmin = !sessionInfo || sessionInfo.role === "SUPER_ADMIN";
+  const canSee = (perm: AdminPermission | "SUPER_ADMIN"): boolean => {
+    if (isSuperAdmin) return true;
+    if (perm === "SUPER_ADMIN") return false;
+    return sessionInfo.permissions.includes(perm);
+  };
+
   const mainNavItems = [
     {
       href: "/admin",
@@ -83,6 +101,7 @@ export default function AdminSidebarNav({
       description: s.dashboardDesc,
       icon: LayoutDashboard,
       active: pathname === "/admin",
+      required: "merchants:view" as const,
     },
     {
       href: "/admin/billing",
@@ -90,6 +109,7 @@ export default function AdminSidebarNav({
       description: locale === "fr" ? "Abonnements, installation & points" : locale === "es" ? "Suscripciones, instalación y puntos" : "الاشتراكات، التثبيت، ونقاط آخر الشهر",
       icon: Receipt,
       active: pathname === "/admin/billing",
+      required: "billing:manage" as const,
     },
     {
       href: "/admin/stands",
@@ -97,6 +117,7 @@ export default function AdminSidebarNav({
       description: locale === "fr" ? "Génération, impression & liaison" : locale === "es" ? "Generación, impresión y enlace" : "طباعة مسبقة وربط فوري بالمتاجر",
       icon: QrCode,
       active: pathname === "/admin/stands",
+      required: "stands:manage" as const,
     },
     {
       href: "/admin/automations",
@@ -104,6 +125,7 @@ export default function AdminSidebarNav({
       description: s.automationsDesc,
       icon: Sparkles,
       active: pathname === "/admin/automations",
+      required: "automations:manage" as const,
     },
     {
       href: "/admin/outreach",
@@ -111,6 +133,15 @@ export default function AdminSidebarNav({
       description: s.outreachDesc,
       icon: Target,
       active: pathname === "/admin/outreach",
+      required: "outreach:manage" as const,
+    },
+    {
+      href: "/admin/users",
+      label: locale === "fr" ? "Utilisateurs & Tâches" : locale === "es" ? "Usuarios y Tareas" : "المستخدمين والصلاحيات",
+      description: locale === "fr" ? "Équipe et gestion des rôles" : locale === "es" ? "Equipo y permisos RBAC" : "إضافة مستخدمين وتوزيع المهام",
+      icon: Users,
+      active: pathname === "/admin/users",
+      required: "SUPER_ADMIN" as const,
     },
     {
       href: "/admin/merchants/new",
@@ -119,8 +150,9 @@ export default function AdminSidebarNav({
       icon: PlusCircle,
       active: pathname === "/admin/merchants/new",
       highlight: true,
+      required: "merchants:manage" as const,
     },
-  ];
+  ].filter((item) => canSee(item.required));
 
   const quickLinks = [
     {

@@ -8,6 +8,81 @@
 export const ADMIN_COOKIE_NAME = "walink_admin_token";
 export const SESSION_DURATION_SECONDS = 7 * 24 * 60 * 60; // 7 days
 
+export type AdminPermission =
+  | "merchants:view"
+  | "merchants:manage"
+  | "merchants:delete"
+  | "billing:manage"
+  | "stands:manage"
+  | "outreach:manage"
+  | "automations:manage"
+  | "users:manage";
+
+export const ALL_ADMIN_PERMISSIONS: readonly AdminPermission[] = [
+  "merchants:view",
+  "merchants:manage",
+  "merchants:delete",
+  "billing:manage",
+  "stands:manage",
+  "outreach:manage",
+  "automations:manage",
+  "users:manage",
+] as const;
+
+export const STAFF_ASSIGNABLE_PERMISSIONS: readonly AdminPermission[] = [
+  "merchants:view",
+  "merchants:manage",
+  "merchants:delete",
+  "billing:manage",
+  "stands:manage",
+  "outreach:manage",
+  "automations:manage",
+] as const;
+
+export type AdminSessionRole = "SUPER_ADMIN" | "STAFF";
+
+export interface VerifiedAdminSession {
+  username: string;
+  role: AdminSessionRole;
+  userId: string;
+  name: string;
+  permissions: AdminPermission[];
+  tokenVersion: number;
+  expiresAt: number;
+}
+
+export interface CreateAdminTokenInput {
+  username: string;
+  role?: AdminSessionRole;
+  userId?: string;
+  name?: string;
+  permissions?: AdminPermission[];
+  tokenVersion?: number;
+}
+
+function encodeBase64Utf8(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return typeof btoa === "function"
+    ? btoa(binary)
+    : Buffer.from(bytes).toString("base64");
+}
+
+function decodeBase64Utf8(b64: string): string {
+  if (typeof atob === "function") {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
+  }
+  return Buffer.from(b64, "base64").toString("utf-8");
+}
+
 interface RateLimitEntry {
   attempts: number;
   lockUntil: number;
@@ -178,10 +253,11 @@ async function hmacSign(secret: string, data: string): Promise<string> {
 }
 
 /**
- * Create a signed admin session token
+ * Create a signed admin session token (Edge-compatible Web Crypto HMAC-SHA256).
+ * Supports both primary SUPER_ADMIN and RBAC STAFF users with tokenVersion revocation.
  */
 export async function createAdminToken(
-  username: string,
+  input: string | CreateAdminTokenInput,
   secret?: string
 ): Promise<string> {
   const resolvedSecret = resolveSessionSecret(secret);
@@ -191,22 +267,54 @@ export async function createAdminToken(
   const now = Date.now();
   const expiresAt = now + SESSION_DURATION_SECONDS * 1000;
   const nonce = bufferToHex(crypto.getRandomValues(new Uint8Array(8)));
-  const payloadStr = `${username}:${now}:${expiresAt}:${nonce}`;
-  const encodedPayload = typeof btoa === "function"
-    ? btoa(payloadStr)
-    : Buffer.from(payloadStr).toString("base64");
 
+  const normalized: CreateAdminTokenInput =
+    typeof input === "string"
+      ? {
+          username: input,
+          role: "SUPER_ADMIN",
+          userId: "root",
+          name: "Super Admin",
+          permissions: [...ALL_ADMIN_PERMISSIONS],
+          tokenVersion: 1,
+        }
+      : input;
+
+  const role: AdminSessionRole =
+    normalized.role === "STAFF" ? "STAFF" : "SUPER_ADMIN";
+  const permissions: AdminPermission[] =
+    role === "SUPER_ADMIN"
+      ? [...ALL_ADMIN_PERMISSIONS]
+      : (normalized.permissions || []).filter((p): p is AdminPermission =>
+          STAFF_ASSIGNABLE_PERMISSIONS.includes(p)
+        );
+
+  const payloadObj = {
+    v: 2,
+    u: normalized.username,
+    r: role,
+    id: normalized.userId || (role === "SUPER_ADMIN" ? "root" : ""),
+    n: normalized.name || normalized.username,
+    p: permissions,
+    tv: Math.max(1, Number(normalized.tokenVersion) || 1),
+    iat: now,
+    exp: expiresAt,
+    nc: nonce,
+  };
+
+  const encodedPayload = encodeBase64Utf8(JSON.stringify(payloadObj));
   const signature = await hmacSign(resolvedSecret, encodedPayload);
   return `${encodedPayload}.${signature}`;
 }
 
 /**
- * Verify a signed admin session token (returns username if valid, null if invalid/expired)
+ * Verify a signed admin session token (Edge-compatible).
+ * Preserves 100% backward compatibility with legacy SUPER_ADMIN tokens.
  */
 export async function verifyAdminToken(
   token: string,
   secret?: string
-): Promise<{ username: string; expiresAt: number } | null> {
+): Promise<VerifiedAdminSession | null> {
   try {
     if (!token || typeof token !== "string") return null;
     const resolvedSecret = resolveSessionSecret(secret);
@@ -223,18 +331,69 @@ export async function verifyAdminToken(
       return null;
     }
 
-    const payloadStr = typeof atob === "function"
-      ? atob(encodedPayload)
-      : Buffer.from(encodedPayload, "base64").toString("utf-8");
+    const payloadStr = decodeBase64Utf8(encodedPayload);
 
+    // New v2 JSON payload
+    if (payloadStr.startsWith("{")) {
+      const rawParsed: unknown = JSON.parse(payloadStr);
+      if (
+        !rawParsed ||
+        typeof rawParsed !== "object" ||
+        Array.isArray(rawParsed)
+      ) {
+        return null;
+      }
+      const parsed = rawParsed as Record<string, unknown>;
+      const u = typeof parsed.u === "string" ? parsed.u : "";
+      const exp = typeof parsed.exp === "number" ? parsed.exp : NaN;
+      if (!u || Number.isNaN(exp) || Date.now() > exp) {
+        return null;
+      }
+      const role: AdminSessionRole =
+        parsed.r === "STAFF" ? "STAFF" : "SUPER_ADMIN";
+      const permissions: AdminPermission[] =
+        role === "SUPER_ADMIN"
+          ? [...ALL_ADMIN_PERMISSIONS]
+          : Array.isArray(parsed.p)
+            ? parsed.p.filter((item): item is AdminPermission =>
+                typeof item === "string" &&
+                STAFF_ASSIGNABLE_PERMISSIONS.includes(item as AdminPermission)
+              )
+            : [];
+
+      return {
+        username: u,
+        role,
+        userId:
+          typeof parsed.id === "string" && parsed.id
+            ? parsed.id
+            : role === "SUPER_ADMIN"
+              ? "root"
+              : "",
+        name: typeof parsed.n === "string" && parsed.n ? parsed.n : u,
+        permissions,
+        tokenVersion: Math.max(1, Number(parsed.tv) || 1),
+        expiresAt: exp,
+      };
+    }
+
+    // Legacy v1 SUPER_ADMIN token: "username:now:expiresAt:nonce"
     const [username, , expiresAtStr] = payloadStr.split(":");
     const expiresAt = parseInt(expiresAtStr, 10);
 
-    if (isNaN(expiresAt) || Date.now() > expiresAt) {
-      return null; // Expired
+    if (!username || isNaN(expiresAt) || Date.now() > expiresAt) {
+      return null;
     }
 
-    return { username, expiresAt };
+    return {
+      username,
+      role: "SUPER_ADMIN",
+      userId: "root",
+      name: "Super Admin",
+      permissions: [...ALL_ADMIN_PERMISSIONS],
+      tokenVersion: 1,
+      expiresAt,
+    };
   } catch {
     return null;
   }

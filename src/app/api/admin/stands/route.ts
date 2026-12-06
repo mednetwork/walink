@@ -1,16 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { ADMIN_COOKIE_NAME, verifyAdminToken } from "@/lib/auth";
+import { requireAdminAccess } from "@/lib/admin-users";
 import { invalidateStandCache } from "@/lib/cache";
 
 export const dynamic = "force-dynamic";
-
-async function requireSuperAdmin(req: NextRequest): Promise<boolean> {
-  const token = req.cookies.get(ADMIN_COOKIE_NAME)?.value;
-  if (!token) return false;
-  const session = await verifyAdminToken(token);
-  return Boolean(session);
-}
 
 function sanitizePrefix(raw?: string | null): string {
   const cleaned = (raw || "WLK")
@@ -27,9 +20,8 @@ function formatStandCode(prefix: string, seqNumber: number): string {
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, "stands:manage");
+    if (auth.response) return auth.response;
 
     const [stands, merchants] = await Promise.all([
       prisma.qrStand.findMany({
@@ -89,9 +81,8 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, "stands:manage");
+    if (auth.response) return auth.response;
 
     const body = (await req.json().catch(() => ({}))) as {
       prefix?: string;
@@ -190,9 +181,8 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, "stands:manage");
+    if (auth.response) return auth.response;
 
     const body = (await req.json()) as {
       id?: string;
@@ -296,9 +286,8 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, "stands:manage");
+    if (auth.response) return auth.response;
 
     const id = req.nextUrl.searchParams.get("id");
     if (!id) {

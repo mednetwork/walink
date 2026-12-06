@@ -1,21 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ADMIN_COOKIE_NAME, verifyAdminToken } from "@/lib/auth";
+import { requireAdminAccess } from "@/lib/admin-users";
 import { resolveGoogleMapsInput } from "@/lib/google-maps-resolver";
 
 export const dynamic = "force-dynamic";
 
-async function requireSuperAdmin(req: NextRequest): Promise<boolean> {
-  const token = req.cookies.get(ADMIN_COOKIE_NAME)?.value;
-  if (!token) return false;
-  const session = await verifyAdminToken(token);
-  return Boolean(session);
-}
-
 export async function POST(req: NextRequest) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, "merchants:manage");
+    if (auth.response) return auth.response;
 
     const body = (await req.json().catch(() => ({}))) as {
       url?: string;

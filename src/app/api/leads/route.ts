@@ -1,14 +1,17 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { requireSuperAdmin } from "@/lib/auth";
+import { requireAdminAccess } from "@/lib/admin-users";
 import { checkJoinLookupRateLimit } from "@/lib/daily-stamp-code";
 
 export async function GET(req: NextRequest) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, [
+      "outreach:manage",
+      "merchants:manage",
+      "merchants:view",
+    ]);
+    if (auth.response) return auth.response;
     const leads = await prisma.lead.findMany({
       orderBy: { createdAt: "desc" },
     });
@@ -73,9 +76,11 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    if (!(await requireSuperAdmin(req))) {
-      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-    }
+    const auth = await requireAdminAccess(req, [
+      "outreach:manage",
+      "merchants:manage",
+    ]);
+    if (auth.response) return auth.response;
     const body = await req.json();
     const { leadId, status, action } = body;
 
