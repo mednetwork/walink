@@ -5,7 +5,7 @@ import http2 from "http2";
 import { PKPass } from "passkit-generator";
 import prisma from "@/lib/prisma";
 import { buildDeduplicatedRadarLocations } from "@/lib/radar";
-import { formatStamps, roundStamps, runWithBoundedConcurrency } from "@/lib/utils";
+import { chunkArray, formatStamps, roundStamps, runWithBoundedConcurrency } from "@/lib/utils";
 import { timingSafeCompare } from "@/lib/daily-stamp-code";
 import { renderStampsStripPng } from "@/lib/stamps-png";
 import {
@@ -195,10 +195,17 @@ export function parseAppleDeviceToken(
   return { deviceLibraryId: null, pushToken: trimmed };
 }
 
+let cachedAppleWalletConfig: AppleWalletConfig | null = null;
+
 /**
- * Loads Apple Wallet configuration from filesystem or environment variables (Base64)
+ * Loads Apple Wallet configuration from filesystem or environment variables (Base64).
+ * Cached in memory only when fully configured so repeated .pkpass / APNs calls avoid sync disk I/O.
  */
 export function getAppleWalletConfig(): AppleWalletConfig {
+  if (cachedAppleWalletConfig) {
+    return cachedAppleWalletConfig;
+  }
+
   const passTypeIdentifier =
     process.env.APPLE_PASS_TYPE_ID?.trim() || "pass.ma.walink.loyalty";
   const teamIdentifier =
@@ -316,7 +323,7 @@ export function getAppleWalletConfig(): AppleWalletConfig {
       wwdrCert
   );
 
-  return {
+  const result: AppleWalletConfig = {
     isConfigured,
     passTypeIdentifier,
     teamIdentifier,
@@ -327,9 +334,15 @@ export function getAppleWalletConfig(): AppleWalletConfig {
     wwdrCert,
     authKeyP8,
   };
+
+  if (isConfigured) {
+    cachedAppleWalletConfig = result;
+  }
+
+  return result;
 }
 
-// In-memory cache for pass graphic assets to ensure high performance
+// In-memory cache for pass graphic assets to ensure high performance (never caches empty/failed load)
 let cachedAssets: Record<string, Buffer> | null = null;
 
 function getPassAssets(): Record<string, Buffer> {
@@ -358,8 +371,10 @@ function getPassAssets(): Record<string, Buffer> {
     }
   }
 
-  cachedAssets = loaded;
-  return cachedAssets;
+  if (Object.keys(loaded).length > 0) {
+    cachedAssets = loaded;
+  }
+  return loaded;
 }
 
 /**
@@ -1008,85 +1023,159 @@ function createApnsToken(
  * Sends a background HTTP/2 APNs push notification to an iPhone device to silently update its Apple Wallet pass.
  * Uses mutual TLS (mTLS) with the official Pass Type ID certificate and private key, authenticated directly by Apple APNs.
  */
-export async function sendApplePassUpdate(pushToken: string): Promise<boolean> {
-  const config = getAppleWalletConfig();
-
-  if (!config.signerCert || !config.signerKey) {
-    console.warn(
-      "[AppleWallet APNs] Missing pass certificate or private key, skipping push"
-    );
-    return false;
-  }
-
-  const parsedRecord = parseAppleDeviceToken(pushToken);
-  const cleanToken = parsedRecord?.pushToken || "";
-  if (!cleanToken || !/^[a-fA-F0-9]{64,256}$/.test(cleanToken)) {
-    return false;
-  }
-
+function sendSingleApnsOnSession(
+  client: http2.ClientHttp2Session,
+  passTypeIdentifier: string,
+  cleanToken: string
+): Promise<boolean> {
   return new Promise((resolve) => {
-    try {
-      const { signerCert, signerKey } = config;
-      if (!signerCert || !signerKey) {
-        resolve(false);
-        return;
+    if (client.closed || client.destroyed) {
+      resolve(false);
+      return;
+    }
+
+    let settled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
       }
-      // Connect to Apple APNs production gateway using mutual TLS (mTLS) with the Pass Type ID certificate
-      const client = http2.connect("https://api.push.apple.com:443", {
-        cert: signerCert,
-        key: signerKey,
-      });
+      resolve(ok);
+    };
 
-      client.on("error", (err) => {
-        console.warn("[AppleWallet APNs] Client error:", err.message);
-        client.destroy();
-        resolve(false);
-      });
-
+    try {
       const req = client.request({
         ":method": "POST",
         ":path": `/3/device/${cleanToken}`,
-        "apns-topic": config.passTypeIdentifier,
+        "apns-topic": passTypeIdentifier,
       });
+
+      timeoutId = setTimeout(() => {
+        try {
+          req.close(http2.constants.NGHTTP2_CANCEL);
+        } catch {
+          // ignore
+        }
+        finish(false);
+      }, 5000);
 
       req.on("response", (headers) => {
         const status = Number(headers[":status"]);
-        client.close();
         if (status === 200) {
-          console.log(`[AppleWallet APNs] Pass update push delivered successfully (200 OK)`);
-          resolve(true);
+          finish(true);
         } else {
           console.warn(`[AppleWallet APNs] Push failed with status: ${status}`);
-          resolve(false);
+          finish(false);
         }
       });
 
       req.on("error", (err) => {
         console.warn("[AppleWallet APNs] Request error:", err.message);
-        client.destroy();
-        resolve(false);
+        finish(false);
+      });
+
+      req.on("close", () => {
+        finish(false);
       });
 
       // Apple PassKit APNs push requires an empty JSON dictionary: {}
       req.write(JSON.stringify({}));
       req.end();
-
-      // Timeout safeguard: 5 seconds
-      setTimeout(() => {
-        client.destroy();
-        resolve(false);
-      }, 5000);
     } catch (err: unknown) {
-      console.warn("[AppleWallet APNs] Exception sending push:", err);
-      resolve(false);
+      console.warn("[AppleWallet APNs] Request exception:", err);
+      finish(false);
     }
   });
 }
 
 /**
- * Updates `updatedAt` in a single batch write for all eligible Apple Wallet pass holders
- * of a merchant and dispatches non-blocking silent APNs pushes so updated GPS locations sync
- * in the background without triggering unwanted lock-screen banners.
+ * Dispatches silent APNs pass-update pushes over a single shared HTTP/2 mTLS session.
+ * Handles session errors and GOAWAY gracefully and always closes the session in finally.
+ */
+export async function sendApplePassUpdatesBatch(
+  rawTokens: string[],
+  concurrency: number = 10
+): Promise<number> {
+  const config = getAppleWalletConfig();
+  if (!config.signerCert || !config.signerKey) {
+    return 0;
+  }
+
+  const validTokens = new Set<string>();
+  for (const raw of rawTokens) {
+    const parsedRecord = parseAppleDeviceToken(raw);
+    const cleanToken = parsedRecord?.pushToken || "";
+    if (cleanToken && /^[a-fA-F0-9]{64,256}$/.test(cleanToken)) {
+      validTokens.add(cleanToken);
+    }
+  }
+
+  const tokenList = Array.from(validTokens);
+  if (tokenList.length === 0) {
+    return 0;
+  }
+
+  let client: http2.ClientHttp2Session | null = null;
+  let sessionBroken = false;
+  let deliveredCount = 0;
+
+  try {
+    client = http2.connect("https://api.push.apple.com:443", {
+      cert: config.signerCert,
+      key: config.signerKey,
+    });
+
+    client.on("error", (err) => {
+      sessionBroken = true;
+      console.warn("[AppleWallet APNs] Batch session error:", err.message);
+    });
+
+    client.on("goaway", () => {
+      sessionBroken = true;
+      console.warn("[AppleWallet APNs] Batch session received GOAWAY");
+    });
+
+    const activeClient = client;
+    await runWithBoundedConcurrency(tokenList, concurrency, async (cleanToken) => {
+      if (sessionBroken || activeClient.closed || activeClient.destroyed) {
+        return;
+      }
+      const ok = await sendSingleApnsOnSession(
+        activeClient,
+        config.passTypeIdentifier,
+        cleanToken
+      );
+      if (ok) {
+        deliveredCount += 1;
+      }
+    });
+  } catch (err: unknown) {
+    console.warn("[AppleWallet APNs] Batch push exception:", err);
+  } finally {
+    if (client && !client.closed && !client.destroyed) {
+      try {
+        client.close();
+      } catch {
+        client.destroy();
+      }
+    }
+  }
+
+  return deliveredCount;
+}
+
+export async function sendApplePassUpdate(pushToken: string): Promise<boolean> {
+  const delivered = await sendApplePassUpdatesBatch([pushToken], 1);
+  return delivered > 0;
+}
+
+/**
+ * Updates `updatedAt` in chunked batch writes for all eligible Apple Wallet pass holders
+ * of a merchant and dispatches non-blocking silent APNs pushes over a single shared HTTP/2 session.
  */
 export async function syncMerchantAppleWalletLocations(merchantId: string): Promise<void> {
   const customers = await prisma.customer.findMany({
@@ -1106,7 +1195,7 @@ export async function syncMerchantAppleWalletLocations(merchantId: string): Prom
   for (const c of customers) {
     const parsedRecord = parseAppleDeviceToken(c.applePushToken);
     const cleanToken = parsedRecord?.pushToken || "";
-    if (!cleanToken || cleanToken === "apns-token-registered") continue;
+    if (!cleanToken || !/^[a-fA-F0-9]{64,256}$/.test(cleanToken)) continue;
     eligibleIds.push(c.id);
     uniqueTokens.add(cleanToken);
   }
@@ -1115,13 +1204,14 @@ export async function syncMerchantAppleWalletLocations(merchantId: string): Prom
     return;
   }
 
-  await prisma.customer.updateMany({
-    where: { id: { in: eligibleIds } },
-    data: { updatedAt: new Date() },
-  });
+  const now = new Date();
+  for (const idChunk of chunkArray(eligibleIds, 250)) {
+    await prisma.customer.updateMany({
+      where: { id: { in: idChunk } },
+      data: { updatedAt: now },
+    });
+  }
 
   const tokens = Array.from(uniqueTokens);
-  void runWithBoundedConcurrency(tokens, 10, (token) =>
-    sendApplePassUpdate(token).catch(() => false)
-  ).catch(() => {});
+  void sendApplePassUpdatesBatch(tokens, 10).catch(() => {});
 }

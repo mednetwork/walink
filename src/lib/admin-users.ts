@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { promisify } from "node:util";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
@@ -75,22 +76,24 @@ export function sanitizeStaffPermissions(raw: unknown): AdminPermission[] {
   return Array.from(seen);
 }
 
-export function hashAdminPassword(password: string): {
+const scryptAsync = promisify(crypto.scrypt);
+
+export async function hashAdminPassword(password: string): Promise<{
   passwordHash: string;
   salt: string;
-} {
+}> {
   const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
-  return { passwordHash: derived, salt };
+  const derived = (await scryptAsync(password, salt, 64)) as Buffer;
+  return { passwordHash: derived.toString("hex"), salt };
 }
 
-export function verifyAdminPassword(
+export async function verifyAdminPassword(
   password: string,
   salt: string,
   expectedHashHex: string
-): boolean {
+): Promise<boolean> {
   try {
-    const derived = crypto.scryptSync(password, salt, 64);
+    const derived = (await scryptAsync(password, salt, 64)) as Buffer;
     const expected = Buffer.from(expectedHashHex, "hex");
     if (derived.length !== expected.length) return false;
     return crypto.timingSafeEqual(derived, expected);
@@ -155,7 +158,11 @@ export async function verifyAdminStaffCredentials(
     return null;
   }
 
-  const ok = verifyAdminPassword(password, candidate.salt, candidate.passwordHash);
+  const ok = await verifyAdminPassword(
+    password,
+    candidate.salt,
+    candidate.passwordHash
+  );
   if (!ok) return null;
 
   // Update lastLoginAt atomically without blocking auth on transient failure

@@ -3,7 +3,10 @@ import {
   type CustomerPassModel,
   type MerchantPassModel,
 } from "@/lib/google-wallet";
-import { sendApplePassUpdate } from "@/lib/apple-wallet";
+import {
+  sendApplePassUpdate,
+  sendApplePassUpdatesBatch,
+} from "@/lib/apple-wallet";
 import { dispatchNativePushBatch } from "@/lib/native-push";
 import { sendWebPushToCustomer } from "@/lib/web-push";
 import { getWalletUrl } from "@/lib/urls";
@@ -23,13 +26,16 @@ export interface UnifiedPushJob {
   locale?: string;
 }
 
-async function dispatchPassAndWebChannels(job: UnifiedPushJob): Promise<void> {
+async function dispatchPassAndWebChannels(
+  job: UnifiedPushJob,
+  options?: { skipApplePass?: boolean }
+): Promise<void> {
   const { customer, merchant, title, body, tag, locale = "ar" } = job;
   const tasks: Array<Promise<unknown>> = [
     pushGoogleWalletUpdate(customer, merchant, title, body, locale),
   ];
 
-  if (customer.applePushToken) {
+  if (!options?.skipApplePass && customer.applePushToken) {
     tasks.push(sendApplePassUpdate(customer.applePushToken));
   }
 
@@ -98,10 +104,20 @@ export async function dispatchBatchLockScreenPushes(
     };
   });
 
+  const appleTokens: string[] = [];
+  for (const job of jobs) {
+    if (job.customer.applePushToken) {
+      appleTokens.push(job.customer.applePushToken);
+    }
+  }
+
   await Promise.allSettled([
     runWithBoundedConcurrency(jobs, concurrency, async (job) => {
-      await dispatchPassAndWebChannels(job);
+      await dispatchPassAndWebChannels(job, { skipApplePass: true });
     }),
+    appleTokens.length > 0
+      ? sendApplePassUpdatesBatch(appleTokens, concurrency)
+      : Promise.resolve(0),
     dispatchNativePushBatch(nativeEntries),
   ]);
 }

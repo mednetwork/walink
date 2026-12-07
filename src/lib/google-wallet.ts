@@ -601,42 +601,87 @@ export function generateGoogleWalletSaveUrl(
   };
 }
 
+const GOOGLE_OAUTH_TOKEN_TTL_MS = 50 * 60 * 1000; // 50 minutes (tokens expire at 60 min)
+const GOOGLE_API_TIMEOUT_MS = 8_000;
+
+interface CachedGoogleOAuthToken {
+  cacheKey: string;
+  token: string;
+  expiresAt: number;
+}
+
+let cachedGoogleOAuthToken: CachedGoogleOAuthToken | null = null;
+let inFlightGoogleOAuthPromise: Promise<string> | null = null;
+let inFlightGoogleOAuthKey: string | null = null;
+
 /**
  * Fetches an OAuth2 access token for the Google Wallet REST API using service account assertion.
+ * Cached in memory for 50 minutes with in-flight promise deduplication (errors are never cached).
  */
 async function getGoogleWalletAccessToken(
   clientEmail: string,
   privateKey: string
 ): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-  const assertionPayload = {
-    iss: clientEmail,
-    scope: "https://www.googleapis.com/auth/wallet_object.issuer",
-    aud: "https://oauth2.googleapis.com/token",
-    exp: now + 3600,
-    iat: now,
-  };
-
-  const assertion = signGoogleJwt(assertionPayload, clientEmail, privateKey);
-
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: assertion,
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Google OAuth2 Token exchange failed (${res.status}): ${errText}`);
+  const nowMs = Date.now();
+  if (
+    cachedGoogleOAuthToken &&
+    cachedGoogleOAuthToken.cacheKey === clientEmail &&
+    cachedGoogleOAuthToken.expiresAt > nowMs
+  ) {
+    return cachedGoogleOAuthToken.token;
   }
 
-  const data = (await res.json()) as { access_token: string };
-  return data.access_token;
+  if (inFlightGoogleOAuthPromise && inFlightGoogleOAuthKey === clientEmail) {
+    return inFlightGoogleOAuthPromise;
+  }
+
+  inFlightGoogleOAuthKey = clientEmail;
+  inFlightGoogleOAuthPromise = (async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const assertionPayload = {
+      iss: clientEmail,
+      scope: "https://www.googleapis.com/auth/wallet_object.issuer",
+      aud: "https://oauth2.googleapis.com/token",
+      exp: nowSec + 3600,
+      iat: nowSec,
+    };
+
+    const assertion = signGoogleJwt(assertionPayload, clientEmail, privateKey);
+
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      signal: AbortSignal.timeout(GOOGLE_API_TIMEOUT_MS),
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion: assertion,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Google OAuth2 Token exchange failed (${res.status}): ${errText}`);
+    }
+
+    const data = (await res.json()) as { access_token?: string };
+    if (!data.access_token || typeof data.access_token !== "string") {
+      throw new Error("Google OAuth2 Token response missing access_token");
+    }
+
+    cachedGoogleOAuthToken = {
+      cacheKey: clientEmail,
+      token: data.access_token,
+      expiresAt: Date.now() + GOOGLE_OAUTH_TOKEN_TTL_MS,
+    };
+    return data.access_token;
+  })().finally(() => {
+    inFlightGoogleOAuthPromise = null;
+    inFlightGoogleOAuthKey = null;
+  });
+
+  return inFlightGoogleOAuthPromise;
 }
 
 async function patchGoogleWalletClassAndObject(
@@ -664,7 +709,7 @@ async function patchGoogleWalletClassAndObject(
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
         },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(GOOGLE_API_TIMEOUT_MS),
         body: JSON.stringify({
           hexBackgroundColor: loyaltyClass.hexBackgroundColor,
           classTemplateInfo: loyaltyClass.classTemplateInfo,
@@ -692,7 +737,7 @@ async function patchGoogleWalletClassAndObject(
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
       },
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(GOOGLE_API_TIMEOUT_MS),
       body: JSON.stringify({
         loyaltyPoints: loyaltyObject.loyaltyPoints,
         secondaryLoyaltyPoints: loyaltyObject.secondaryLoyaltyPoints,
@@ -794,7 +839,7 @@ export async function pushGoogleWalletUpdate(
             Authorization: `Bearer ${accessToken}`,
             "Content-Type": "application/json",
           },
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(GOOGLE_API_TIMEOUT_MS),
           body: JSON.stringify({
             message: {
               header: notificationHeader,

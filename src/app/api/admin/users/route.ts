@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { passwordHash, salt } = hashAdminPassword(password);
+    const { passwordHash, salt } = await hashAdminPassword(password);
     const nowIso = new Date().toISOString();
     const newUser: StoredAdminUser = {
       id: `usr_${crypto.randomBytes(8).toString("hex")}`,
@@ -248,7 +248,7 @@ export async function PATCH(req: NextRequest) {
       let nextPasswordHash = target.passwordHash;
       let nextSalt = target.salt;
       if (passwordChanged) {
-        const hashed = hashAdminPassword(newPassword);
+        const hashed = await hashAdminPassword(newPassword);
         nextPasswordHash = hashed.passwordHash;
         nextSalt = hashed.salt;
       }

@@ -499,6 +499,50 @@ export function ymdToUtcMidnight(ymd: CalendarYmd): Date {
   return new Date(Date.UTC(ymd.year, ymd.month - 1, ymd.day, 0, 0, 0, 0));
 }
 
+/**
+ * Computes the exact UTC instant of 00:00:00 in Africa/Casablanca for a given CalendarYmd.
+ * Handles UTC+1 and UTC+0 (Ramadan) transitions accurately without drifting cycle boundaries.
+ */
+export function ymdToCasablancaMidnight(ymd: CalendarYmd): Date {
+  const utcGuessMs = Date.UTC(ymd.year, ymd.month - 1, ymd.day, 0, 0, 0, 0);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Africa/Casablanca",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(utcGuessMs));
+
+  const map: Record<string, number> = {};
+  for (const part of parts) {
+    if (part.type !== "literal") {
+      map[part.type] = Number(part.value);
+    }
+  }
+  const casablancaAtGuessMs = Date.UTC(
+    map.year || ymd.year,
+    (map.month || ymd.month) - 1,
+    map.day || ymd.day,
+    map.hour || 0,
+    map.minute || 0,
+    map.second || 0,
+    0
+  );
+  const offsetMs = casablancaAtGuessMs - utcGuessMs;
+  return new Date(utcGuessMs - offsetMs);
+}
+
+function isPrismaUniqueConflict(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { code?: unknown }).code === "P2002"
+  );
+}
+
 export function diffDaysYmd(start: CalendarYmd, end: CalendarYmd): number {
   const diffMs = ymdToUtcMidnight(end).getTime() - ymdToUtcMidnight(start).getTime();
   return Math.max(0, Math.round(diffMs / 86_400_000));
@@ -562,13 +606,13 @@ function formatYearMonth(ymd: CalendarYmd): string {
 
 /**
  * Computes the complete Super Admin billing overview using exact calendar monthly
- * anniversary cycles (N+1-free: 4 batched reads + 1 batched createMany for newly due cycles).
+ * anniversary cycles (N+1-free, memory-bounded PointUsage scan, atomic invoice push dedupe).
  */
 export async function buildBillingOverview(now: Date = new Date()): Promise<BillingOverviewDto> {
   const todayYmd = toCasablancaYmd(now);
 
-  // 1. Fetch all required datasets in parallel (4 queries total — zero N+1)
-  const [merchants, existingInvoices, allPointUsages, overridesSetting] = await Promise.all([
+  // 1. Fetch merchants, existing invoices, and overrides first (NO unbounded lifetime PointUsage scan)
+  const [merchants, existingInvoices, overridesSetting] = await Promise.all([
     prisma.merchant.findMany({
       orderBy: { createdAt: "desc" },
       select: {
@@ -586,13 +630,6 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
     prisma.merchantInvoice.findMany({
       orderBy: [{ createdAt: "desc" }],
     }),
-    prisma.pointUsage.findMany({
-      select: {
-        merchantId: true,
-        points: true,
-        createdAt: true,
-      },
-    }),
     prisma.systemSetting.findUnique({
       where: { key: BILLING_OVERRIDES_SETTING_KEY },
       select: { value: true },
@@ -601,7 +638,7 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
 
   const overrides = parseBillingOverrides(overridesSetting?.value);
 
-  // Group invoices & point usages by merchantId in O(N)
+  // Group invoices by merchantId in O(N)
   const invoicesByMerchant = new Map<string, typeof existingInvoices>();
   for (const inv of existingInvoices) {
     const bucket = invoicesByMerchant.get(inv.merchantId);
@@ -612,53 +649,26 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
     }
   }
 
-  const pointsByMerchant = new Map<string, Array<{ points: number; timeMs: number }>>();
-  for (const pu of allPointUsages) {
-    const entry = { points: pu.points, timeMs: pu.createdAt.getTime() };
-    const bucket = pointsByMerchant.get(pu.merchantId);
-    if (bucket) {
-      bucket.push(entry);
-    } else {
-      pointsByMerchant.set(pu.merchantId, [entry]);
-    }
-  }
-
-  const sumPointsInRange = (merchantId: string, startMs: number, endMs: number): number => {
-    const items = pointsByMerchant.get(merchantId);
-    if (!items || items.length === 0) return 0;
-    let total = 0;
-    for (const item of items) {
-      if (item.timeMs >= startMs && item.timeMs < endMs) {
-        total += item.points;
-      }
-    }
-    return total;
-  };
-
-  // 2. Detect newly completed monthly anniversary cycles across all non-free merchants
-  const invoicesToCreate: Array<{
-    merchantId: string;
-    month: string;
-    planSnapshot: string;
-    branchesSnapshot: number;
+  // 2. Plan newly due cycles + active cycle start across all merchants to find earliestNeededCycleStart
+  interface PendingDueCycle {
+    merchant: (typeof merchants)[number];
+    cycleIdx: number;
+    cycleKey: string;
+    cycleStart: CalendarYmd;
+    cycleEnd: CalendarYmd;
+    startMs: number;
+    endMs: number;
+    normalizedPlan: string;
+    billableBranches: number;
     subscriptionFee: number;
     installationFee: number;
-    pointsUsed: number;
-    pointsFee: number;
-    totalAmount: number;
-    status: string;
-    paidAt: Date | null;
-    notes: string;
-  }> = [];
+  }
 
-  const pushMetaByKey = new Map<string, NewlyCreatedInvoicePushInfo>();
+  const pendingDueCycles: PendingDueCycle[] = [];
+  let earliestNeededStartMs = Number.POSITIVE_INFINITY;
 
   for (const m of merchants) {
     const ov = overrides[m.id] || {};
-    if (ov.isFree) {
-      continue;
-    }
-
     const anchorYmd = parseIsoYmd(ov.billingAnchorDate) || toCasablancaYmd(m.createdAt);
     const skipBeforeYmd = parseIsoYmd(ov.skipCyclesBefore);
     const mInvoices = invoicesByMerchant.get(m.id) || [];
@@ -678,9 +688,17 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
       const cycleStart = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx - 1);
       const cycleEnd = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx);
 
-      // Stop once we reach the in-progress cycle (cycleEnd > today)
+      // Active in-progress cycle (cycleEnd > today): track its start for bounded PointUsage query
       if (compareYmd(cycleEnd, todayYmd) > 0) {
+        const activeStartMs = ymdToCasablancaMidnight(cycleStart).getTime();
+        if (activeStartMs < earliestNeededStartMs) {
+          earliestNeededStartMs = activeStartMs;
+        }
         break;
+      }
+
+      if (ov.isFree) {
+        continue;
       }
 
       if (skipBeforeYmd && compareYmd(cycleEnd, skipBeforeYmd) <= 0) {
@@ -729,64 +747,127 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
         chargedInstallationInBatch = true;
       }
 
-      const startMs = ymdToUtcMidnight(cycleStart).getTime();
-      const endMs = ymdToUtcMidnight(cycleEnd).getTime();
-      const pointsUsed = sumPointsInRange(m.id, startMs, endMs);
-      const pointsFee = computePointsFee(pointsUsed);
-      const totalAmount = Number(
-        (subscriptionFee + installationFee + pointsFee).toFixed(2)
-      );
+      const startMs = ymdToCasablancaMidnight(cycleStart).getTime();
+      const endMs = ymdToCasablancaMidnight(cycleEnd).getTime();
+      if (startMs < earliestNeededStartMs) {
+        earliestNeededStartMs = startMs;
+      }
 
-      const invoiceNumber = buildInvoiceNumber(
-        m.slug,
+      pendingDueCycles.push({
+        merchant: m,
+        cycleIdx,
+        cycleKey,
+        cycleStart,
         cycleEnd,
-        String(cycleIdx).padStart(3, "0")
-      );
-
-      const metaNote: StoredInvoiceNoteMeta = {
-        periodStart: formatIsoYmd(cycleStart),
-        periodEnd: formatIsoYmd(cycleEnd),
-        cycleNumber: cycleIdx,
-        invoiceNumber,
-      };
-
-      invoicesToCreate.push({
-        merchantId: m.id,
-        month: cycleKey,
-        planSnapshot: normalizedPlan,
-        branchesSnapshot: billableBranches,
+        startMs,
+        endMs,
+        normalizedPlan,
+        billableBranches,
         subscriptionFee,
         installationFee,
-        pointsUsed,
-        pointsFee,
-        totalAmount,
-        status: "UNPAID",
-        paidAt: null,
-        notes: JSON.stringify(metaNote),
-      });
-
-      pushMetaByKey.set(`${m.id}:${cycleKey}`, {
-        merchantId: m.id,
-        merchantSlug: m.slug,
-        merchantName: m.name,
-        invoiceNumber,
-        periodStartLabel: formatFrDate(cycleStart),
-        periodEndLabel: formatFrDate(cycleEnd),
-        totalAmount,
       });
     }
   }
 
-  // Batch-insert any newly generated due invoices in ONE query
-  if (invoicesToCreate.length > 0) {
-    const createdResult = await prisma.merchantInvoice.createMany({
-      data: invoicesToCreate,
-      skipDuplicates: true,
-    });
+  // Fetch ONLY PointUsage rows from earliestNeededStartMs onward (bounded by [merchantId, createdAt])
+  const boundedPointUsages =
+    Number.isFinite(earliestNeededStartMs) && merchants.length > 0
+      ? await prisma.pointUsage.findMany({
+          where: {
+            createdAt: { gte: new Date(earliestNeededStartMs) },
+          },
+          select: {
+            merchantId: true,
+            points: true,
+            createdAt: true,
+          },
+        })
+      : [];
 
-    if (createdResult.count > 0) {
-      const createdPushJobs = Array.from(pushMetaByKey.values());
-      void dispatchNewInvoicePushNotifications(createdPushJobs).catch(() => {});
+  const pointsByMerchant = new Map<string, Array<{ points: number; timeMs: number }>>();
+  for (const pu of boundedPointUsages) {
+    const entry = { points: pu.points, timeMs: pu.createdAt.getTime() };
+    const bucket = pointsByMerchant.get(pu.merchantId);
+    if (bucket) {
+      bucket.push(entry);
+    } else {
+      pointsByMerchant.set(pu.merchantId, [entry]);
+    }
+  }
+
+  const sumPointsInRange = (merchantId: string, startMs: number, endMs: number): number => {
+    const items = pointsByMerchant.get(merchantId);
+    if (!items || items.length === 0) return 0;
+    let total = 0;
+    for (const item of items) {
+      if (item.timeMs >= startMs && item.timeMs < endMs) {
+        total += item.points;
+      }
+    }
+    return total;
+  };
+
+  // Atomically create newly due invoices one-by-one catching P2002 so concurrent GETs
+  // NEVER dispatch duplicate invoice push notifications.
+  if (pendingDueCycles.length > 0) {
+    const actuallyCreatedPushJobs: NewlyCreatedInvoicePushInfo[] = [];
+
+    for (const due of pendingDueCycles) {
+      const pointsUsed = sumPointsInRange(due.merchant.id, due.startMs, due.endMs);
+      const pointsFee = computePointsFee(pointsUsed);
+      const totalAmount = Number(
+        (due.subscriptionFee + due.installationFee + pointsFee).toFixed(2)
+      );
+
+      const invoiceNumber = buildInvoiceNumber(
+        due.merchant.slug,
+        due.cycleEnd,
+        String(due.cycleIdx).padStart(3, "0")
+      );
+
+      const metaNote: StoredInvoiceNoteMeta = {
+        periodStart: formatIsoYmd(due.cycleStart),
+        periodEnd: formatIsoYmd(due.cycleEnd),
+        cycleNumber: due.cycleIdx,
+        invoiceNumber,
+      };
+
+      try {
+        await prisma.merchantInvoice.create({
+          data: {
+            merchantId: due.merchant.id,
+            month: due.cycleKey,
+            planSnapshot: due.normalizedPlan,
+            branchesSnapshot: due.billableBranches,
+            subscriptionFee: due.subscriptionFee,
+            installationFee: due.installationFee,
+            pointsUsed,
+            pointsFee,
+            totalAmount,
+            status: "UNPAID",
+            paidAt: null,
+            notes: JSON.stringify(metaNote),
+          },
+        });
+
+        actuallyCreatedPushJobs.push({
+          merchantId: due.merchant.id,
+          merchantSlug: due.merchant.slug,
+          merchantName: due.merchant.name,
+          invoiceNumber,
+          periodStartLabel: formatFrDate(due.cycleStart),
+          periodEndLabel: formatFrDate(due.cycleEnd),
+          totalAmount,
+        });
+      } catch (err: unknown) {
+        if (!isPrismaUniqueConflict(err)) {
+          throw err;
+        }
+      }
+    }
+
+    if (actuallyCreatedPushJobs.length > 0) {
+      void dispatchNewInvoicePushNotifications(actuallyCreatedPushJobs).catch(() => {});
     }
 
     const refreshedInvoices = await prisma.merchantInvoice.findMany({
@@ -875,7 +956,7 @@ export async function buildBillingOverview(now: Date = new Date()): Promise<Bill
 
     const activeCyclePointsUsed = sumPointsInRange(
       m.id,
-      ymdToUtcMidnight(activeStart).getTime(),
+      ymdToCasablancaMidnight(activeStart).getTime(),
       now.getTime() + 1000
     );
 
@@ -1054,38 +1135,30 @@ export async function buildMerchantBillingProfile(
 ): Promise<MerchantBillingProfileDto | null> {
   const todayYmd = toCasablancaYmd(now);
 
-  const [merchant, existingInvoices, pointUsages, overridesSetting] =
-    await Promise.all([
-      prisma.merchant.findUnique({
-        where: { id: merchantId },
-        select: {
-          id: true,
-          slug: true,
-          name: true,
-          city: true,
-          phone: true,
-          plan: true,
-          maxBranches: true,
-          isActive: true,
-          createdAt: true,
-        },
-      }),
-      prisma.merchantInvoice.findMany({
-        where: { merchantId },
-        orderBy: [{ createdAt: "desc" }],
-      }),
-      prisma.pointUsage.findMany({
-        where: { merchantId },
-        select: {
-          points: true,
-          createdAt: true,
-        },
-      }),
-      prisma.systemSetting.findUnique({
-        where: { key: BILLING_OVERRIDES_SETTING_KEY },
-        select: { value: true },
-      }),
-    ]);
+  const [merchant, existingInvoices, overridesSetting] = await Promise.all([
+    prisma.merchant.findUnique({
+      where: { id: merchantId },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        city: true,
+        phone: true,
+        plan: true,
+        maxBranches: true,
+        isActive: true,
+        createdAt: true,
+      },
+    }),
+    prisma.merchantInvoice.findMany({
+      where: { merchantId },
+      orderBy: [{ createdAt: "desc" }],
+    }),
+    prisma.systemSetting.findUnique({
+      where: { key: BILLING_OVERRIDES_SETTING_KEY },
+      select: { value: true },
+    }),
+  ]);
 
   if (!merchant) return null;
 
@@ -1096,6 +1169,127 @@ export async function buildMerchantBillingProfile(
   const createdYmd = toCasablancaYmd(merchant.createdAt);
   const anchorYmd = parseIsoYmd(ov.billingAnchorDate) || createdYmd;
   const skipBeforeYmd = parseIsoYmd(ov.skipCyclesBefore);
+
+  // Determine active cycle & any unbilled due cycles first so PointUsage query is strictly bounded
+  let activeCycleNumber = 1;
+  let activeStart = anchorYmd;
+  let activeEnd = addCalendarMonthsFromAnchor(anchorYmd, 1);
+
+  interface SinglePendingCycle {
+    cycleIdx: number;
+    cycleKey: string;
+    cycleStart: CalendarYmd;
+    cycleEnd: CalendarYmd;
+    startMs: number;
+    endMs: number;
+    normalizedPlan: string;
+    billableBranches: number;
+    subscriptionFee: number;
+    installationFee: number;
+  }
+
+  const pendingCycles: SinglePendingCycle[] = [];
+  const existingMonthKeys = new Set(existingInvoices.map((inv) => inv.month));
+  const legacyCoveredYearMonths = new Set(
+    existingInvoices
+      .map((inv) => inv.month)
+      .filter((mk) => /^\d{4}-(0[1-9]|1[0-2])$/.test(mk))
+  );
+  const hasAnyPriorInstallation = existingInvoices.some(
+    (inv) => inv.installationFee > 0
+  );
+  const hasAnyLegacyInvoices = legacyCoveredYearMonths.size > 0;
+  let chargedInstallationInBatch = false;
+  let earliestNeededStartMs = Number.POSITIVE_INFINITY;
+
+  for (let cycleIdx = 1; cycleIdx <= 120; cycleIdx += 1) {
+    const cycleStart = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx - 1);
+    const cycleEnd = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx);
+
+    if (compareYmd(cycleEnd, todayYmd) > 0) {
+      activeCycleNumber = cycleIdx;
+      activeStart = cycleStart;
+      activeEnd = cycleEnd;
+      const activeStartMs = ymdToCasablancaMidnight(cycleStart).getTime();
+      if (activeStartMs < earliestNeededStartMs) {
+        earliestNeededStartMs = activeStartMs;
+      }
+      break;
+    }
+
+    if (isFree) continue;
+    if (skipBeforeYmd && compareYmd(cycleEnd, skipBeforeYmd) <= 0) continue;
+
+    const cycleKey = `CYCLE-${String(cycleIdx).padStart(3, "0")}`;
+    if (existingMonthKeys.has(cycleKey)) continue;
+    if (
+      legacyCoveredYearMonths.has(formatYearMonth(cycleStart)) ||
+      legacyCoveredYearMonths.has(formatYearMonth(cycleEnd))
+    ) {
+      continue;
+    }
+
+    const useScheduledPlan =
+      Boolean(ov.nextCyclePlan) &&
+      typeof ov.nextCycleEffectiveCycle === "number" &&
+      cycleIdx >= ov.nextCycleEffectiveCycle;
+
+    const rawPlan = useScheduledPlan ? ov.nextCyclePlan : merchant.plan;
+    const rawBranches = useScheduledPlan
+      ? Math.max(1, Number(ov.nextCycleBranches) || 1)
+      : Math.max(1, merchant.maxBranches || 1);
+
+    const normalizedPlan = normalizeMerchantPlan(rawPlan, rawBranches);
+    const billableBranches =
+      normalizedPlan === "MULTI" ? Math.max(2, rawBranches) : 1;
+    const subscriptionFee = computeMonthlySubscriptionFee(
+      normalizedPlan,
+      billableBranches
+    );
+
+    const shouldChargeInstallation =
+      cycleIdx === 1 &&
+      !hasAnyPriorInstallation &&
+      !hasAnyLegacyInvoices &&
+      !chargedInstallationInBatch;
+
+    const installationFee = shouldChargeInstallation ? INSTALLATION_FEE_MAD : 0;
+    if (shouldChargeInstallation) {
+      chargedInstallationInBatch = true;
+    }
+
+    const startMs = ymdToCasablancaMidnight(cycleStart).getTime();
+    const endMs = ymdToCasablancaMidnight(cycleEnd).getTime();
+    if (startMs < earliestNeededStartMs) {
+      earliestNeededStartMs = startMs;
+    }
+
+    pendingCycles.push({
+      cycleIdx,
+      cycleKey,
+      cycleStart,
+      cycleEnd,
+      startMs,
+      endMs,
+      normalizedPlan,
+      billableBranches,
+      subscriptionFee,
+      installationFee,
+    });
+  }
+
+  const pointUsages = Number.isFinite(earliestNeededStartMs)
+    ? await prisma.pointUsage.findMany({
+        where: {
+          merchantId,
+          createdAt: { gte: new Date(earliestNeededStartMs) },
+        },
+        select: {
+          points: true,
+          createdAt: true,
+        },
+      })
+    : [];
 
   const pointItems = pointUsages.map((p) => ({
     points: p.points,
@@ -1114,161 +1308,73 @@ export async function buildMerchantBillingProfile(
 
   let rawInvoices = existingInvoices;
 
-  if (!isFree) {
-    const existingMonthKeys = new Set(existingInvoices.map((inv) => inv.month));
-    const legacyCoveredYearMonths = new Set(
-      existingInvoices
-        .map((inv) => inv.month)
-        .filter((mk) => /^\d{4}-(0[1-9]|1[0-2])$/.test(mk))
-    );
-    const hasAnyPriorInstallation = existingInvoices.some(
-      (inv) => inv.installationFee > 0
-    );
-    const hasAnyLegacyInvoices = legacyCoveredYearMonths.size > 0;
-    let chargedInstallationInBatch = false;
+  if (!isFree && pendingCycles.length > 0) {
+    const actuallyCreatedPushInfos: NewlyCreatedInvoicePushInfo[] = [];
 
-    const invoicesToCreate: Array<{
-      merchantId: string;
-      month: string;
-      planSnapshot: string;
-      branchesSnapshot: number;
-      subscriptionFee: number;
-      installationFee: number;
-      pointsUsed: number;
-      pointsFee: number;
-      totalAmount: number;
-      status: string;
-      paidAt: Date | null;
-      notes: string;
-    }> = [];
-    const createdPushInfos: NewlyCreatedInvoicePushInfo[] = [];
-
-    for (let cycleIdx = 1; cycleIdx <= 120; cycleIdx += 1) {
-      const cycleStart = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx - 1);
-      const cycleEnd = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx);
-
-      if (compareYmd(cycleEnd, todayYmd) > 0) {
-        break;
-      }
-      if (skipBeforeYmd && compareYmd(cycleEnd, skipBeforeYmd) <= 0) {
-        continue;
-      }
-
-      const cycleKey = `CYCLE-${String(cycleIdx).padStart(3, "0")}`;
-      if (existingMonthKeys.has(cycleKey)) {
-        continue;
-      }
-      if (
-        legacyCoveredYearMonths.has(formatYearMonth(cycleStart)) ||
-        legacyCoveredYearMonths.has(formatYearMonth(cycleEnd))
-      ) {
-        continue;
-      }
-
-      const useScheduledPlan =
-        Boolean(ov.nextCyclePlan) &&
-        typeof ov.nextCycleEffectiveCycle === "number" &&
-        cycleIdx >= ov.nextCycleEffectiveCycle;
-
-      const rawPlan = useScheduledPlan ? ov.nextCyclePlan : merchant.plan;
-      const rawBranches = useScheduledPlan
-        ? Math.max(1, Number(ov.nextCycleBranches) || 1)
-        : Math.max(1, merchant.maxBranches || 1);
-
-      const normalizedPlan = normalizeMerchantPlan(rawPlan, rawBranches);
-      const billableBranches =
-        normalizedPlan === "MULTI" ? Math.max(2, rawBranches) : 1;
-      const subscriptionFee = computeMonthlySubscriptionFee(
-        normalizedPlan,
-        billableBranches
-      );
-
-      const shouldChargeInstallation =
-        cycleIdx === 1 &&
-        !hasAnyPriorInstallation &&
-        !hasAnyLegacyInvoices &&
-        !chargedInstallationInBatch;
-
-      const installationFee = shouldChargeInstallation ? INSTALLATION_FEE_MAD : 0;
-      if (shouldChargeInstallation) {
-        chargedInstallationInBatch = true;
-      }
-
-      const startMs = ymdToUtcMidnight(cycleStart).getTime();
-      const endMs = ymdToUtcMidnight(cycleEnd).getTime();
-      const pointsUsed = sumPointsInRange(startMs, endMs);
+    for (const due of pendingCycles) {
+      const pointsUsed = sumPointsInRange(due.startMs, due.endMs);
       const pointsFee = computePointsFee(pointsUsed);
       const totalAmount = Number(
-        (subscriptionFee + installationFee + pointsFee).toFixed(2)
+        (due.subscriptionFee + due.installationFee + pointsFee).toFixed(2)
       );
 
       const invoiceNumber = buildInvoiceNumber(
         merchant.slug,
-        cycleEnd,
-        String(cycleIdx).padStart(3, "0")
+        due.cycleEnd,
+        String(due.cycleIdx).padStart(3, "0")
       );
 
       const metaNote: StoredInvoiceNoteMeta = {
-        periodStart: formatIsoYmd(cycleStart),
-        periodEnd: formatIsoYmd(cycleEnd),
-        cycleNumber: cycleIdx,
+        periodStart: formatIsoYmd(due.cycleStart),
+        periodEnd: formatIsoYmd(due.cycleEnd),
+        cycleNumber: due.cycleIdx,
         invoiceNumber,
       };
 
-      invoicesToCreate.push({
-        merchantId: merchant.id,
-        month: cycleKey,
-        planSnapshot: normalizedPlan,
-        branchesSnapshot: billableBranches,
-        subscriptionFee,
-        installationFee,
-        pointsUsed,
-        pointsFee,
-        totalAmount,
-        status: "UNPAID",
-        paidAt: null,
-        notes: JSON.stringify(metaNote),
-      });
+      try {
+        await prisma.merchantInvoice.create({
+          data: {
+            merchantId: merchant.id,
+            month: due.cycleKey,
+            planSnapshot: due.normalizedPlan,
+            branchesSnapshot: due.billableBranches,
+            subscriptionFee: due.subscriptionFee,
+            installationFee: due.installationFee,
+            pointsUsed,
+            pointsFee,
+            totalAmount,
+            status: "UNPAID",
+            paidAt: null,
+            notes: JSON.stringify(metaNote),
+          },
+        });
 
-      createdPushInfos.push({
-        merchantId: merchant.id,
-        merchantSlug: merchant.slug,
-        merchantName: merchant.name,
-        invoiceNumber,
-        periodStartLabel: formatFrDate(cycleStart),
-        periodEndLabel: formatFrDate(cycleEnd),
-        totalAmount,
-      });
-    }
-
-    if (invoicesToCreate.length > 0) {
-      const createdResult = await prisma.merchantInvoice.createMany({
-        data: invoicesToCreate,
-        skipDuplicates: true,
-      });
-      if (createdResult.count > 0) {
-        void dispatchNewInvoicePushNotifications(createdPushInfos).catch(() => {});
+        actuallyCreatedPushInfos.push({
+          merchantId: merchant.id,
+          merchantSlug: merchant.slug,
+          merchantName: merchant.name,
+          invoiceNumber,
+          periodStartLabel: formatFrDate(due.cycleStart),
+          periodEndLabel: formatFrDate(due.cycleEnd),
+          totalAmount,
+        });
+      } catch (err: unknown) {
+        if (!isPrismaUniqueConflict(err)) {
+          throw err;
+        }
       }
-      rawInvoices = await prisma.merchantInvoice.findMany({
-        where: { merchantId },
-        orderBy: [{ createdAt: "desc" }],
-      });
     }
-  }
 
-  let activeCycleNumber = 1;
-  let activeStart = anchorYmd;
-  let activeEnd = addCalendarMonthsFromAnchor(anchorYmd, 1);
-
-  for (let cycleIdx = 1; cycleIdx <= 120; cycleIdx += 1) {
-    const cStart = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx - 1);
-    const cEnd = addCalendarMonthsFromAnchor(anchorYmd, cycleIdx);
-    if (compareYmd(cEnd, todayYmd) > 0) {
-      activeCycleNumber = cycleIdx;
-      activeStart = cStart;
-      activeEnd = cEnd;
-      break;
+    if (actuallyCreatedPushInfos.length > 0) {
+      void dispatchNewInvoicePushNotifications(actuallyCreatedPushInfos).catch(
+        () => {}
+      );
     }
+
+    rawInvoices = await prisma.merchantInvoice.findMany({
+      where: { merchantId },
+      orderBy: [{ createdAt: "desc" }],
+    });
   }
 
   const totalDays = Math.max(1, diffDaysYmd(activeStart, activeEnd));
@@ -1306,7 +1412,7 @@ export async function buildMerchantBillingProfile(
     effectiveForActive && nextCycleBranches ? nextCycleBranches : currentBranches;
 
   const activeCyclePointsUsed = sumPointsInRange(
-    ymdToUtcMidnight(activeStart).getTime(),
+    ymdToCasablancaMidnight(activeStart).getTime(),
     now.getTime() + 1000
   );
 

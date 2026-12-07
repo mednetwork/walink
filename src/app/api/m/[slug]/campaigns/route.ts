@@ -8,6 +8,9 @@ import { dispatchBatchLockScreenPushes } from "@/lib/push-dispatcher";
 import { getStoreSessionFromCookies } from "@/lib/auth";
 import { invalidateMerchantCampaignCache } from "@/lib/cache";
 import { formatBillingMonth } from "@/lib/pricing";
+import { chunkArray } from "@/lib/utils";
+
+const CAMPAIGN_WRITE_CHUNK_SIZE = 250;
 
 export async function POST(
   req: NextRequest,
@@ -57,9 +60,6 @@ export async function POST(
 
     const merchant = await prisma.merchant.findUnique({
       where: { slug },
-      include: {
-        customers: true,
-      },
     });
 
     if (!merchant) {
@@ -83,35 +83,76 @@ export async function POST(
     const now = new Date();
     const fourteenDaysAgo = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000);
 
-    // Calculate segment & target customers in a single pass
-    const targetCustomers = merchant.customers.filter((c) => {
-      if (audience === "QUIET") return new Date(c.lastVisitAt) <= fourteenDaysAgo;
-      if (audience === "NEAR_REWARD") {
-        return c.stamps >= merchant.stampsRequired - 1 && c.stamps < merchant.stampsRequired;
-      }
-      if (audience === "VIP") return c.totalVisits >= 10;
-      return true; // ALL
+    const customerPushSelect = {
+      id: true,
+      merchantId: true,
+      name: true,
+      phone: true,
+      passSerial: true,
+      memberCode: true,
+      loyaltyType: true,
+      stamps: true,
+      cashbackBalance: true,
+      totalCashbackEarned: true,
+      totalVisits: true,
+      rewardsRedeemed: true,
+      isVip: true,
+      isActivated: true,
+      lastVisitAt: true,
+      applePushToken: true,
+      pushSubscription: true,
+    } as const;
+
+    const audienceWhere =
+      audience === "QUIET"
+        ? { merchantId: merchant.id, lastVisitAt: { lte: fourteenDaysAgo } }
+        : audience === "NEAR_REWARD"
+          ? {
+              merchantId: merchant.id,
+              stamps: {
+                gte: Math.max(0, merchant.stampsRequired - 1),
+                lt: merchant.stampsRequired,
+              },
+            }
+          : audience === "VIP"
+            ? { merchantId: merchant.id, totalVisits: { gte: 10 } }
+            : { merchantId: merchant.id };
+
+    // Filter target segment directly inside MySQL using indexed predicates
+    const targetCustomers = await prisma.customer.findMany({
+      where: audienceWhere,
+      select: customerPushSelect,
     });
 
     // Minimum target count for demo test
     const targetCount = Math.max(1, targetCustomers.length);
     const billingMonth = formatBillingMonth(now);
-    const customersToNotify =
-      targetCustomers.length > 0 ? targetCustomers : merchant.customers.slice(0, 1);
+    let customersToNotify = targetCustomers;
+    if (customersToNotify.length === 0) {
+      const sample = await prisma.customer.findFirst({
+        where: { merchantId: merchant.id },
+        orderBy: { lastVisitAt: "desc" },
+        select: customerPushSelect,
+      });
+      if (sample) {
+        customersToNotify = [sample];
+      }
+    }
     const trimmedMessage = message.trim();
     const notificationTitle = title ? title.trim() : merchant.name;
 
-    // Atomic postpaid transaction: record point usage, create campaign, and bulk-insert all notifications
-    const [, campaign] = await prisma.$transaction([
-      prisma.pointUsage.create({
+    // Atomic postpaid transaction with chunked bulk writes (prevents MySQL packet / IN-list limits)
+    const campaign = await prisma.$transaction(async (tx) => {
+      await tx.pointUsage.create({
         data: {
           merchantId: merchant.id,
           points: targetCount,
           source: "CAMPAIGN",
           billingMonth,
         },
-      }),
-      prisma.campaign.create({
+      });
+
+      const createdCampaign = await tx.campaign.create({
         data: {
           merchantId: merchant.id,
           title: title ? title.trim() : "عرض ترويجي جديد",
@@ -121,29 +162,32 @@ export async function POST(
           creditsUsed: targetCount,
           returnedCount: Math.max(1, Math.round(targetCount * 0.22)), // Realistic 22% return rate
         },
-      }),
-      ...(customersToNotify.length > 0
-        ? [
-            prisma.notification.createMany({
-              data: customersToNotify.map((c) => ({
-                merchantId: merchant.id,
-                customerId: c.id,
-                type: "PROMO",
-                title: notificationTitle,
-                body: trimmedMessage,
-                createdAt: now,
-              })),
-            }),
-            // Bump updatedAt inside transaction so Apple Wallet passesUpdatedSince & Last-Modified sync the new promo
-            prisma.customer.updateMany({
-              where: {
-                id: { in: customersToNotify.map((c) => c.id) },
-              },
-              data: { updatedAt: now },
-            }),
-          ]
-        : []),
-    ]);
+      });
+
+      if (customersToNotify.length > 0) {
+        const notifRows = customersToNotify.map((c) => ({
+          merchantId: merchant.id,
+          customerId: c.id,
+          type: "PROMO",
+          title: notificationTitle,
+          body: trimmedMessage,
+          createdAt: now,
+        }));
+        for (const notifChunk of chunkArray(notifRows, CAMPAIGN_WRITE_CHUNK_SIZE)) {
+          await tx.notification.createMany({ data: notifChunk });
+        }
+
+        const customerIds = customersToNotify.map((c) => c.id);
+        for (const idChunk of chunkArray(customerIds, CAMPAIGN_WRITE_CHUNK_SIZE)) {
+          await tx.customer.updateMany({
+            where: { id: { in: idChunk } },
+            data: { updatedAt: now },
+          });
+        }
+      }
+
+      return createdCampaign;
+    });
 
     // Invalidate merchant's latest campaign cache immediately so customer passes pick it up
     invalidateMerchantCampaignCache(merchant.id);

@@ -67,17 +67,20 @@ async function handleCron(req: NextRequest) {
       forceDemo = searchParams.get("forceDemo") === "true";
     }
 
-    const whereClause: { isActive: boolean; id?: string } = { isActive: true };
+    const whereClause: {
+      isActive: boolean;
+      id?: string;
+      OR?: Array<{ autoWinback: boolean } | { autoNearReward: boolean }>;
+    } = { isActive: true };
     if (merchantId) {
       whereClause.id = merchantId;
+    } else {
+      whereClause.OR = [{ autoWinback: true }, { autoNearReward: true }];
     }
 
     const [allMerchants, lockedMerchantIds] = await Promise.all([
       prisma.merchant.findMany({
         where: whereClause,
-        include: {
-          customers: true,
-        },
       }),
       getBillingLockedMerchantIds({ bypassCache: true }),
     ]);
@@ -99,6 +102,8 @@ async function handleCron(req: NextRequest) {
     const now = new Date();
     const billingMonth = formatBillingMonth(now);
     const fourteenDaysAgo = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000);
+    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const PER_MERCHANT_CRON_BATCH_CAP = 500;
 
     const notificationsToCreate: Array<{
       merchantId: string;
@@ -128,24 +133,77 @@ async function handleCron(req: NextRequest) {
     const walletPushJobs: UnifiedPushJob[] = [];
     const notifiedCustomerIds = new Set<string>();
 
+    const customerPushSelect = {
+      id: true,
+      merchantId: true,
+      name: true,
+      phone: true,
+      passSerial: true,
+      memberCode: true,
+      loyaltyType: true,
+      stamps: true,
+      cashbackBalance: true,
+      totalCashbackEarned: true,
+      totalVisits: true,
+      rewardsRedeemed: true,
+      isVip: true,
+      isActivated: true,
+      lastVisitAt: true,
+      applePushToken: true,
+      pushSubscription: true,
+    } as const;
+
     for (const merchant of merchants) {
       let merchantWinbacks = 0;
       let merchantNearRewards = 0;
 
       // -------------------------------------------------------------
-      // 1. 15-Day Win-Back Engine (autoWinback)
+      // 1. 15-Day Win-Back Engine (autoWinback) — DB-filtered + 14-day Idempotency
       // -------------------------------------------------------------
       if (merchant.autoWinback) {
-        let quietCustomers = merchant.customers.filter(
-          (c) => new Date(c.lastVisitAt) <= fourteenDaysAgo
+        const [recentWinbackNotifs, candidateQuiet] = await Promise.all([
+          !forceDemo
+            ? prisma.notification.findMany({
+                where: {
+                  merchantId: merchant.id,
+                  type: "WINBACK",
+                  createdAt: { gte: fourteenDaysAgo },
+                  customerId: { not: null },
+                },
+                select: { customerId: true },
+              })
+            : Promise.resolve([]),
+          prisma.customer.findMany({
+            where: {
+              merchantId: merchant.id,
+              lastVisitAt: { lte: fourteenDaysAgo },
+            },
+            orderBy: { lastVisitAt: "asc" },
+            take: PER_MERCHANT_CRON_BATCH_CAP,
+            select: customerPushSelect,
+          }),
+        ]);
+
+        const recentlyWinbackedIds = new Set(
+          recentWinbackNotifs
+            .map((n) => n.customerId)
+            .filter((cid): cid is string => Boolean(cid))
+        );
+
+        let quietCustomers = candidateQuiet.filter(
+          (c) => !recentlyWinbackedIds.has(c.id)
         );
 
         // If forceDemo is requested and no natural inactive customers exist, pick oldest visitor
-        if (quietCustomers.length === 0 && forceDemo && merchant.customers.length > 0) {
-          const sorted = [...merchant.customers].sort(
-            (a, b) => new Date(a.lastVisitAt).getTime() - new Date(b.lastVisitAt).getTime()
-          );
-          quietCustomers = [sorted[0]];
+        if (quietCustomers.length === 0 && forceDemo) {
+          const oldestCustomer = await prisma.customer.findFirst({
+            where: { merchantId: merchant.id },
+            orderBy: { lastVisitAt: "asc" },
+            select: customerPushSelect,
+          });
+          if (oldestCustomer) {
+            quietCustomers = [oldestCustomer];
+          }
         }
 
         for (const customer of quietCustomers) {
@@ -193,17 +251,54 @@ async function handleCron(req: NextRequest) {
       }
 
       // -------------------------------------------------------------
-      // 2. Near-Reward Nudge Engine (autoNearReward) - Free 0 Credits
+      // 2. Near-Reward Nudge Engine (autoNearReward) — DB-filtered + 7-day Idempotency
       // -------------------------------------------------------------
       if (merchant.autoNearReward) {
-        let nearCustomers = merchant.customers.filter(
-          (c) =>
-            c.stamps >= merchant.stampsRequired - 1 &&
-            c.stamps < merchant.stampsRequired
+        const [recentNearNotifs, candidateNear] = await Promise.all([
+          !forceDemo
+            ? prisma.notification.findMany({
+                where: {
+                  merchantId: merchant.id,
+                  type: "NEAR_REWARD",
+                  createdAt: { gte: sevenDaysAgo },
+                  customerId: { not: null },
+                },
+                select: { customerId: true },
+              })
+            : Promise.resolve([]),
+          prisma.customer.findMany({
+            where: {
+              merchantId: merchant.id,
+              stamps: {
+                gte: Math.max(0, merchant.stampsRequired - 1),
+                lt: merchant.stampsRequired,
+              },
+            },
+            orderBy: { lastVisitAt: "desc" },
+            take: PER_MERCHANT_CRON_BATCH_CAP,
+            select: customerPushSelect,
+          }),
+        ]);
+
+        const recentlyNearNotifiedIds = new Set(
+          recentNearNotifs
+            .map((n) => n.customerId)
+            .filter((cid): cid is string => Boolean(cid))
         );
 
-        if (nearCustomers.length === 0 && forceDemo && merchant.customers.length > 0) {
-          nearCustomers = [merchant.customers[0]];
+        let nearCustomers = candidateNear.filter(
+          (c) => !recentlyNearNotifiedIds.has(c.id)
+        );
+
+        if (nearCustomers.length === 0 && forceDemo) {
+          const sampleCustomer = await prisma.customer.findFirst({
+            where: { merchantId: merchant.id },
+            orderBy: { lastVisitAt: "desc" },
+            select: customerPushSelect,
+          });
+          if (sampleCustomer) {
+            nearCustomers = [sampleCustomer];
+          }
         }
 
         for (const customer of nearCustomers) {
