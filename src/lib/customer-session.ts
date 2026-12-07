@@ -440,29 +440,30 @@ export async function loadCustomerWalletPayload(
     });
   }
 
+  // Batched O(1) query replacing per-merchant N+1 findFirst calls
   const uniqueMerchantIds = Array.from(new Set(customers.map((c) => c.merchantId)));
-  const campaignList = await Promise.all(
-    uniqueMerchantIds.map((merchantId) =>
-      prisma.campaign.findFirst({
-        where: { merchantId },
-        orderBy: { createdAt: "desc" },
-        select: {
-          id: true,
-          merchantId: true,
-          title: true,
-          message: true,
-          createdAt: true,
-        },
-      })
-    )
-  );
+  const recentCampaigns =
+    uniqueMerchantIds.length > 0
+      ? await prisma.campaign.findMany({
+          where: { merchantId: { in: uniqueMerchantIds } },
+          orderBy: { createdAt: "desc" },
+          take: Math.min(200, uniqueMerchantIds.length * 5),
+          select: {
+            id: true,
+            merchantId: true,
+            title: true,
+            message: true,
+            createdAt: true,
+          },
+        })
+      : [];
 
   const campaignByMerchant = new Map<
     string,
     { id: string; title: string; message: string; createdAt: string }
   >();
-  for (const camp of campaignList) {
-    if (camp) {
+  for (const camp of recentCampaigns) {
+    if (!campaignByMerchant.has(camp.merchantId)) {
       campaignByMerchant.set(camp.merchantId, {
         id: camp.id,
         title: camp.title,

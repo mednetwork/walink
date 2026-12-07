@@ -88,6 +88,7 @@ model PointUsage {
   createdAt    DateTime @default(now())
 
   @@index([merchantId, billingMonth])
+  @@index([merchantId, createdAt])
 }
 
 model MerchantInvoice {
@@ -110,6 +111,7 @@ model MerchantInvoice {
 
   @@unique([merchantId, month])
   @@index([month, status])
+  @@index([merchantId, status, createdAt])
 }
 
 model Customer {
@@ -150,6 +152,7 @@ model Customer {
   @@index([merchantId, memberCode])
   @@index([merchantId, lastVisitAt])
   @@index([merchantId, createdAt])
+  @@index([merchantId, stamps])
   @@index([phone])
   @@index([updatedAt])
   @@unique([merchantId, phone])
@@ -218,6 +221,7 @@ model Notification {
 
   @@index([customerId, createdAt])
   @@index([merchantId, createdAt])
+  @@index([merchantId, type, createdAt])
   @@index([type])
   @@index([createdAt])
 }

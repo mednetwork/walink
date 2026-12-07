@@ -281,3 +281,57 @@ globalThis.__walinkActiveWalletStoresCache = activeWalletStoresCache;
 export function invalidateActiveWalletStoresCache(): void {
   activeWalletStoresCache.clear();
 }
+
+export interface CachedLatestCampaign {
+  id: string;
+  merchantId: string;
+  title: string;
+  message: string;
+  createdAt: Date;
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __walinkLatestCampaignCache:
+    | LRUTTLCache<CachedLatestCampaign | null>
+    | undefined;
+}
+
+export const latestCampaignCache =
+  globalThis.__walinkLatestCampaignCache ??
+  new LRUTTLCache<CachedLatestCampaign | null>({
+    maxSize: 300,
+    defaultTtlMs: 30_000, // 30-second TTL for merchant's newest promo campaign
+  });
+
+globalThis.__walinkLatestCampaignCache = latestCampaignCache;
+
+export async function getCachedLatestCampaignForMerchant(
+  merchantId: string
+): Promise<CachedLatestCampaign | null> {
+  const key = `camp:${merchantId}`;
+  const cached = latestCampaignCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const latest = await prisma.campaign.findFirst({
+    where: { merchantId },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      merchantId: true,
+      title: true,
+      message: true,
+      createdAt: true,
+    },
+  });
+
+  latestCampaignCache.set(key, latest ?? null, 30_000);
+  return latest ?? null;
+}
+
+export function invalidateMerchantCampaignCache(merchantId?: string | null): void {
+  if (!merchantId) return;
+  latestCampaignCache.delete(`camp:${merchantId}`);
+}

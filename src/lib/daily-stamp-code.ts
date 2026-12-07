@@ -198,6 +198,24 @@ interface SelfStampRateEntry {
 
 const SELF_STAMP_WINDOW_MS = 15 * 60 * 1000;
 const SELF_STAMP_MAX_ATTEMPTS = 5;
+const MAX_RATE_MAP_ENTRIES = 5_000;
+
+function setBoundedMapEntry<T>(
+  map: Map<string, T>,
+  key: string,
+  value: T,
+  maxSize: number = MAX_RATE_MAP_ENTRIES
+): void {
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  while (map.size >= maxSize) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+  map.set(key, value);
+}
 
 declare global {
   // eslint-disable-next-line no-var
@@ -259,7 +277,7 @@ export function recordSelfStampFailure(keys: string[]): {
       );
     }
 
-    selfStampRateMap.set(key, entry);
+    setBoundedMapEntry(selfStampRateMap, key, entry);
   }
 
   return { locked: isLocked, remainingAttempts: minRemaining };
@@ -339,7 +357,7 @@ export function checkJoinLookupRateLimit(
   const entry = joinLookupRateMap.get(key);
 
   if (!entry || now - entry.windowStart > LOOKUP_WINDOW_MS) {
-    joinLookupRateMap.set(key, { count: 1, windowStart: now });
+    setBoundedMapEntry(joinLookupRateMap, key, { count: 1, windowStart: now });
     return { allowed: true, retryAfterMinutes: 0 };
   }
 
@@ -352,6 +370,6 @@ export function checkJoinLookupRateLimit(
   }
 
   entry.count += 1;
-  joinLookupRateMap.set(key, entry);
+  setBoundedMapEntry(joinLookupRateMap, key, entry);
   return { allowed: true, retryAfterMinutes: 0 };
 }

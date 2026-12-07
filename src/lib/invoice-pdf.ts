@@ -1,4 +1,4 @@
-import { jsPDF } from "jspdf";
+import type { jsPDF as JsPdfType } from "jspdf";
 import type { BillingInvoiceDto, MerchantBillingProfileDto } from "@/lib/billing";
 import { formatWhatsAppDigits, POINT_PRICE_MAD } from "@/lib/pricing";
 
@@ -94,7 +94,7 @@ function renderProperNounCanvas(
 }
 
 function drawSafeClientText(
-  doc: jsPDF,
+  doc: JsPdfType,
   text: string,
   x: number,
   y: number,
@@ -148,7 +148,8 @@ export function buildInvoiceFilename(
 export async function buildCorporateInvoicePdf(
   merchant: MerchantBillingProfileDto,
   invoice: BillingInvoiceDto
-): Promise<{ doc: jsPDF; filename: string; blob: Blob }> {
+): Promise<{ doc: JsPdfType; filename: string; blob: Blob }> {
+  const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "mm",

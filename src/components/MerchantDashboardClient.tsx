@@ -475,7 +475,7 @@ export default function MerchantDashboardClient({
     const controller = new AbortController();
 
     const pollMerchantData = async () => {
-      if (typeof document !== "undefined" && document.hidden) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
 
       try {
         const res = await fetch(`/api/m/${merchant.slug}`, {
@@ -679,11 +679,21 @@ export default function MerchantDashboardClient({
       }
     };
 
-    const interval = setInterval(pollMerchantData, 4000);
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void pollMerchantData();
+      }
+    };
+
+    const interval = setInterval(pollMerchantData, 12_000);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     return () => {
       isMounted = false;
       controller.abort();
       clearInterval(interval);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
     };
   }, [merchant.slug, locale, isUnlocked, isBillingLocked]);
 

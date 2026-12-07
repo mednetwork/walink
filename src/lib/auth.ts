@@ -89,12 +89,25 @@ interface RateLimitEntry {
   firstAttempt: number;
 }
 
-// In-memory sliding window rate limiter
+// In-memory sliding window rate limiter (bounded to prevent memory leaks)
+const MAX_LOGIN_ATTEMPT_ENTRIES = 5_000;
 const loginAttempts = new Map<string, RateLimitEntry>();
 
-// Clean up stale rate limit entries periodically (every 10 minutes)
+function setLoginAttemptEntry(ip: string, entry: RateLimitEntry): void {
+  if (loginAttempts.has(ip)) {
+    loginAttempts.delete(ip);
+  }
+  while (loginAttempts.size >= MAX_LOGIN_ATTEMPT_ENTRIES) {
+    const oldestKey = loginAttempts.keys().next().value;
+    if (oldestKey === undefined) break;
+    loginAttempts.delete(oldestKey);
+  }
+  loginAttempts.set(ip, entry);
+}
+
+// Clean up stale rate limit entries periodically (every 10 minutes), Edge-safe unref
 if (typeof setInterval !== "undefined") {
-  setInterval(() => {
+  const timer = setInterval(() => {
     const now = Date.now();
     loginAttempts.forEach((entry, ip) => {
       if (now > entry.lockUntil && now - entry.firstAttempt > 15 * 60 * 1000) {
@@ -102,6 +115,9 @@ if (typeof setInterval !== "undefined") {
       }
     });
   }, 10 * 60 * 1000);
+  if (typeof (timer as { unref?: () => void })?.unref === "function") {
+    (timer as { unref: () => void }).unref();
+  }
 }
 
 /**
@@ -159,11 +175,11 @@ export function recordFailedAttempt(ip: string): {
   if (entry.attempts >= 5) {
     // Lock out for 15 minutes
     entry.lockUntil = now + 15 * 60 * 1000;
-    loginAttempts.set(ip, entry);
+    setLoginAttemptEntry(ip, entry);
     return { locked: true, remainingAttempts: 0, retryAfterSeconds: 15 * 60 };
   }
 
-  loginAttempts.set(ip, entry);
+  setLoginAttemptEntry(ip, entry);
   return {
     locked: false,
     remainingAttempts: 5 - entry.attempts,

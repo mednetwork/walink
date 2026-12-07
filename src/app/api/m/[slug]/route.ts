@@ -45,6 +45,7 @@ export async function GET(
       include: {
         customers: {
           orderBy: { lastVisitAt: "desc" },
+          take: 500,
           select: {
             id: true,
             merchantId: true,
@@ -114,9 +115,25 @@ export async function GET(
     );
 
     const currentBillingMonth = formatBillingMonth(now);
-    const [allTransactionsForMetrics, pointAgg] = await Promise.all([
+    const thirtyFiveDaysAgo = new Date(now.getTime() - 35 * 24 * 60 * 60 * 1000);
+    const fourteenDaysAgo = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000);
+
+    const [
+      recentTransactionsForMetrics,
+      totalCustomersCount,
+      quietCustomersCount,
+      nearRewardCustomersCount,
+      vipCustomersCount,
+      returningCustomersCount,
+      allTimeCustomerAgg,
+      branchTxGroups,
+      pointAgg,
+    ] = await Promise.all([
       prisma.transaction.findMany({
-        where: { merchantId: merchant.id },
+        where: {
+          merchantId: merchant.id,
+          createdAt: { gte: thirtyFiveDaysAgo },
+        },
         select: {
           id: true,
           customerId: true,
@@ -126,6 +143,60 @@ export async function GET(
           note: true,
           createdAt: true,
         },
+      }),
+      prisma.customer.count({
+        where: { merchantId: merchant.id },
+      }),
+      prisma.customer.count({
+        where: {
+          merchantId: merchant.id,
+          lastVisitAt: { lte: fourteenDaysAgo },
+        },
+      }),
+      prisma.customer.count({
+        where: {
+          merchantId: merchant.id,
+          stamps: {
+            gte: Math.max(0, merchant.stampsRequired - 1),
+            lt: merchant.stampsRequired,
+          },
+        },
+      }),
+      prisma.customer.count({
+        where: {
+          merchantId: merchant.id,
+          totalVisits: { gte: 10 },
+        },
+      }),
+      prisma.customer.count({
+        where: {
+          merchantId: merchant.id,
+          totalVisits: { gte: 1 },
+        },
+      }),
+      prisma.customer.aggregate({
+        where: { merchantId: merchant.id },
+        _sum: {
+          totalVisits: true,
+          rewardsRedeemed: true,
+        },
+      }),
+      prisma.transaction.groupBy({
+        by: ["branchName", "type"],
+        where: {
+          merchantId: merchant.id,
+          branchName: { not: null },
+          staffName: { not: "النظام" },
+          type: {
+            in: [
+              "STAMP_ADDED",
+              "CASHBACK_EARNED",
+              "REWARD_REDEEMED",
+              "CASHBACK_REDEEMED",
+            ],
+          },
+        },
+        _count: { _all: true },
       }),
       session.role === "OWNER"
         ? prisma.pointUsage.aggregate({
@@ -140,11 +211,53 @@ export async function GET(
 
     const computedMetrics = computeMerchantMetrics({
       customers: merchant.customers,
-      transactions: allTransactionsForMetrics,
+      transactions: recentTransactionsForMetrics,
       branches: effectiveBranches,
       stampsRequired: merchant.stampsRequired,
       now,
     });
+
+    // Hydrate exact all-time SQL aggregates so scoping transactions to 35 days
+    // and capping customers at 500 causes zero KPI regression.
+    computedMetrics.totalVisits = Math.max(
+      computedMetrics.totalVisits,
+      allTimeCustomerAgg._sum.totalVisits ?? 0
+    );
+    computedMetrics.totalRewards = Math.max(
+      computedMetrics.totalRewards,
+      allTimeCustomerAgg._sum.rewardsRedeemed ?? 0
+    );
+    computedMetrics.returningCustomers = Math.max(
+      computedMetrics.returningCustomers,
+      returningCustomersCount
+    );
+    computedMetrics.audienceCounts = {
+      all: totalCustomersCount,
+      quiet: quietCustomersCount,
+      near: nearRewardCustomersCount,
+      vip: vipCustomersCount,
+    };
+
+    // Hydrate exact all-time per-branch visit & reward totals from indexed SQL groupBy
+    const branchAllTimeTotals = new Map<string, { visits: number; rewards: number }>();
+    for (const grp of branchTxGroups) {
+      const bKey = grp.branchName?.trim();
+      if (!bKey) continue;
+      const cur = branchAllTimeTotals.get(bKey) ?? { visits: 0, rewards: 0 };
+      if (grp.type === "STAMP_ADDED" || grp.type === "CASHBACK_EARNED") {
+        cur.visits += grp._count._all;
+      } else if (grp.type === "REWARD_REDEEMED" || grp.type === "CASHBACK_REDEEMED") {
+        cur.rewards += grp._count._all;
+      }
+      branchAllTimeTotals.set(bKey, cur);
+    }
+    for (const [bName, bMetric] of Object.entries(computedMetrics.byBranch)) {
+      const allTime = branchAllTimeTotals.get(bName.trim());
+      if (allTime) {
+        bMetric.visits = Math.max(bMetric.visits, allTime.visits);
+        bMetric.rewards = Math.max(bMetric.rewards, allTime.rewards);
+      }
+    }
 
     const finalMetrics =
       session.role === "BRANCH_STAFF" && matchedBranch
@@ -244,6 +357,7 @@ export async function GET(
         isActive: merchant.isActive,
       },
       customers: merchant.customers,
+      totalCustomers: totalCustomersCount,
       transactions: scopedTransactions,
       campaigns: session.role === "OWNER" ? merchant.campaigns : [],
       metrics: finalMetrics,

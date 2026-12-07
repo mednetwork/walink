@@ -12,18 +12,35 @@ declare global {
  * is rejected by Hostinger's server firewall. We automatically normalize it to 127.0.0.1.
  */
 function getDatabaseUrl(): string | undefined {
-  const url = process.env.DATABASE_URL;
-  if (!url) return undefined;
+  const rawUrl = process.env.DATABASE_URL;
+  if (!rawUrl) return undefined;
 
+  let resolvedUrl = rawUrl;
   if (
     process.env.NODE_ENV === "production" &&
     process.platform === "linux" &&
-    url.includes(".hstgr.io")
+    resolvedUrl.includes(".hstgr.io")
   ) {
-    return url.replace(/@srv\d+\.hstgr\.io:3306/, "@127.0.0.1:3306");
+    resolvedUrl = resolvedUrl.replace(/@srv\d+\.hstgr\.io:3306/, "@127.0.0.1:3306");
   }
 
-  return url;
+  // Enforce safe Prisma connection pool bounds in production (prevents Hostinger MySQL pool exhaustion)
+  if (process.env.NODE_ENV === "production") {
+    try {
+      const parsed = new URL(resolvedUrl);
+      if (!parsed.searchParams.has("connection_limit")) {
+        parsed.searchParams.set("connection_limit", "8");
+      }
+      if (!parsed.searchParams.has("pool_timeout")) {
+        parsed.searchParams.set("pool_timeout", "15");
+      }
+      return parsed.toString();
+    } catch {
+      return resolvedUrl;
+    }
+  }
+
+  return resolvedUrl;
 }
 
 const dbUrl = getDatabaseUrl();

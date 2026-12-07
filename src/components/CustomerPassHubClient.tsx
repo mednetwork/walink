@@ -1766,21 +1766,68 @@ export default function CustomerPassHubClient({
     showReviewPopup,
   ]);
 
-  // Real-time Background Polling every 2.5 seconds
+  // Adaptive ETag-aware Polling (4s during active counter window, 15s idle; paused when tab hidden)
   useEffect(() => {
     let isMounted = true;
     const controller = new AbortController();
+    let lastEtag: string | null = null;
+    let activeUntilMs = Date.now() + 60_000;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let inFlight = false;
 
-    const fetchLatestPass = async () => {
-      if (document.hidden) return;
+    const clearScheduledPoll = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const scheduleNextPoll = () => {
+      clearScheduledPoll();
+      if (!isMounted) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      const nextDelayMs = Date.now() < activeUntilMs ? 4_000 : 15_000;
+      timerId = setTimeout(() => {
+        void fetchLatestPass();
+      }, nextDelayMs);
+    };
+
+    const fetchLatestPass = async (forceBurst: boolean = false) => {
+      if (!isMounted) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      if (forceBurst) {
+        activeUntilMs = Date.now() + 60_000;
+      }
+      if (inFlight) {
+        scheduleNextPoll();
+        return;
+      }
+      inFlight = true;
 
       try {
+        const headers: Record<string, string> = {};
+        if (lastEtag) {
+          headers["If-None-Match"] = lastEtag;
+        }
         const res = await fetch(`/api/pass/${initialCustomer.passSerial}?lang=${locale}`, {
           signal: controller.signal,
           cache: "no-store",
+          headers,
         });
 
+        if (res.status === 304) {
+          return;
+        }
+
         if (!res.ok) return;
+        const responseEtag = res.headers.get("etag");
+        if (responseEtag) {
+          lastEtag = responseEtag;
+        }
         const data = await res.json();
 
         if (isMounted && data.customer) {
@@ -2164,26 +2211,41 @@ export default function CustomerPassHubClient({
         if (err instanceof Error && err.name !== "AbortError") {
           console.error("Polling error:", err);
         }
+      } finally {
+        inFlight = false;
+        scheduleNextPoll();
       }
     };
 
     const handleNativePushReceived = () => {
-      void fetchLatestPass();
+      void fetchLatestPass(true);
     };
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void fetchLatestPass(true);
+      } else {
+        clearScheduledPoll();
+      }
+    };
+
     window.addEventListener(
       NATIVE_PUSH_RECEIVED_EVENT,
       handleNativePushReceived
     );
-    const interval = setInterval(fetchLatestPass, 2500);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    scheduleNextPoll();
 
     return () => {
       isMounted = false;
+      clearScheduledPoll();
       controller.abort();
       window.removeEventListener(
         NATIVE_PUSH_RECEIVED_EVENT,
         handleNativePushReceived
       );
-      clearInterval(interval);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
     };
   }, [
     initialCustomer.passSerial,

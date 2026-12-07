@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import { getCachedLatestCampaignForMerchant } from "@/lib/cache";
 import { readCustomerSessionFromRequest } from "@/lib/customer-session";
 import { getLocalizedRewardName } from "@/lib/i18n/rewards";
 import { Locale } from "@/lib/i18n/translations";
@@ -60,6 +62,7 @@ export async function GET(
             vipVisitsThreshold: true,
             vipCashbackBonus: true,
             currency: true,
+            updatedAt: true,
           },
         },
         transactions: {
@@ -83,15 +86,9 @@ export async function GET(
       );
     }
 
-    // Fetch latest campaign & customer notifications in parallel
-    const [latestCampaign, notifications] = await Promise.all([
-      prisma.campaign.findFirst({
-        where: {
-          merchantId: customer.merchantId,
-          createdAt: { gte: customer.createdAt },
-        },
-        orderBy: { createdAt: "desc" },
-      }),
+    // Fetch latest campaign (30s LRU cache) & customer notifications in parallel
+    const [cachedMerchantCampaign, notifications, session] = await Promise.all([
+      getCachedLatestCampaignForMerchant(customer.merchantId),
       prisma.notification.findMany({
         where: {
           merchantId: customer.merchantId,
@@ -103,7 +100,51 @@ export async function GET(
         orderBy: { createdAt: "desc" },
         take: 20,
       }),
+      readCustomerSessionFromRequest(req),
     ]);
+
+    const latestCampaign =
+      cachedMerchantCampaign &&
+      cachedMerchantCampaign.createdAt >= customer.createdAt
+        ? cachedMerchantCampaign
+        : null;
+
+    const isAuthorizedOwner = Boolean(session && session.phone === customer.phone);
+    const unreadNotifCount = notifications.reduce(
+      (acc, n) => acc + (n.isRead ? 0 : 1),
+      0
+    );
+
+    const etagSeed = [
+      customer.passSerial,
+      customer.stamps,
+      customer.cashbackBalance,
+      customer.totalVisits,
+      customer.rewardsRedeemed,
+      customer.isVip ? 1 : 0,
+      customer.isActivated === false ? 0 : 1,
+      customer.hasClaimedReviewReward ? 1 : 0,
+      customer.updatedAt.getTime(),
+      customer.transactions[0]?.id ?? "",
+      notifications[0]?.id ?? "",
+      unreadNotifCount,
+      latestCampaign?.id ?? "",
+      customer.merchant.updatedAt.getTime(),
+      lang,
+      isAuthorizedOwner ? 1 : 0,
+    ].join("|");
+    const etag = `W/"${createHash("sha1").update(etagSeed).digest("base64url").slice(0, 20)}"`;
+
+    const ifNoneMatch = req.headers.get("if-none-match")?.trim();
+    if (ifNoneMatch && ifNoneMatch === etag) {
+      return new NextResponse(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          "Cache-Control": "no-cache",
+        },
+      });
+    }
 
     const localizedReward = getLocalizedRewardName(
       customer.merchant.rewardName,
@@ -198,39 +239,45 @@ export async function GET(
       };
     });
 
-    const session = await readCustomerSessionFromRequest(req);
-    const isAuthorizedOwner = Boolean(session && session.phone === customer.phone);
-
-    return NextResponse.json({
-      customer: {
-        id: customer.id,
-        name: customer.name,
-        phone: isAuthorizedOwner ? customer.phone : maskPhone(customer.phone),
-        memberCode: customer.memberCode,
-        passSerial: customer.passSerial,
-        loyaltyType: customer.loyaltyType,
-        stamps: customer.stamps,
-        cashbackBalance: customer.cashbackBalance,
-        totalCashbackEarned: customer.totalCashbackEarned,
-        totalVisits: customer.totalVisits,
-        rewardsRedeemed: customer.rewardsRedeemed,
-        isVip: customer.isVip,
-        isActivated: customer.isActivated ?? true,
-        referredByCode: customer.referredByCode,
-        referralsCount: customer.referralsCount,
-        lastVisitAt: customer.lastVisitAt,
-        walletType: customer.walletType,
-        pushSubscription: isAuthorizedOwner
-          ? customer.pushSubscription
-          : customer.pushSubscription
-            ? "configured"
-            : null,
+    return NextResponse.json(
+      {
+        customer: {
+          id: customer.id,
+          name: customer.name,
+          phone: isAuthorizedOwner ? customer.phone : maskPhone(customer.phone),
+          memberCode: customer.memberCode,
+          passSerial: customer.passSerial,
+          loyaltyType: customer.loyaltyType,
+          stamps: customer.stamps,
+          cashbackBalance: customer.cashbackBalance,
+          totalCashbackEarned: customer.totalCashbackEarned,
+          totalVisits: customer.totalVisits,
+          rewardsRedeemed: customer.rewardsRedeemed,
+          isVip: customer.isVip,
+          isActivated: customer.isActivated ?? true,
+          hasClaimedReviewReward: customer.hasClaimedReviewReward ?? false,
+          referredByCode: customer.referredByCode,
+          referralsCount: customer.referralsCount,
+          lastVisitAt: customer.lastVisitAt,
+          walletType: customer.walletType,
+          pushSubscription: isAuthorizedOwner
+            ? customer.pushSubscription
+            : customer.pushSubscription
+              ? "configured"
+              : null,
+        },
+        merchant: customer.merchant,
+        transactions: customer.transactions,
+        latestCampaign,
+        notifications: localizedNotifications,
       },
-      merchant: customer.merchant,
-      transactions: customer.transactions,
-      latestCampaign,
-      notifications: localizedNotifications,
-    });
+      {
+        headers: {
+          ETag: etag,
+          "Cache-Control": "no-cache",
+        },
+      }
+    );
   } catch (error: unknown) {
     console.error("Error fetching pass data:", error);
     const msg = error instanceof Error ? error.message : "Failed to fetch pass data";

@@ -6,6 +6,7 @@ import {
 } from "@/lib/billing";
 import { dispatchBatchLockScreenPushes } from "@/lib/push-dispatcher";
 import { getStoreSessionFromCookies } from "@/lib/auth";
+import { invalidateMerchantCampaignCache } from "@/lib/cache";
 import { formatBillingMonth } from "@/lib/pricing";
 
 export async function POST(
@@ -143,6 +144,9 @@ export async function POST(
           ]
         : []),
     ]);
+
+    // Invalidate merchant's latest campaign cache immediately so customer passes pick it up
+    invalidateMerchantCampaignCache(merchant.id);
 
     // Dispatch Google Wallet + Apple Wallet APNs + Cryptographic Web Push strictly post-commit
     if (customersToNotify.length > 0) {
