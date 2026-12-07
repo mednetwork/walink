@@ -303,9 +303,6 @@ export default async function CustomerPassPage({
       initialCards={finalCards}
       initialActiveSerial={serial}
       needsUnlock={false}
-      needsBootstrap={false}
-      bootstrapPassSerial={null}
-      bootstrapToken={null}
       initialLocale={initialLocale}
     />
   );
