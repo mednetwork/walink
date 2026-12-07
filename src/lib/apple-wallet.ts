@@ -879,12 +879,13 @@ export async function generateApplePass(
     });
   }
 
-  if (merchant.googleMapsUrl || (merchant.latitude && merchant.longitude)) {
+  const safeGoogleMapsUrl = sanitizeSafeExternalHref(merchant.googleMapsUrl);
+  if (safeGoogleMapsUrl || (merchant.latitude && merchant.longitude)) {
     pass.backFields.push({
       key: "google_maps",
       label: "Google Maps",
       value:
-        merchant.googleMapsUrl ||
+        safeGoogleMapsUrl ||
         `https://maps.google.com/?q=${merchant.latitude},${merchant.longitude}`,
     });
   }
@@ -1019,7 +1020,7 @@ export async function sendApplePassUpdate(pushToken: string): Promise<boolean> {
 
   const parsedRecord = parseAppleDeviceToken(pushToken);
   const cleanToken = parsedRecord?.pushToken || "";
-  if (!cleanToken || cleanToken === "apns-token-registered") {
+  if (!cleanToken || !/^[a-fA-F0-9]{64,256}$/.test(cleanToken)) {
     return false;
   }
 

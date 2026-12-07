@@ -33,7 +33,7 @@ model Merchant {
   longitude       Float?        @default(-7.5898)
   radarMessage    String        @default("أنت بالقرب منا! تفضل بزيارتنا وبطاقتك جاهزة.")
   googleMapsUrl   String?
-  staffMembers       String        @default("[{\"name\":\"أمين (كاشير)\",\"pin\":\"1111\"}]") @db.Text // JSON array of { name, pin }
+  staffMembers       String        @default("[]") @db.Text // JSON array of { name, pin }
   cooldownMinutes    Int           @default(30)     // Anti-fraud minimum minutes between scans for the same customer
   vipVisitsThreshold Int           @default(10)     // Visits needed to unlock VIP Gold Card
   vipCashbackBonus   Float         @default(5)      // Extra % cashback for VIPs (e.g., 10% + 5% = 15%)
@@ -258,7 +258,7 @@ model QrStand {
 
 model SystemSetting {
   key       String   @id
-  value     String   @db.Text
+  value     String   @db.LongText
   updatedAt DateTime @updatedAt
 }
 

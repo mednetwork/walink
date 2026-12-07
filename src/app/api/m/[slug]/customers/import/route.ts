@@ -143,6 +143,7 @@ export async function POST(
       cashbackBalance: number;
       totalCashbackEarned: number;
       totalVisits: number;
+      isActivated: boolean;
       walletType: string;
     }
 
@@ -177,7 +178,8 @@ export async function POST(
         stamps: isCashback ? 0 : 1,
         cashbackBalance: welcomeBonus,
         totalCashbackEarned: welcomeBonus,
-        totalVisits: 1,
+        totalVisits: 0,
+        isActivated: false,
         walletType: "WEBPASS",
       });
 

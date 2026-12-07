@@ -141,6 +141,7 @@ export default function MultiStoreWalletShell({
   }, [locale]);
   const [authTab, setAuthTab] = useState<"unlock" | "register">("register");
   const [unlockPhone, setUnlockPhone] = useState("");
+  const [unlockFirstName, setUnlockFirstName] = useState("");
   const [unlockPin, setUnlockPin] = useState("");
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [unlockLoading, setUnlockLoading] = useState(false);
@@ -581,6 +582,7 @@ export default function MultiStoreWalletShell({
         body: JSON.stringify({
           mode: "unlock",
           phone: normalized,
+          firstName: unlockFirstName.trim(),
           dailyCode: cleanPin,
           lang: locale,
         }),
@@ -745,6 +747,38 @@ export default function MultiStoreWalletShell({
                         if (unlockError) setUnlockError(null);
                       }}
                       placeholder="06XXXXXXXX"
+                      className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-base text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="wallet-unlock-name"
+                      className="block text-xs font-bold text-[#161514]"
+                    >
+                      {locale === "fr"
+                        ? "Prénom enregistré sur votre carte"
+                        : locale === "es"
+                          ? "Nombre registrado en tu tarjeta"
+                          : "الاسم الأول المسجل في بطاقتك"}
+                    </label>
+                    <input
+                      id="wallet-unlock-name"
+                      type="text"
+                      autoComplete="given-name"
+                      maxLength={80}
+                      value={unlockFirstName}
+                      onChange={(e) => {
+                        setUnlockFirstName(e.target.value);
+                        if (unlockError) setUnlockError(null);
+                      }}
+                      placeholder={
+                        locale === "fr"
+                          ? "Ex: Karim"
+                          : locale === "es"
+                            ? "Ej: Karim"
+                            : "مثال: كريم"
+                      }
                       className="w-full min-h-[48px] rounded-2xl border border-[#161514]/15 bg-[#EFEAE4]/35 px-4 text-base text-[#161514] focus:border-[#F85B04] focus:bg-white focus:outline-none"
                     />
                   </div>

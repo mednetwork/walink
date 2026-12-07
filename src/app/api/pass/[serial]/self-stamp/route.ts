@@ -59,7 +59,11 @@ export async function POST(
 
     const { merchant } = customer;
 
-    if (merchant.stampMethod !== "CUSTOMER_QR" || !merchant.selfStampDailySalt) {
+    if (
+      merchant.stampMethod !== "CUSTOMER_QR" ||
+      !merchant.selfStampDailySalt ||
+      !merchant.selfStampToken
+    ) {
       return NextResponse.json(
         {
           errorCode: "VALIDATION_ERROR",
@@ -71,6 +75,22 @@ export async function POST(
                 : "نظام الختم الذاتي بالكود غير مفعّل لهذا المتجر.",
         },
         { status: 403 }
+      );
+    }
+
+    const rawCode = typeof body.code === "string" ? body.code.trim() : "";
+    if (!/^\d{4}$/.test(rawCode)) {
+      return NextResponse.json(
+        {
+          errorCode: "INVALID_DAILY_CODE",
+          error:
+            lang === "fr"
+              ? "Veuillez saisir le code du jour à 4 chiffres remis par la caisse."
+              : lang === "es"
+                ? "Introduce el código del día de 4 dígitos de la caja."
+                : "يرجى إدخال كود اليوم المكون من 4 أرقام من الكاشير.",
+        },
+        { status: 400 }
       );
     }
 
@@ -94,10 +114,14 @@ export async function POST(
           );
         }
       } else if (parsedQr.kind === "STAMP") {
+        const qrToken = parsedQr.token;
+        const expectedToken = merchant.selfStampToken;
         const tokenValid =
-          !parsedQr.token ||
-          (Boolean(merchant.selfStampToken) &&
-            timingSafeCompare(parsedQr.token, merchant.selfStampToken || ""));
+          typeof qrToken === "string" &&
+          qrToken.length > 0 &&
+          typeof expectedToken === "string" &&
+          expectedToken.length > 0 &&
+          timingSafeCompare(qrToken, expectedToken);
         if (parsedQr.slug.toLowerCase() !== merchant.slug.toLowerCase() || !tokenValid) {
           return NextResponse.json(
             { errorCode: "WRONG_STORE_QR", error: wrongStoreMsg },
@@ -123,7 +147,7 @@ export async function POST(
     const result = await executeCustomerSelfStamp({
       merchant,
       clientIp: getRequestClientIp(req),
-      rawCode: typeof body.code === "string" ? body.code.trim() : "",
+      rawCode,
       lang,
       target: { kind: "CUSTOMER_ID", customerId: customer.id },
       staffLabel: manualFallback ? "ختم ذاتي (التطبيق)" : "ختم ذاتي (كاميرا التطبيق)",

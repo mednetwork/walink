@@ -555,20 +555,24 @@ export async function POST(
     }
 
     if (action === "CASHBACK_EARN") {
-      const bill = Number(billAmount || 0);
+      const bill = Number(billAmount ?? 0);
       const isWelcomeOnlyFirstActivation =
         customer.isActivated === false && Number(merchant.welcomeCashback || 0) > 0;
-      if (isNaN(bill) || (isWelcomeOnlyFirstActivation ? bill < 0 : bill <= 0)) {
+      if (
+        !Number.isFinite(bill) ||
+        bill > 1_000_000 ||
+        (isWelcomeOnlyFirstActivation ? bill < 0 : bill <= 0)
+      ) {
         return NextResponse.json(
-          { error: "يرجى إدخال مبلغ فاتورة صحيح أكبر من صفر" },
+          { error: "يرجى إدخال مبلغ فاتورة صحيح بين 0 و 1,000,000" },
           { status: 400 }
         );
       }
     }
 
     if (action === "CASHBACK_REDEEM") {
-      const toRedeem = Number(redeemAmount || 0);
-      if (isNaN(toRedeem) || toRedeem <= 0) {
+      const toRedeem = Number(redeemAmount ?? 0);
+      if (!Number.isFinite(toRedeem) || toRedeem <= 0 || toRedeem > 1_000_000) {
         return NextResponse.json(
           { error: "يرجى إدخال مبلغ صحيح للخصم" },
           { status: 400 }
@@ -671,7 +675,14 @@ export async function POST(
 
       // Action 2: CASHBACK_EARN
       if (action === "CASHBACK_EARN") {
-        const bill = Math.max(0, Number(billAmount || 0));
+        const rawBill = Number(billAmount ?? 0);
+        if (!Number.isFinite(rawBill) || rawBill < 0 || rawBill > 1_000_000) {
+          throw new StampValidationError(
+            "يرجى إدخال مبلغ فاتورة صحيح بين 0 و 1,000,000",
+            400
+          );
+        }
+        const bill = rawBill;
         const isFirstActivation = lockedCustomer.isActivated === false;
         const welcomeBonusAmount = Number(merchant.welcomeCashback || 0);
         const isWelcomeOnlyActivation = isFirstActivation && welcomeBonusAmount > 0;

@@ -1,7 +1,9 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireAdminAccess } from "@/lib/admin-users";
+import { hasAdminPermission, requireAdminAccess } from "@/lib/admin-users";
+import { validateAndSanitizeStaffMembers } from "@/lib/branches";
+import { sanitizeHttpUrl } from "@/lib/social-links";
 import { hasRadarAndReviewsFeature, normalizeMerchantPlan } from "@/lib/pricing";
 import {
   invalidateActiveWalletStoresCache,
@@ -30,34 +32,136 @@ export async function GET(
     if (auth.response) return auth.response;
     const { id } = params;
 
-    const merchant = await prisma.merchant.findUnique({
-      where: { id },
-      include: {
-        customers: {
-          orderBy: { lastVisitAt: "desc" },
-          take: 20,
-        },
-        transactions: {
-          orderBy: { createdAt: "desc" },
-          take: 20,
+    const canManageMerchants = hasAdminPermission(
+      auth.session,
+      "merchants:manage"
+    );
+
+    const merchant = canManageMerchants
+      ? await prisma.merchant.findUnique({
+          where: { id },
           include: {
-            customer: {
-              select: { name: true, phone: true, memberCode: true },
+            customers: {
+              orderBy: { lastVisitAt: "desc" },
+              take: 20,
+            },
+            transactions: {
+              orderBy: { createdAt: "desc" },
+              take: 20,
+              include: {
+                customer: {
+                  select: { name: true, phone: true, memberCode: true },
+                },
+              },
+            },
+            campaigns: {
+              orderBy: { createdAt: "desc" },
+            },
+            _count: {
+              select: {
+                customers: true,
+                transactions: true,
+                campaigns: true,
+              },
             },
           },
-        },
-        campaigns: {
-          orderBy: { createdAt: "desc" },
-        },
-        _count: {
+        })
+      : await prisma.merchant.findUnique({
+          where: { id },
           select: {
-            customers: true,
-            transactions: true,
-            campaigns: true,
+            id: true,
+            slug: true,
+            name: true,
+            niche: true,
+            city: true,
+            phone: true,
+            logoIcon: true,
+            primaryColor: true,
+            bgGradient: true,
+            stampsRequired: true,
+            rewardName: true,
+            customerPrefix: true,
+            loyaltyMode: true,
+            cashbackType: true,
+            cashbackRate: true,
+            welcomeCashback: true,
+            minCashbackRedeem: true,
+            pointsConversionPoints: true,
+            pointsConversionAmount: true,
+            currency: true,
+            latitude: true,
+            longitude: true,
+            radarMessage: true,
+            googleMapsUrl: true,
+            cooldownMinutes: true,
+            vipVisitsThreshold: true,
+            vipCashbackBonus: true,
+            referralBonus: true,
+            radarZones: true,
+            promoTemplates: true,
+            branches: true,
+            menuUrl: true,
+            instagramUrl: true,
+            facebookUrl: true,
+            tiktokUrl: true,
+            whatsappUrl: true,
+            termsText: true,
+            plan: true,
+            maxBranches: true,
+            credits: true,
+            autoWinback: true,
+            autoBirthday: true,
+            autoReview: true,
+            autoRadar: true,
+            autoNearReward: true,
+            allowMultiStamps: true,
+            stampMethod: true,
+            selfStampCooldownHours: true,
+            isActive: true,
+            careExpiresAt: true,
+            createdAt: true,
+            updatedAt: true,
+            customers: {
+              orderBy: { lastVisitAt: "desc" },
+              take: 20,
+              select: {
+                id: true,
+                name: true,
+                phone: true,
+                memberCode: true,
+                passSerial: true,
+                loyaltyType: true,
+                stamps: true,
+                cashbackBalance: true,
+                totalVisits: true,
+                rewardsRedeemed: true,
+                isVip: true,
+                isActivated: true,
+                lastVisitAt: true,
+                createdAt: true,
+              },
+            },
+            transactions: {
+              orderBy: { createdAt: "desc" },
+              take: 20,
+              include: {
+                customer: {
+                  select: { name: true, phone: true, memberCode: true },
+                },
+              },
+            },
+            campaigns: {
+              orderBy: { createdAt: "desc" },
+            },
+            _count: {
+              select: {
+                customers: true,
+                transactions: true,
+                campaigns: true,
+              },
+            },
           },
-        },
-      },
-    });
+        });
 
     if (!merchant) {
       return NextResponse.json(
@@ -179,6 +283,34 @@ export async function PATCH(
           updateData.selfStampCooldownHours = normalizeSelfStampCooldownHours(
             body[key]
           );
+        } else if (
+          key === "googleMapsUrl" ||
+          key === "menuUrl" ||
+          key === "instagramUrl"
+        ) {
+          const rawUrl = typeof body[key] === "string" ? body[key].trim() : "";
+          if (!rawUrl) {
+            updateData[key] = null;
+          } else {
+            const safeUrl = sanitizeHttpUrl(rawUrl);
+            if (!safeUrl) {
+              return NextResponse.json(
+                { error: `رابط غير صالح في الحقل ${key}. يرجى استخدام رابط يبدأ بـ https://` },
+                { status: 400 }
+              );
+            }
+            updateData[key] = safeUrl;
+          }
+        } else if (key === "staffMembers") {
+          const staffCheck = validateAndSanitizeStaffMembers(
+            body[key],
+            typeof body.pinCode === "string" ? body.pinCode : undefined,
+            "ar"
+          );
+          if (!staffCheck.ok) {
+            return NextResponse.json({ error: staffCheck.error }, { status: 400 });
+          }
+          updateData.staffMembers = staffCheck.serialized;
         } else if (
           key.startsWith("auto") ||
           key === "isActive" ||

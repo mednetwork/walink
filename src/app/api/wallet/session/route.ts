@@ -7,7 +7,6 @@ import {
   loadCustomerWalletPayload,
   setCustomerSessionCookie,
 } from "@/lib/customer-session";
-import { verifyPassBootstrapToken } from "@/lib/customer-session-token";
 import {
   checkJoinLookupRateLimit,
   ensureMerchantDailySalt,
@@ -22,6 +21,43 @@ interface LockedCustomerPinRow {
   id: string;
   failedPinAttempts: number;
   pinLockedUntil: Date | string | null;
+}
+
+function normalizeCustomerNameForMatch(raw: string): string {
+  return raw
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .toLowerCase()
+    .replace(/[^\w\u0600-\u06FF\u00C0-\u024F\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function doesFirstNameMatchRegistered(
+  providedRaw: string,
+  candidateNames: string[]
+): boolean {
+  const providedFull = normalizeCustomerNameForMatch(providedRaw);
+  const providedFirst = providedFull.split(" ")[0] || "";
+  if (providedFirst.length < 2) return false;
+
+  for (const candidateRaw of candidateNames) {
+    const candidateFull = normalizeCustomerNameForMatch(candidateRaw);
+    if (!candidateFull) continue;
+    const candidateTokens = candidateFull.split(" ").filter(Boolean);
+    const candidateFirst = candidateTokens[0] || "";
+    if (
+      providedFull === candidateFull ||
+      (candidateFirst.length >= 2 && providedFirst === candidateFirst) ||
+      (providedFull.length >= 2 && candidateTokens.includes(providedFull))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function getClientIp(req: NextRequest): string {
@@ -39,6 +75,8 @@ export async function POST(req: NextRequest) {
       passSerial?: string;
       bootstrapToken?: string;
       phone?: string;
+      firstName?: string;
+      name?: string;
       pin?: string;
       dailyCode?: string;
       lang?: string;
@@ -49,89 +87,19 @@ export async function POST(req: NextRequest) {
 
     const hostHeader = req.headers.get("host");
 
-    // 1. Silent Bootstrap Mode from a server-signed /pass/[serial] bootstrapToken
+    // 1. Unauthenticated bootstrap escalation is permanently disabled (C-02)
     if (body.mode === "bootstrap") {
-      const serial = typeof body.passSerial === "string" ? body.passSerial.trim() : "";
-      if (!serial || serial.length < 6 || serial.length > 64) {
-        return NextResponse.json(
-          {
-            error:
-              lang === "fr"
-                ? "Code de carte invalide"
-                : lang === "es"
-                  ? "Código de tarjeta no válido"
-                  : "رمز البطاقة غير صالح",
-          },
-          { status: 400 },
-        );
-      }
-
-      const isValidToken = await verifyPassBootstrapToken(body.bootstrapToken, serial);
-      if (!isValidToken) {
-        return NextResponse.json(
-          {
-            error:
-              lang === "fr"
-                ? "Jeton de session invalide ou expiré"
-                : lang === "es"
-                  ? "Token de sesión inválido o caducado"
-                  : "رمز التحقق غير صالح أو منتهي الصلاحية",
-          },
-          { status: 401 },
-        );
-      }
-
-      const customer = await prisma.customer.findUnique({
-        where: { passSerial: serial },
-        select: { phone: true, name: true, passSerial: true, isActivated: true },
-      });
-
-      if (!customer) {
-        return NextResponse.json(
-          {
-            error:
-              lang === "fr"
-                ? "Carte introuvable"
-                : lang === "es"
-                  ? "Tarjeta no encontrada"
-                  : "البطاقة غير موجودة",
-          },
-          { status: 404 },
-        );
-      }
-
-      const cardsCount = await prisma.customer.count({
-        where: { phone: customer.phone },
-      });
-
-      if (customer.isActivated === false && cardsCount > 1) {
-        return NextResponse.json(
-          {
-            error:
-              lang === "fr"
-                ? "Veuillez activer cette carte en magasin ou déverrouiller votre portefeuille avec le code du jour."
-                : lang === "es"
-                  ? "Activa esta tarjeta en tienda o desbloquea tu cartera con el código del día."
-                  : "يرجى تفعيل هذه البطاقة في المتجر أو فتح محفظتك باستخدام كود اليوم.",
-          },
-          { status: 403 },
-        );
-      }
-
-      const identity = await ensureCustomerIdentity({
-        phone: customer.phone,
-        name: customer.name,
-        defaultPassSerial: customer.passSerial,
-      });
-
-      const res = NextResponse.json({
-        success: true,
-        defaultPassSerial: identity.defaultPassSerial || customer.passSerial,
-        referralCode: identity.referralCode,
-      });
-
-      await setCustomerSessionCookie(res, customer.phone, hostHeader);
-      return res;
+      return NextResponse.json(
+        {
+          error:
+            lang === "fr"
+              ? "Veuillez ouvrir votre portefeuille depuis /wallet avec votre téléphone, votre prénom et le code du jour."
+              : lang === "es"
+                ? "Abre tu cartera desde /wallet con tu teléfono, tu nombre y el código del día."
+                : "يرجى فتح محفظتك من /wallet باستخدام رقم هاتفك واسمك المسجل وكود اليوم.",
+        },
+        { status: 403 }
+      );
     }
 
     // 2. Phone + Store Cashier Daily Code Unlock Mode on /wallet
@@ -211,32 +179,59 @@ export async function POST(req: NextRequest) {
       return res;
     }
 
-    const customerStores = await prisma.customer.findMany({
-      where: {
-        phone: normalizedPhone,
-        merchant: { isActive: true },
-      },
-      select: {
-        merchantId: true,
-        merchant: {
-          select: {
-            id: true,
-            slug: true,
-            selfStampDailySalt: true,
+    const providedFirstName = String(body.firstName || body.name || "").trim();
+    if (normalizeCustomerNameForMatch(providedFirstName).length < 2) {
+      return NextResponse.json(
+        {
+          requiresNameVerification: true,
+          error:
+            lang === "fr"
+              ? "Veuillez saisir le prénom enregistré sur votre carte pour confirmer votre identité."
+              : lang === "es"
+                ? "Introduce el nombre registrado en tu tarjeta para confirmar tu identidad."
+                : "يرجى إدخال اسمك الأول المسجل على البطاقة لتأكيد هويتك.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // Require at least one organically activated card (isActivated === true AND totalVisits >= 1)
+    // to completely block malicious-merchant CSV-import or unactivated /api/join hijacks (C-01).
+    const [customerStores, identityRow] = await Promise.all([
+      prisma.customer.findMany({
+        where: {
+          phone: normalizedPhone,
+          isActivated: true,
+          totalVisits: { gte: 1 },
+          merchant: { isActive: true },
+        },
+        select: {
+          merchantId: true,
+          name: true,
+          merchant: {
+            select: {
+              id: true,
+              slug: true,
+              selfStampDailySalt: true,
+            },
           },
         },
-      },
-    });
+      }),
+      prisma.customerIdentity.findUnique({
+        where: { phone: normalizedPhone },
+        select: { name: true },
+      }),
+    ]);
 
     if (customerStores.length === 0) {
       return NextResponse.json(
         {
           error:
             lang === "fr"
-              ? "Aucune carte n'est enregistrée avec ce numéro"
+              ? "Aucune carte activée en magasin n'est associée à ce numéro. Activez d'abord votre carte en caisse."
               : lang === "es"
-                ? "No hay ninguna tarjeta registrada con este número"
-                : "لا توجد بطاقة مسجلة بهذا الرقم",
+                ? "No hay ninguna tarjeta activada en tienda para este número. Activa primero tu tarjeta en caja."
+                : "لا توجد بطاقة مفعّلة في المتجر لهذا الرقم بعد. يرجى تفعيل بطاقتك لدى الكاشير أولاً.",
         },
         { status: 404 }
       );
@@ -244,17 +239,24 @@ export async function POST(req: NextRequest) {
 
     const uniqueMerchants = new Map<
       string,
-      { id: string; slug: string; selfStampDailySalt: string | null }
+      { id: string; slug: string; selfStampDailySalt: string | null; customerNames: string[] }
     >();
     for (const row of customerStores) {
-      if (!uniqueMerchants.has(row.merchant.id)) {
-        uniqueMerchants.set(row.merchant.id, row.merchant);
+      const existingEntry = uniqueMerchants.get(row.merchant.id);
+      if (!existingEntry) {
+        uniqueMerchants.set(row.merchant.id, {
+          ...row.merchant,
+          customerNames: row.name ? [row.name] : [],
+        });
+      } else if (row.name) {
+        existingEntry.customerNames.push(row.name);
       }
     }
 
     const merchantSalts = await Promise.all(
       Array.from(uniqueMerchants.values()).map(async (m) => ({
         merchantId: m.id,
+        customerNames: m.customerNames,
         salt: await ensureMerchantDailySalt(m.id, m.selfStampDailySalt, m.slug),
       }))
     );
@@ -295,9 +297,18 @@ export async function POST(req: NextRequest) {
         return { status: "locked" as const, minutesLeft };
       }
 
-      const matched = merchantSalts.some(({ merchantId, salt }) =>
+      const matchedEntries = merchantSalts.filter(({ merchantId, salt }) =>
         verifyDailyStampCode(cleanCode, merchantId, salt)
       );
+
+      const candidateNames = [
+        ...(identityRow?.name ? [identityRow.name] : []),
+        ...matchedEntries.flatMap((entry) => entry.customerNames),
+      ];
+
+      const matched =
+        matchedEntries.length > 0 &&
+        doesFirstNameMatchRegistered(providedFirstName, candidateNames);
 
       if (!matched) {
         const nextAttempts = maxFailedAttempts + 1;

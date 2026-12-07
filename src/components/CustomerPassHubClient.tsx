@@ -59,7 +59,7 @@ import {
 import { soundEngine } from "@/lib/sound";
 import { Locale, translations, TranslationDictionary } from "@/lib/i18n/translations";
 import { getLocalizedRewardName } from "@/lib/i18n/rewards";
-import { isRealExternalUrl, sanitizeSafeExternalHref } from "@/lib/social-links";
+import { isRealExternalUrl, sanitizeHttpUrl, sanitizeSafeExternalHref } from "@/lib/social-links";
 
 const MERCHANT_PLACEHOLDER = "{merchant}";
 const REWARD_PLACEHOLDER = "{reward}";
@@ -2415,19 +2415,23 @@ export default function CustomerPassHubClient({
                 <p className="text-[11px] text-[#161514]/65 mt-0.5 leading-relaxed">
                   {resolved.message}
                 </p>
-                {activeBanner.actionUrl && (
-                  <div className="mt-2">
-                    <a
-                      href={activeBanner.actionUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-400 text-slate-950 font-bold text-[11px] hover:bg-amber-300 transition-colors shadow-sm"
-                    >
-                      <span>{resolved.actionText}</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                )}
+                {(() => {
+                  const safeBannerUrl = sanitizeHttpUrl(activeBanner.actionUrl);
+                  if (!safeBannerUrl) return null;
+                  return (
+                    <div className="mt-2">
+                      <a
+                        href={safeBannerUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-400 text-slate-950 font-bold text-[11px] hover:bg-amber-300 transition-colors shadow-sm"
+                      >
+                        <span>{resolved.actionText}</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  );
+                })()}
               </div>
 
               <button

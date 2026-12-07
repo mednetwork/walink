@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireAdminAccess } from "@/lib/admin-users";
+import { hasAdminPermission, requireAdminAccess } from "@/lib/admin-users";
+import { sanitizeHttpUrl } from "@/lib/social-links";
 import { invalidateMerchantCache, invalidateStandCache } from "@/lib/cache";
 import {
   generateSelfStampSecret,
@@ -31,18 +32,75 @@ export async function GET(req: NextRequest) {
       "stands:manage",
     ]);
     if (auth.response) return auth.response;
-    const merchants = await prisma.merchant.findMany({
-      orderBy: { createdAt: "desc" },
-      include: {
-        _count: {
-          select: {
-            customers: true,
-            transactions: true,
-            campaigns: true,
+    const canManageMerchants = hasAdminPermission(
+      auth.session,
+      "merchants:manage"
+    );
+    const merchants = canManageMerchants
+      ? await prisma.merchant.findMany({
+          orderBy: { createdAt: "desc" },
+          include: {
+            _count: {
+              select: {
+                customers: true,
+                transactions: true,
+                campaigns: true,
+              },
+            },
           },
-        },
-      },
-    });
+        })
+      : await prisma.merchant.findMany({
+          orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            slug: true,
+            name: true,
+            niche: true,
+            city: true,
+            phone: true,
+            logoIcon: true,
+            primaryColor: true,
+            bgGradient: true,
+            stampsRequired: true,
+            rewardName: true,
+            customerPrefix: true,
+            loyaltyMode: true,
+            cashbackType: true,
+            cashbackRate: true,
+            welcomeCashback: true,
+            minCashbackRedeem: true,
+            pointsConversionPoints: true,
+            pointsConversionAmount: true,
+            currency: true,
+            latitude: true,
+            longitude: true,
+            radarMessage: true,
+            googleMapsUrl: true,
+            branches: true,
+            plan: true,
+            maxBranches: true,
+            credits: true,
+            autoWinback: true,
+            autoBirthday: true,
+            autoReview: true,
+            autoRadar: true,
+            autoNearReward: true,
+            allowMultiStamps: true,
+            stampMethod: true,
+            selfStampCooldownHours: true,
+            isActive: true,
+            careExpiresAt: true,
+            createdAt: true,
+            updatedAt: true,
+            _count: {
+              select: {
+                customers: true,
+                transactions: true,
+                campaigns: true,
+              },
+            },
+          },
+        });
 
     return NextResponse.json(merchants);
   } catch (error: unknown) {
@@ -153,6 +211,18 @@ export async function POST(req: NextRequest) {
       resolvedStampMethod === "CUSTOMER_QR" ? generateSelfStampSecret(8) : null;
     const generatedSelfStampSalt = generateSelfStampSecret(8);
 
+    const rawGoogleMapsUrl =
+      typeof googleMapsUrl === "string" ? googleMapsUrl.trim() : "";
+    const safeGoogleMapsUrl = rawGoogleMapsUrl
+      ? sanitizeHttpUrl(rawGoogleMapsUrl)
+      : null;
+    if (rawGoogleMapsUrl && !safeGoogleMapsUrl) {
+      return NextResponse.json(
+        { error: "رابط Google Maps غير صالح. يرجى استخدام رابط يبدأ بـ https://" },
+        { status: 400 }
+      );
+    }
+
     const { merchant, assignedStand } = await prisma.$transaction(async (tx) => {
       // Check slug collision inside transaction
       const existing = await tx.merchant.findUnique({
@@ -170,6 +240,7 @@ export async function POST(req: NextRequest) {
           city,
           phone,
           pinCode: pinCode ? String(pinCode).slice(0, 8) : "1234",
+          staffMembers: "[]",
           logoIcon,
           primaryColor,
           bgGradient,
@@ -191,7 +262,7 @@ export async function POST(req: NextRequest) {
             ? parseFloat(String(longitude))
             : null,
           radarMessage,
-          googleMapsUrl,
+          googleMapsUrl: safeGoogleMapsUrl,
           plan: resolvedPlan,
           maxBranches: resolvedPlan === "STARTER" ? 1 : resolvedBranches,
           credits: Number(credits) || 0,

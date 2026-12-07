@@ -12,8 +12,13 @@ import {
   isSupportedCustomerLocale,
   resolveDeviceLocaleFromString,
 } from "@/lib/customer-locale";
-import { signPassBootstrapToken } from "@/lib/customer-session-token";
 import MultiStoreWalletShell from "@/components/MultiStoreWalletShell";
+
+function maskPassPhone(rawPhone: string): string {
+  const digits = rawPhone.replace(/\D/g, "");
+  if (digits.length <= 4) return "••••";
+  return `${digits.slice(0, 2)}••••••${digits.slice(-2)}`;
+}
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -222,15 +227,15 @@ export default async function CustomerPassPage({
     createdAt: n.createdAt.toISOString(),
   }));
 
-  const [session, wallet] = await Promise.all([
-    readCustomerSessionFromCookies(),
-    loadCustomerWalletPayload(customer.phone, { ensureForExistingCards: true }),
-  ]);
-
-  const cardsCount = wallet?.cards?.length ?? 1;
+  const session = await readCustomerSessionFromCookies();
   const hasMatchingSession = Boolean(session && session.phone === customer.phone);
-  const canRevealWalletAndBootstrap =
-    hasMatchingSession || cardsCount <= 1 || customer.isActivated !== false;
+
+  // Never load other stores' cards or mint a bootstrapToken when the caller has no valid session
+  const wallet = hasMatchingSession
+    ? await loadCustomerWalletPayload(customer.phone, {
+        ensureForExistingCards: true,
+      })
+    : null;
 
   const mergedCards = (wallet?.cards ?? []).map((entry) =>
     entry.customer.passSerial === serial
@@ -253,11 +258,17 @@ export default async function CustomerPassPage({
         }
   );
 
-  // Preserve reference to serializedCustomer & serializedMerchant fallback if wallet array empty
+  // Single-card fallback strictly masks phone and omits pushSubscription for unauthenticated callers
   const singleCardFallback = [
     {
       customer: {
         ...serializedCustomer,
+        phone: hasMatchingSession
+          ? serializedCustomer.phone
+          : maskPassPhone(serializedCustomer.phone),
+        pushSubscription: hasMatchingSession
+          ? serializedCustomer.pushSubscription
+          : null,
         isVip: customer.isVip ?? false,
         failedPinAttempts: customer.failedPinAttempts ?? 0,
         pinLockedUntil: customer.pinLockedUntil
@@ -281,28 +292,20 @@ export default async function CustomerPassPage({
     },
   ];
 
-  const finalCards = !canRevealWalletAndBootstrap
-    ? mergedCards.filter((c) => c.customer.passSerial === serial).length > 0
-      ? mergedCards.filter((c) => c.customer.passSerial === serial)
-      : singleCardFallback
-    : mergedCards.length > 0
+  const finalCards =
+    hasMatchingSession && mergedCards.length > 0
       ? mergedCards
       : singleCardFallback;
 
-  const shouldBootstrap = canRevealWalletAndBootstrap && !hasMatchingSession;
-  const bootstrapToken = shouldBootstrap
-    ? await signPassBootstrapToken(serial)
-    : null;
-
   return (
     <MultiStoreWalletShell
-      initialIdentity={canRevealWalletAndBootstrap ? (wallet?.identity ?? null) : null}
+      initialIdentity={hasMatchingSession ? (wallet?.identity ?? null) : null}
       initialCards={finalCards}
       initialActiveSerial={serial}
       needsUnlock={false}
-      needsBootstrap={Boolean(shouldBootstrap && bootstrapToken)}
-      bootstrapPassSerial={Boolean(shouldBootstrap && bootstrapToken) ? serial : null}
-      bootstrapToken={bootstrapToken}
+      needsBootstrap={false}
+      bootstrapPassSerial={null}
+      bootstrapToken={null}
       initialLocale={initialLocale}
     />
   );

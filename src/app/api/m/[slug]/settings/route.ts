@@ -13,7 +13,9 @@ import {
 import {
   normalizeSocialUrl,
   normalizeWhatsAppUrl,
+  sanitizeHttpUrl,
 } from "@/lib/social-links";
+import { validateAndSanitizeStaffMembers } from "@/lib/branches";
 import {
   buildBillingLockedResponse,
   isMerchantBillingLocked,
@@ -51,7 +53,7 @@ export async function PATCH(
 
     const lockLookup = await prisma.merchant.findUnique({
       where: { slug },
-      select: { id: true },
+      select: { id: true, pinCode: true },
     });
     if (lockLookup && (await isMerchantBillingLocked(lockLookup.id))) {
       return buildBillingLockedResponse(slug, lang);
@@ -106,8 +108,16 @@ export async function PATCH(
       updateData.cooldownMinutes = Math.max(0, Math.min(1440, Number(body.cooldownMinutes)));
     }
 
-    if (body.staffMembers !== undefined && typeof body.staffMembers === "string") {
-      updateData.staffMembers = body.staffMembers;
+    if (body.staffMembers !== undefined) {
+      const staffCheck = validateAndSanitizeStaffMembers(
+        body.staffMembers,
+        lockLookup?.pinCode,
+        lang
+      );
+      if (!staffCheck.ok) {
+        return NextResponse.json({ error: staffCheck.error }, { status: 400 });
+      }
+      updateData.staffMembers = staffCheck.serialized;
     }
 
     if (body.radarZones !== undefined && typeof body.radarZones === "string") {
@@ -214,7 +224,27 @@ export async function PATCH(
     }
 
     if (body.googleMapsUrl !== undefined) {
-      updateData.googleMapsUrl = body.googleMapsUrl ? String(body.googleMapsUrl).trim() : null;
+      const rawMapsUrl =
+        typeof body.googleMapsUrl === "string" ? body.googleMapsUrl.trim() : "";
+      if (!rawMapsUrl) {
+        updateData.googleMapsUrl = null;
+      } else {
+        const safeMapsUrl = sanitizeHttpUrl(rawMapsUrl);
+        if (!safeMapsUrl) {
+          return NextResponse.json(
+            {
+              error:
+                lang === "fr"
+                  ? "Lien Google Maps invalide. Utilisez une URL https:// valide."
+                  : lang === "es"
+                    ? "Enlace de Google Maps no válido. Usa una URL https:// válida."
+                    : "رابط Google Maps غير صالح. يرجى إدخال رابط صحيح يبدأ بـ https://",
+            },
+            { status: 400 }
+          );
+        }
+        updateData.googleMapsUrl = safeMapsUrl;
+      }
     }
 
     if (body.radarMessage !== undefined && typeof body.radarMessage === "string") {
@@ -295,9 +325,32 @@ export async function PATCH(
         );
       }
 
-      // 2. PIN Validation and Collision Check
+      // 2. PIN Validation, URL Sanitization, and Collision Check
       const seenPins = new Set<string>();
       for (const b of branchesArray) {
+        if (b.googleMapsUrl !== undefined) {
+          const rawBranchUrl =
+            typeof b.googleMapsUrl === "string" ? b.googleMapsUrl.trim() : "";
+          if (!rawBranchUrl) {
+            b.googleMapsUrl = undefined;
+          } else {
+            const safeBranchUrl = sanitizeHttpUrl(rawBranchUrl);
+            if (!safeBranchUrl) {
+              return NextResponse.json(
+                {
+                  error:
+                    lang === "fr"
+                      ? `Lien Google Maps invalide pour la succursale (${b.name || "sans nom"}). Utilisez une URL https:// valide.`
+                      : lang === "es"
+                        ? `Enlace de Google Maps no válido para la sucursal (${b.name || "sin nombre"}). Usa una URL https:// válida.`
+                        : `رابط Google Maps غير صالح للفرع (${b.name || "بدون اسم"}). يرجى إدخال رابط يبدأ بـ https://`,
+                },
+                { status: 400 }
+              );
+            }
+            b.googleMapsUrl = safeBranchUrl;
+          }
+        }
         if (b.pinCode && String(b.pinCode).trim() !== "") {
           const cleanPin = String(b.pinCode).trim();
           if (!/^\d{4}$/.test(cleanPin)) {
@@ -366,7 +419,12 @@ export async function PATCH(
             updateData.latitude = Number(mainBranch.latitude);
             updateData.longitude = Number(mainBranch.longitude);
           }
-          if (mainBranch.googleMapsUrl) updateData.googleMapsUrl = mainBranch.googleMapsUrl;
+          if (mainBranch.googleMapsUrl) {
+            const safeMainUrl = sanitizeHttpUrl(mainBranch.googleMapsUrl);
+            if (safeMainUrl) {
+              updateData.googleMapsUrl = safeMainUrl;
+            }
+          }
           if (mainBranch.city) updateData.city = mainBranch.city;
         }
       }

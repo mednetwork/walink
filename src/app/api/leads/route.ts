@@ -193,6 +193,7 @@ export async function PATCH(req: NextRequest) {
             plan: planUpper === "MULTI" ? "MULTI" : planUpper === "STARTER" ? "STARTER" : "GROWTH",
             maxBranches: planUpper === "MULTI" ? 2 : 1,
             pinCode: "1234",
+            staffMembers: "[]",
             isActive: true,
             autoWinback: true,
             autoNearReward: true,
@@ -203,7 +204,7 @@ export async function PATCH(req: NextRequest) {
         });
 
         const random4Digit = crypto.randomInt(1000, 10000).toString();
-        const passSerial = `pass-${uniqueSlug}-${random4Digit}`;
+        const passSerial = crypto.randomBytes(12).toString("hex");
         await tx.customer.create({
           data: {
             merchantId: merchant.id,

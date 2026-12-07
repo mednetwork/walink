@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import QRCode from "qrcode";
 import { getJoinUrl } from "@/lib/urls";
+import { sanitizeHttpUrl } from "@/lib/social-links";
 import {
   calculateCashbackEarned,
   convertPointsToCurrencyValue,
@@ -1822,15 +1823,21 @@ export default function MerchantForm({
                         >
                           {formData.googleMapsUrl}
                         </span>
-                        <a
-                          href={formData.googleMapsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F85B04]/10 hover:bg-[#F85B04]/20 text-[#DA5004] text-[11px] font-bold shrink-0 transition"
-                        >
-                          <span>اختبار رابط التقييم</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
+                        {(() => {
+                          const safeReviewUrl = sanitizeHttpUrl(formData.googleMapsUrl);
+                          if (!safeReviewUrl) return null;
+                          return (
+                            <a
+                              href={safeReviewUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F85B04]/10 hover:bg-[#F85B04]/20 text-[#DA5004] text-[11px] font-bold shrink-0 transition"
+                            >
+                              <span>اختبار رابط التقييم</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          );
+                        })()}
                       </div>
                     ) : (
                       <p className="text-[11px] text-[#161514]/65">
@@ -1853,19 +1860,23 @@ export default function MerchantForm({
                       placeholder="https://maps.google.com/?cid=..."
                       className="w-full min-h-[44px] bg-white border border-[#161514]/15 rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-[#161514] font-mono dir-ltr text-left focus:outline-none focus:border-[#F85B04]"
                     />
-                    {formData.googleMapsUrl && (
-                      <div className="flex justify-end">
-                        <a
-                          href={formData.googleMapsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#161514]/15 text-[#DA5004] text-[11px] font-bold"
-                        >
-                          <span>اختبار الرابط الحالي</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      </div>
-                    )}
+                    {(() => {
+                      const safeCustomReviewUrl = sanitizeHttpUrl(formData.googleMapsUrl);
+                      if (!safeCustomReviewUrl) return null;
+                      return (
+                        <div className="flex justify-end">
+                          <a
+                            href={safeCustomReviewUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#161514]/15 text-[#DA5004] text-[11px] font-bold"
+                          >
+                            <span>اختبار الرابط الحالي</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>

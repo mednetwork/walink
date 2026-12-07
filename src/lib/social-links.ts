@@ -31,7 +31,7 @@ const WHATSAPP_HOSTS = new Set([
   "www.whatsapp.com",
 ]);
 
-export function sanitizeSafeExternalHref(raw?: string | null): string | null {
+export function sanitizeHttpUrl(raw?: string | null): string | null {
   if (!raw || typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (!trimmed || UNSAFE_SCHEME_REGEX.test(trimmed)) return null;
@@ -48,6 +48,10 @@ export function sanitizeSafeExternalHref(raw?: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+export function sanitizeSafeExternalHref(raw?: string | null): string | null {
+  return sanitizeHttpUrl(raw);
 }
 
 function hasHttpScheme(value: string): boolean {

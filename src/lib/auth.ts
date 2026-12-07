@@ -537,6 +537,8 @@ export async function getStoreSessionFromCookies(
 
 /**
  * Verifies the Super Admin HttpOnly session cookie from a NextRequest-like object.
+ * Strictly requires SUPER_ADMIN role (never accepts STAFF tokens).
+ * Note: For Node.js API routes requiring live DB revocation checks, prefer requireAdminAccess(req, "SUPER_ADMIN").
  */
 export async function requireSuperAdmin(req: {
   cookies: { get(name: string): { value: string } | undefined };
@@ -544,5 +546,5 @@ export async function requireSuperAdmin(req: {
   const token = req.cookies.get(ADMIN_COOKIE_NAME)?.value;
   if (!token) return false;
   const session = await verifyAdminToken(token);
-  return Boolean(session);
+  return Boolean(session && session.role === "SUPER_ADMIN");
 }

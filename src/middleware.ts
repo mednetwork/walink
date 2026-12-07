@@ -41,7 +41,8 @@ export async function middleware(req: NextRequest) {
 
   const isLoopbackHost =
     host === "localhost" || host === "127.0.0.1" || host === "[::1]";
-  const isLocalhost = isLoopbackHost;
+  const isLocalhost =
+    process.env.NODE_ENV !== "production" && isLoopbackHost;
 
   // -------------------------------------------------------------
   // 0. UNIVERSAL PASSKIT, GOOGLE WALLET MEDIA & DEEP-LINK VERIFICATION

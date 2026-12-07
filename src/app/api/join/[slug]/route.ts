@@ -298,17 +298,13 @@ export async function POST(
             name: existingCustomer.name,
             defaultPassSerial: pinResult.passSerial,
           });
-          const res = NextResponse.json({
+          // Recover ONLY this single store's passSerial — never mint a cross-merchant
+          // walink_cust_session cookie from a single store's shared daily code.
+          return NextResponse.json({
             existing: true,
             passSerial: pinResult.passSerial,
             message: "مرحباً بعودتك! تم تأكيد الكود اليومي واسترجاع بطاقتك بنجاح.",
           });
-          await setCustomerSessionCookie(
-            res,
-            normalizedPhone,
-            req.headers.get("host")
-          );
-          return res;
         }
 
         if (pinResult.status === "NEW_LOCK") {

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import { getStoreUrl } from "@/lib/urls";
+import { sanitizeHttpUrl } from "@/lib/social-links";
 import { useSearchParams } from "next/navigation";
 import {
   ShieldCheck,
@@ -890,17 +891,21 @@ ${checkoutPhone ? `📞 رقم الهاتف: ${checkoutPhone}` : ""}
                           <p className="text-[11px] text-white/75 mt-0.5 leading-relaxed">
                             {activeBanner.message}
                           </p>
-                          {activeBanner.actionUrl && (
-                            <a
-                              href={activeBanner.actionUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-lg bg-amber-400 text-slate-950 text-[10px] font-bold"
-                            >
-                              <span>فتح التقييم ⭐</span>
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
+                          {(() => {
+                            const safeBannerUrl = sanitizeHttpUrl(activeBanner.actionUrl);
+                            if (!safeBannerUrl) return null;
+                            return (
+                              <a
+                                href={safeBannerUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-lg bg-amber-400 text-slate-950 text-[10px] font-bold"
+                              >
+                                <span>فتح التقييم ⭐</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            );
+                          })()}
                         </div>
                         <button
                           type="button"

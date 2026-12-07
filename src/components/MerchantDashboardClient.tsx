@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import QRCode from "qrcode";
 import { getJoinUrl, getPassUrl } from "@/lib/urls";
+import { sanitizeHttpUrl } from "@/lib/social-links";
 import { isCasablancaPlaceholderCoords, isValidCoordinatePair } from "@/lib/radar";
 import {
   extractCoordsFromMapsUrl,
@@ -4958,7 +4959,10 @@ export default function MerchantDashboardClient({
                         </div>
                         {b.latitude && b.longitude ? (
                           <a
-                            href={b.googleMapsUrl || `https://www.google.com/maps?q=${b.latitude},${b.longitude}`}
+                            href={
+                              sanitizeHttpUrl(b.googleMapsUrl) ||
+                              `https://www.google.com/maps?q=${b.latitude},${b.longitude}`
+                            }
                             target="_blank"
                             rel="noopener noreferrer"
                             className="text-[#DA5004] hover:underline flex items-center gap-0.5 font-semibold"

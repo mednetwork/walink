@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { requireSuperAdmin } from "@/lib/auth";
+import { requireAdminAccess } from "@/lib/admin-users";
 import { generateApplePass, getAppleWalletConfig } from "@/lib/apple-wallet";
 
 export async function GET(
@@ -38,10 +38,11 @@ export async function GET(
 
     const { merchant } = customer;
 
-    // Diagnostic JSON format strictly gated behind Super Admin session
+    // Diagnostic JSON format strictly gated behind live SUPER_ADMIN session
     if (format === "json") {
-      if (!(await requireSuperAdmin(req))) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      const auth = await requireAdminAccess(req, "SUPER_ADMIN");
+      if (auth.response) {
+        return auth.response;
       }
       const isCashback = customer.loyaltyType === "CASHBACK";
       const config = getAppleWalletConfig();
@@ -69,9 +70,7 @@ export async function GET(
         isConfigured: config.isConfigured,
         signerCertLen: config.signerCert?.length || 0,
         signerKeyLen: config.signerKey?.length || 0,
-        signerKeyHead: config.signerKey?.toString("utf8").slice(0, 30) || "",
         wwdrCertLen: config.wwdrCert?.length || 0,
-        wwdrCertHead: config.wwdrCert?.toString("utf8").slice(0, 30) || "",
         certChunks: {
           c1_len: (process.env.APPLE_SIGNER_CERT_BASE64_1 || "").length,
           c2_len: (process.env.APPLE_SIGNER_CERT_BASE64_2 || "").length,

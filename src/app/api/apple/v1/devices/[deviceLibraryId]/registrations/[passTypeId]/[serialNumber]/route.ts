@@ -34,11 +34,16 @@ export async function POST(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json().catch(() => ({}));
+    const body = (await req.json().catch(() => ({}))) as { pushToken?: unknown };
     const pushToken =
-      typeof body.pushToken === "string" && body.pushToken.trim()
-        ? body.pushToken.trim()
-        : "apns-token-registered";
+      typeof body.pushToken === "string" ? body.pushToken.trim() : "";
+
+    if (!/^[a-fA-F0-9]{64,256}$/.test(pushToken)) {
+      return NextResponse.json(
+        { error: "Invalid APNs push token format" },
+        { status: 400 }
+      );
+    }
 
     const isFirstTime = !customer.applePushToken;
 
